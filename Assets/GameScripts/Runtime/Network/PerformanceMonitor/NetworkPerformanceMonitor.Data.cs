@@ -92,6 +92,30 @@ namespace GameMain
             /// 链路标识，用于区分不同链路上的性能数据
             /// </summary>
             public string link;
+
+            /// <summary>Measurement semantics, for example RTT or estimated one-way delay.</summary>
+            public string measurementType;
+
+            /// <summary>Whether the directional measurement had a fresh, stable clock estimate.</summary>
+            public bool syncValid;
+
+            /// <summary>Clock synchronization state at collection time.</summary>
+            public string syncState;
+
+            /// <summary>Estimated remote-local clock difference in milliseconds.</summary>
+            public double clockOffsetMs;
+
+            /// <summary>Network-only RTT of the selected four-timestamp synchronization sample.</summary>
+            public double syncRttMs;
+
+            /// <summary>Age of the latest accepted synchronization sample.</summary>
+            public double syncAgeMs;
+
+            /// <summary>Upper-bound estimate of offset ambiguity caused by path asymmetry.</summary>
+            public double offsetUncertaintyMs;
+
+            /// <summary>Number of accepted synchronization samples in the current session.</summary>
+            public int syncSampleCount;
         }
 
         /// <summary>

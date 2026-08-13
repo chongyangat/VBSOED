@@ -158,12 +158,12 @@ namespace GameLogic
         /// UDP接收回调
         /// </summary>
         /// <param name="msg">接收到的消息</param>
-        private void GetReceive(string msg, double sampleTimestamp)
+        private void GetReceive(string msg, double arrivalTimeMs)
         {
             // 处理时钟同步请求（来自 PC 端）
             if (msg.Contains("\"clocksync\"") && !msg.Contains("clocksync_resp"))
             {
-                UDPClockSync.HandleMessage(msg);
+                UDPClockSync.HandleMessage(msg, arrivalTimeMs);
                 return;
             }
 
@@ -181,58 +181,9 @@ namespace GameLogic
 
 
 
-        [System.Serializable]
-        private class ClockSyncRequestData
-        {
-            public string cmd;
-            public double t1;
-        }
-
-        [System.Serializable]
-        private class ClockSyncResponseData
-        {
-            public string cmd;
-            public double t1;
-            public double t2;
-        }
-
         #endregion
 
         #region 发送数据
-
-        // 用于高精度时间戳的基准时间和Stopwatch
-        private static DateTime s_baseTime;
-        private static long s_baseTimestamp;
-        private static readonly object s_timeLock = new object();
-        
-        /// <summary>
-        /// 获取高精度的Unix时间戳（毫秒）
-        /// </summary>
-        private static long GetHighPrecisionUnixTimeMilliseconds()
-        {
-            return (long)GetHighPrecisionUnixTimeMillisecondsD();
-        }
-
-        /// <summary>
-        /// 获取高精度的Unix时间戳（毫秒，含小数）
-        /// </summary>
-        private static double GetHighPrecisionUnixTimeMillisecondsD()
-        {
-            lock (s_timeLock)
-            {
-                if (s_baseTime == default(DateTime))
-                {
-                    s_baseTime = DateTime.UtcNow;
-                    s_baseTimestamp = Stopwatch.GetTimestamp();
-                }
-                
-                long elapsed = Stopwatch.GetTimestamp() - s_baseTimestamp;
-                double elapsedMilliseconds = (double)elapsed / Stopwatch.Frequency * 1000.0;
-                
-                DateTimeOffset baseDateTimeOffset = new DateTimeOffset(s_baseTime);
-                return baseDateTimeOffset.ToUnixTimeMilliseconds() + elapsedMilliseconds;
-            }
-        }
 
         /// <summary>
         /// 发数据，循环（后台线程）
@@ -256,18 +207,6 @@ namespace GameLogic
                     if (!m_IsRunning) return;
                 }
 
-                long Ticks;
-                if (m_TimestampProvider != null)
-                {
-                    // 发送原始本地时间戳，不应用 NTP 偏移
-                    // 时钟差由 PC 端通过 UDP 双向时钟同步测量
-                    Ticks = m_TimestampProvider.GetLocalUnixTimeMilliseconds();
-                }
-                else
-                {
-                    Ticks = GetHighPrecisionUnixTimeMilliseconds();
-                }
-
                 switch (dataType)
                 {
                     case DataType.Json:
@@ -275,8 +214,6 @@ namespace GameLogic
                         m_JsonBuilder.Clear();
                         m_JsonBuilder.Append("{");
                         m_JsonBuilder.Append($"\"sequence\":{m_SendSequence},");
-                        m_JsonBuilder.Append($"\"timeStamp\":{Ticks},");
-
                         Vector3? leftEye, rightEye, doubleEye;
                         lock (m_LockObj)
                         {
@@ -311,12 +248,21 @@ namespace GameLogic
                         m_JsonBuilder.Append($"\"isDoubleEyesValid\":{(isDoubleValid ? trueStr : falseStr)},");
                         if (isDoubleValid)
                         {
-                            m_JsonBuilder.Append($"\"doubleEyesGazePos\":\"{doubleEye.Value.x:F3},{doubleEye.Value.y:F3},{doubleEye.Value.z:F3}\"");
+                            m_JsonBuilder.Append($"\"doubleEyesGazePos\":\"{doubleEye.Value.x:F3},{doubleEye.Value.y:F3},{doubleEye.Value.z:F3}\",");
                         }
                         else
                         {
-                            m_JsonBuilder.Append($"\"doubleEyesGazePos\":\"(0,0,0)\"");
+                            m_JsonBuilder.Append($"\"doubleEyesGazePos\":\"(0,0,0)\",");
                         }
+
+                        // Capture the Quest-local timestamp immediately before
+                        // serialization completes and Socket.SendTo is called.
+                        // Use exactly the same monotonic local clock as the four-
+                        // timestamp synchronization and UDP receive boundary.
+                        // TimestampProvider may use a separately initialized time
+                        // base, which would introduce a small constant bias.
+                        long ticks = (long)UDPClockSync.GetLocalUnixTimeMsD();
+                        m_JsonBuilder.Append($"\"timeStamp\":{ticks}");
 
                         m_JsonBuilder.Append("}");
 

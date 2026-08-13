@@ -86,9 +86,12 @@ namespace MetaQuestProEyeGazeUDP
         private static readonly object s_timeLock = new object();
 
         /// <summary>
-        /// 获取高精度本地 Unix 时间戳（毫秒，含小数）
+        /// Shared monotonic Unix clock used by UDP receive timestamps, clock
+        /// synchronization and gaze send timestamps. Keeping all three on one
+        /// time base avoids a small but measurable bias from independently
+        /// initialized Stopwatch/DateTime anchors.
         /// </summary>
-        private static double GetHighPrecisionUnixTimeMsD()
+        public static double GetHighPrecisionUnixTimeMsD()
         {
             lock (s_timeLock)
             {

@@ -111,7 +111,7 @@ namespace GameLogic
                 // 检查是否是时钟同步响应消息
                 if (msg.Contains("\"clocksync_resp\""))
                 {
-                    UDPClockSync.HandleMessage(msg);
+                    UDPClockSync.HandleMessage(msg, arrivalTimeMs);
                     return;
                 }
 

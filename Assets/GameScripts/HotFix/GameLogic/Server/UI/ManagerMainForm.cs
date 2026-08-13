@@ -145,6 +145,9 @@ namespace GameLogic
         [Tooltip("性能监控器实例")]
         private NetworkPerformanceMonitor m_PerformanceMonitor;
 
+        private bool m_PerformanceRecordingPending;
+        private string m_PendingPerformanceFolderPath = string.Empty;
+
         [Tooltip("是否已初始化性能监控")]
         private bool m_PerformanceMonitorInitialized = false;
         
@@ -171,6 +174,8 @@ namespace GameLogic
                 }
 
                 m_CurrentSchemeFolderPath = string.Empty;
+                m_PerformanceRecordingPending = false;
+                m_PendingPerformanceFolderPath = string.Empty;
                 // 重置时间
                 ResetRecordData();
 
@@ -182,6 +187,14 @@ namespace GameLogic
                     Log.Error("Performance recording could not start because the network monitor is unavailable.");
                     m_RecordToggle.SetIsOnWithoutNotify(false);
                     return;
+                }
+
+                if (shouldRecordPerformance)
+                {
+                    // Start a fresh low-RTT synchronization burst. Directional
+                    // recording is deferred until UDPClockSync reports Ready.
+                    UDPClockSync.RequestImmediateSyncBurst();
+                    Log.Info("Clock synchronization started; VR-to-PC delay remains invalid until sync state is Ready.");
                 }
                 
                 // 启动商品运动数据录制
@@ -207,14 +220,15 @@ namespace GameLogic
 
                 // SchemeSys normally creates a timestamped session folder and
                 // synchronously invokes OnSchemeFolderCreated. Keep a direct
-                // fallback so performance recording still starts if that event is
-                // unavailable or arrives after this UI callback.
+                // fallback path, but defer opening the performance CSV until clock
+                // synchronization is measurement-ready.
                 if (m_PerformanceMonitorToggle != null &&
                     m_PerformanceMonitorToggle.isOn &&
                     m_PerformanceMonitor != null &&
-                    !m_PerformanceMonitor.IsRecording)
+                    !m_PerformanceMonitor.IsRecording &&
+                    string.IsNullOrEmpty(m_PendingPerformanceFolderPath))
                 {
-                    TryStartPerformanceRecording(savePath, "scheme-folder event was not received");
+                    SchedulePerformanceRecording(savePath, "scheme-folder event was not received");
                 }
             }
             else
@@ -327,6 +341,10 @@ namespace GameLogic
         {
             if (m_PerformanceMonitor == null) return;
 
+            bool wasPending = m_PerformanceRecordingPending;
+            m_PerformanceRecordingPending = false;
+            m_PendingPerformanceFolderPath = string.Empty;
+
             // 禁用性能监控
             m_PerformanceMonitor.IsEnabled = false;
             
@@ -336,7 +354,7 @@ namespace GameLogic
                 string filePath = m_PerformanceMonitor.StopRecording();
                 Log.Info($"Performance monitor stopped, recording saved to: {filePath}");
             }
-            else
+            else if (!wasPending)
             {
                 // 如果没有正在录制，回退到普通导出
                 string exportFolderPath = string.IsNullOrEmpty(m_CurrentSchemeFolderPath) 
@@ -348,6 +366,10 @@ namespace GameLogic
                 m_PerformanceMonitor.ExportToCsv(csvPath);
 
                 Log.Info($"Performance monitor stopped, data exported to: {csvPath}");
+            }
+            else
+            {
+                Log.Warning("Performance recording stopped before clock synchronization became ready; no directional latency CSV was created.");
             }
         }
         
@@ -386,7 +408,7 @@ namespace GameLogic
                 m_PerformanceMonitor != null &&
                 m_PerformanceMonitor.IsEnabled)
             {
-                TryStartPerformanceRecording(folderPath, "scheme folder created");
+                SchedulePerformanceRecording(folderPath, "scheme folder created");
             }
             
             // 商品运动数据录制开始录制到方案文件夹
@@ -508,6 +530,39 @@ namespace GameLogic
             }
         }
 
+        private void SchedulePerformanceRecording(string folderPath, string source)
+        {
+            m_PendingPerformanceFolderPath = folderPath;
+            m_PerformanceRecordingPending = true;
+
+            if (UDPClockSync.IsMeasurementReady)
+            {
+                TryStartPendingPerformanceRecording(source);
+            }
+            else
+            {
+                Log.Info($"Performance recording is waiting for clock synchronization ({source}).");
+            }
+        }
+
+        private void TryStartPendingPerformanceRecording(string source)
+        {
+            if (!m_PerformanceRecordingPending ||
+                string.IsNullOrEmpty(m_PendingPerformanceFolderPath) ||
+                !UDPClockSync.IsMeasurementReady)
+            {
+                return;
+            }
+
+            if (TryStartPerformanceRecording(m_PendingPerformanceFolderPath, source))
+            {
+                m_PerformanceRecordingPending = false;
+                Log.Info($"Clock synchronization ready; performance recording started. " +
+                         $"RTT={UDPClockSync.LastRTT:F2}ms, offset={UDPClockSync.ClockDiff:F2}ms, " +
+                         $"uncertainty<={UDPClockSync.OffsetUncertaintyMs:F2}ms.");
+            }
+        }
+
         private void ResetRecordUI()
         {
             ResetRecordData();
@@ -575,6 +630,11 @@ namespace GameLogic
 
         public override void OnUpdate(float elapseSeconds, float realElapseSeconds)
         {
+            if (m_PerformanceRecordingPending && m_RecordToggle.isOn)
+            {
+                TryStartPendingPerformanceRecording("clock synchronization became ready");
+            }
+
             if (m_RecordToggle.isOn)
             {
                 OnRecordTimingUpdate();

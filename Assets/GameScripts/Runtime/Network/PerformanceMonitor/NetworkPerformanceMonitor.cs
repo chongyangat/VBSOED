@@ -52,20 +52,6 @@ namespace GameMain
         /// </summary>
         public bool IsShowLog = false;
 
-        [Header("时钟偏移自动校正")]
-        [Tooltip("是否启用时钟偏移自动校正（用于修正NTP同步残差和时钟漂移）")]
-        [SerializeField]
-        private bool _enableClockOffsetCorrection = true;
-
-        [Tooltip("校正窗口大小（采样数），用于计算偏移量")]
-        [SerializeField]
-        [Range(10, 200)]
-        private int _offsetCorrectionWindowSize = 20;
-
-        [Tooltip("偏移校正生效阈值（毫秒），仅当观测偏移超过此值才校正")]
-        [SerializeField]
-        private float _offsetCorrectionThreshold = 1f;
-
         [Header("负延迟处理")]
         [Tooltip("Raw = 输出实际负值（可看到时钟偏移方向）\n" +
                  "Processed = 负值取绝对值（不产生负数或假0）")]
@@ -114,23 +100,6 @@ namespace GameMain
         /// </summary>
         [SerializeField]
         private float _reportInterval = 1.0f;
-
-        /// <summary>
-        /// 时钟偏移自动校正的动态偏移量（毫秒）
-        /// 持续观测帧到达延迟中的负值比例，自动修正 NTP 同步残差和时钟漂移
-        /// </summary>
-        private long _dynamicClockOffsetMs = 0;
-
-        /// <summary>
-        /// 偏移校正观测窗口（存储最近观测到的原始延迟值）
-        /// </summary>
-        private readonly List<long> _offsetObservationWindow = new List<long>();
-
-        /// <summary>
-        /// 偏移校正观测窗口的线程安全锁
-        /// EyeTracking 和 MoCap 接收线程都会调用 CalculateFrameArrivalDelay → UpdateClockOffsetCorrection
-        /// </summary>
-        private readonly object _offsetCorrectionLock = new object();
 
         /// <summary>
         /// 性能更新事件的数据传递（零 GC 分配方案）
@@ -439,6 +408,8 @@ namespace GameMain
                     sendTimeMs = (ulong)(collectedTime - epoch).TotalMilliseconds;
                 }
 
+                UDPClockSync.ClockSyncSnapshot sync = UDPClockSync.GetSnapshot();
+                bool isMirrorRtt = link == "PC<->VR 状态同步";
                 PerformanceData data = new PerformanceData
                 {
                     sentTimestamp = sendTimeMs,
@@ -455,7 +426,18 @@ namespace GameMain
                     frameInterval = frameInterval >= 0 ? frameInterval : -1,
                     frameLossRate = frameLossRate >= 0 ? frameLossRate : -1,
                     sequenceNumber = linkData.currentSequenceNumber,
-                    link = link
+                    link = link,
+                    measurementType = isMirrorRtt ? "Mirror RTT" : "Sampled latency",
+                    // RTT is a same-clock duration and remains valid without
+                    // clock synchronization. The sync columns are still kept as
+                    // diagnostics, but do not gate this metric.
+                    syncValid = isMirrorRtt || sync.IsReady,
+                    syncState = isMirrorRtt ? "Not required" : sync.State,
+                    clockOffsetMs = sync.ClockDiff,
+                    syncRttMs = sync.RoundTripTimeMs,
+                    syncAgeMs = sync.AgeMs,
+                    offsetUncertaintyMs = sync.OffsetUncertaintyMs,
+                    syncSampleCount = sync.SampleCount
                 };
 
                 // 对所有链路都添加到历史记录和录制文件
@@ -587,12 +569,26 @@ namespace GameMain
         /// <param name="arrivalTimeMs">数据包到达时间（Unix毫秒时间戳，含小数精度。0表示使用当前时间）</param>
         /// <param name="applyClockDiff">是否应用 UDPClockSync.ClockDiff</param>
         /// <returns>帧到达延迟（毫秒）</returns>
-        private float CalculateFrameArrivalDelay(ulong frameTimestamp, double arrivalTimeMs = 0, bool applyClockDiff = true)
+        private float CalculateFrameArrivalDelay(
+            ulong frameTimestamp,
+            double arrivalTimeMs = 0,
+            bool applyClockDiff = true,
+            UDPClockSync.ClockSyncSnapshot? synchronization = null)
         {
             // 使用传入的到达时间（在回调入口捕获），或回退到当前时间
             double receiveTimeD = arrivalTimeMs > 0
                 ? arrivalTimeMs
                 : UDPClockSync.GetLocalUnixTimeMsD();
+
+            UDPClockSync.ClockSyncSnapshot sync = synchronization ?? UDPClockSync.GetSnapshot();
+
+            // A directional cross-device delay is undefined until clock
+            // synchronization is stable and fresh. Never manufacture a plausible
+            // value from an unknown clock offset.
+            if (applyClockDiff && !sync.IsReady)
+            {
+                return -1f;
+            }
 
             // 应用 UDP 双向时钟同步测量的时钟差
             // ClockDiff = VR - PC（正值=VR快）
@@ -604,72 +600,26 @@ namespace GameMain
             {
 #if MANAGER_SERVER
                 // PC 端：接收 VR 数据，VR→PC: PC = VR - ClockDiff
-                adjustedFrameTimestamp = (double)frameTimestamp - UDPClockSync.ClockDiff;
+                adjustedFrameTimestamp = (double)frameTimestamp - sync.ClockDiff;
 #else
                 // VR 端：接收 PC 数据，PC→VR: VR = PC + ClockDiff
-                adjustedFrameTimestamp = (double)frameTimestamp + UDPClockSync.ClockDiff;
+                adjustedFrameTimestamp = (double)frameTimestamp + sync.ClockDiff;
 #endif
             }
 
             double delayD = receiveTimeD - adjustedFrameTimestamp;
 
-            // fallback 校正：仅在 UDP 时钟同步尚未完成时生效
-            // 同步完成后 ClockDiff 已正确校正时钟差，不需要 _dynamicClockOffsetMs
-            if (applyClockDiff && !UDPClockSync.IsSynced)
-            {
-                UpdateClockOffsetCorrection((long)delayD);
-                delayD += _dynamicClockOffsetMs;
-            }
-            else if (_dynamicClockOffsetMs != 0)
-            {
-                // 同步已完成，立即清除残余 fallback 校正量
-                _dynamicClockOffsetMs = 0;
-            }
-
             float delay = (float)delayD;
 
             if (IsShowLog)
             {
-                Debug.Log($"[NetworkPerformanceMonitor] Frame Arrival Delay: {delay}ms, Receive Time: {receiveTimeD}ms, Frame Timestamp: {frameTimestamp}ms, ClockDiff: {UDPClockSync.ClockDiff}ms, Dynamic Offset: {_dynamicClockOffsetMs}ms");
+                Debug.Log($"[NetworkPerformanceMonitor] Frame Arrival Delay: {delay}ms, Receive Time: {receiveTimeD}ms, Frame Timestamp: {frameTimestamp}ms, ClockDiff: {sync.ClockDiff}ms, SyncState: {sync.State}");
             }
 
             // 负延迟处理：Raw 输出实际值，Processed 取绝对值
             return _negativeLatencyMode == NegativeLatencyMode.Raw
                 ? delay
                 : (delay < 0f ? -delay : delay);
-        }
-
-        /// <summary>
-        /// 更新时钟偏移自动校正值
-        /// 
-        /// 策略：在观测窗口内计算第5百分位延迟作为偏移修正值。
-        /// 双向校正：
-        /// - p5 为负：VR 时钟偏快（NTP残差/漂移），正向修正
-        /// - p5 过大（> 200ms）：NTP 同步未完成，负向修正到合理范围
-        /// 
-        /// 线程安全：EyeTracking 和 MoCap 接收线程并发调用，需加锁。
-        /// </summary>
-        /// <param name="rawDelay">原始延迟值（未校正）</param>
-        private void UpdateClockOffsetCorrection(long rawDelay)
-        {
-            // 仅在 UDP 时钟同步尚未完成时进行 fallback 校正
-            // 同步完成后 ClockDiff 已正确校正，此方法不会被调用
-
-            // 正偏移：发送端时钟比 PC 慢
-            if (rawDelay > 500)
-            {
-                _dynamicClockOffsetMs = -((rawDelay / 1) - (rawDelay % 10));
-                return;
-            }
-            // 负偏移：发送端时钟比 PC 快
-            if (rawDelay < -500)
-            {
-                _dynamicClockOffsetMs = -((rawDelay / 1) + (Math.Abs(rawDelay) % 10));
-                return;
-            }
-
-            // 偏移已降到 500ms 以内，清除校正量
-            _dynamicClockOffsetMs = 0;
         }
 
         /// <summary>

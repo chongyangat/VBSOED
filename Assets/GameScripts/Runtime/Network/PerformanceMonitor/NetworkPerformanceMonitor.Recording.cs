@@ -4,6 +4,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Collections.Generic;
+using System.Globalization;
 using UnityEngine;
 
 namespace GameMain
@@ -93,7 +94,7 @@ namespace GameMain
                 _recordingWriter.AutoFlush = true;
 
                 // 写入CSV表头
-                _recordingWriter.WriteLine("序号,采集时间,发出时间,链路,延迟(毫秒),抖动(毫秒),丢包率(%),最小延迟,最大延迟,中位延迟,95百分位延迟,99百分位延迟,帧到达延迟,帧间隔（毫秒）,丢帧率(%)");
+                _recordingWriter.WriteLine(GetCsvHeader());
 
                 // A previous recording may have been stopped while the writer
                 // thread still had queued samples. Never let stale rows leak into
@@ -300,8 +301,12 @@ namespace GameMain
             _recordingSb.Append(data.sampleTimestamp).Append(',');
 
             // 发出时间（UTC+8）
-            DateTime dateTime = new DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(data.sentTimestamp);
-            _recordingSb.Append(FormatTimestamp(dateTime)).Append(',');
+            if (data.sentTimestamp > 0)
+            {
+                DateTime dateTime = new DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(data.sentTimestamp);
+                _recordingSb.Append(FormatTimestamp(dateTime));
+            }
+            _recordingSb.Append(',');
 
             _recordingSb.Append(data.link).Append(',');
 
@@ -316,8 +321,27 @@ namespace GameMain
             AppendFloat(_recordingSb, data.frameArrivalDelay).Append(',');
             AppendFloat(_recordingSb, data.frameInterval).Append(',');
             AppendFloat(_recordingSb, data.frameLossRate);
+            _recordingSb.Append(',').Append(data.measurementType ?? string.Empty);
+            _recordingSb.Append(',').Append(data.syncValid ? "true" : "false");
+            _recordingSb.Append(',').Append(data.syncState ?? string.Empty);
+            _recordingSb.Append(',').Append(data.clockOffsetMs.ToString("F3", CultureInfo.InvariantCulture));
+            _recordingSb.Append(',').Append(data.syncRttMs.ToString("F3", CultureInfo.InvariantCulture));
+            _recordingSb.Append(',').Append(data.syncAgeMs.ToString("F1", CultureInfo.InvariantCulture));
+            _recordingSb.Append(',').Append(data.offsetUncertaintyMs.ToString("F3", CultureInfo.InvariantCulture));
+            _recordingSb.Append(',').Append(data.syncSampleCount);
 
             return _recordingSb.ToString();
+        }
+
+        private const string CsvHeader =
+            "序号,采集时间,发出时间,链路,延迟(毫秒),抖动(毫秒),丢包率(%),最小延迟,最大延迟," +
+            "中位延迟,95百分位延迟,99百分位延迟,帧到达延迟,帧间隔（毫秒）,丢帧率(%)," +
+            "测量类型,时钟同步有效,时钟同步状态,时钟偏移(毫秒),同步RTT(毫秒),同步年龄(毫秒)," +
+            "偏移不确定度上界(毫秒),同步样本数";
+
+        internal static string GetCsvHeader()
+        {
+            return CsvHeader;
         }
 
         /// <summary>
@@ -328,7 +352,7 @@ namespace GameMain
         {
             if (!appendNegativeSign || value >= 0)
             {
-                sb.Append(value.ToString("F2"));
+                sb.Append(value.ToString("F2", CultureInfo.InvariantCulture));
             }
             else
             {

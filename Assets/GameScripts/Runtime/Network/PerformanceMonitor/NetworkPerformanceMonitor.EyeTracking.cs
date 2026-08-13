@@ -51,6 +51,7 @@ namespace GameMain
         private void RecordEyeTrackingData(string link, uint sequence, ulong timestamp, double arrivalTimeMs)
         {
             var linkData = GetLinkData(link);
+            UDPClockSync.ClockSyncSnapshot sync = UDPClockSync.GetSnapshot();
 
             // 检测是否是新会话的开始
             bool isNewSession = false;
@@ -83,7 +84,7 @@ namespace GameMain
             if (isNewSession)
             {
                 // 只计算延迟，不计算丢包率
-                dataArrivalDelay = CalculateFrameArrivalDelay(timestamp, arrivalTimeMs);
+                dataArrivalDelay = CalculateFrameArrivalDelay(timestamp, arrivalTimeMs, true, sync);
                 dataInterval = CalculateFrameInterval(link, timestamp);
                 dataJitter = CalculateFrameJitter(link, dataInterval);
                 // 新会话，丢包率和丢帧率都为0
@@ -93,15 +94,19 @@ namespace GameMain
             else
             {
                 // 正常计算所有指标
-                dataArrivalDelay = CalculateFrameArrivalDelay(timestamp, arrivalTimeMs);
+                dataArrivalDelay = CalculateFrameArrivalDelay(timestamp, arrivalTimeMs, true, sync);
                 dataInterval = CalculateFrameInterval(link, timestamp);
                 dataJitter = CalculateFrameJitter(link, dataInterval);
                 dataLossRate = CalculateFrameLossRate(link, sequence);
                 packetLoss = CalculatePacketLoss(link);
             }
 
-            // sentTimestamp = 发送时间（VR时间戳转PC时钟域：PC = VR - ClockDiff）
-            ulong sentTimestamp = (ulong)((double)timestamp - UDPClockSync.ClockDiff);
+            // Keep the sender time comparable to the PC receive time only while
+            // synchronization is measurement-ready. Unsynchronized rows retain
+            // their original Quest timestamp and are explicitly marked invalid.
+            ulong sentTimestamp = sync.IsReady
+                ? (ulong)Math.Max(0d, (double)timestamp - sync.ClockDiff)
+                : 0UL;
             // sampleTimestamp = 采集时间（数据到达PC的接收时间，与CalculateFrameArrivalDelay使用同一到达时间）
             double receiveTimeMs = arrivalTimeMs > 0 ? arrivalTimeMs : UDPClockSync.GetLocalUnixTimeMsD();
             var sampleTimestamp = UnixTimeMillisecondsToDateTime((ulong)receiveTimeMs);
@@ -126,7 +131,15 @@ namespace GameMain
                 frameInterval = dataInterval >= 0 ? dataInterval : -1,
                 frameLossRate = dataLossRate >= 0 ? dataLossRate : -1,
                 sequenceNumber = sequence,
-                link = link
+                link = link,
+                measurementType = "Estimated VR->PC one-way delay",
+                syncValid = sync.IsReady,
+                syncState = sync.State,
+                clockOffsetMs = sync.ClockDiff,
+                syncRttMs = sync.RoundTripTimeMs,
+                syncAgeMs = sync.AgeMs,
+                offsetUncertaintyMs = sync.OffsetUncertaintyMs,
+                syncSampleCount = sync.SampleCount
             };
 
             // 先添加到历史缓冲区（不调用 AddToHistoryWithRecording 以避免重复写入）
@@ -153,7 +166,15 @@ namespace GameMain
                 frameInterval = dataInterval >= 0 ? dataInterval : -1,
                 frameLossRate = dataLossRate >= 0 ? dataLossRate : -1,
                 sequenceNumber = sequence,
-                link = link
+                link = link,
+                measurementType = "Estimated VR->PC one-way delay",
+                syncValid = sync.IsReady,
+                syncState = sync.State,
+                clockOffsetMs = sync.ClockDiff,
+                syncRttMs = sync.RoundTripTimeMs,
+                syncAgeMs = sync.AgeMs,
+                offsetUncertaintyMs = sync.OffsetUncertaintyMs,
+                syncSampleCount = sync.SampleCount
             };
 
             // 更新历史缓冲区中的数据
