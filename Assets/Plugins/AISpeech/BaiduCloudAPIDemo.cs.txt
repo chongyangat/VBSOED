@@ -1,0 +1,48 @@
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+using System.IO;
+
+namespace NG.AISpeech 
+{
+    public class BaiduCloudAPIDemo : MonoBehaviour
+    {
+        [SerializeField] private AudioRecorder audioRecorder;
+        [SerializeField] AudioSource audioSource;
+
+#if UNITY_EDITOR
+        private void Update()
+        {
+            if (Input.GetKeyDown(KeyCode.R)) 
+            {
+                audioRecorder.StartRecording();
+            }
+            if (Input.GetKeyUp(KeyCode.R))
+            {
+                var bytes = audioRecorder.StopRecording();
+                BaiduCloudAPI.SpeechToText(bytes, (content) =>
+                {
+                    if (string.IsNullOrEmpty(content)) return;
+                    AccountModule.instance.GetAIChat(content, (res) =>
+                    {
+                        BaiduCloudAPI.TextToSpeech(res, (clip) =>
+                        {
+                            audioSource.clip = clip;
+                            audioSource.Play();
+                        });
+                    });
+                });
+
+            }
+            if (Input.GetKeyDown(KeyCode.T))
+            {
+                BaiduCloudAPI.TextToSpeech("您好，我是度小美，有什么问题您可以随时问我", (clip) =>
+                {
+                    audioSource.clip = clip;
+                    audioSource.Play();
+                });
+            }
+        }
+#endif
+    }
+}

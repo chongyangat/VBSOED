@@ -1,0 +1,71 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1001 &3359471303691932840
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 367530198234023660, guid: 34e33a767ff4c3e41aad6a700b3aba11, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 367530198234023660, guid: 34e33a767ff4c3e41aad6a700b3aba11, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 367530198234023660, guid: 34e33a767ff4c3e41aad6a700b3aba11, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 367530198234023660, guid: 34e33a767ff4c3e41aad6a700b3aba11, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 367530198234023660, guid: 34e33a767ff4c3e41aad6a700b3aba11, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 367530198234023660, guid: 34e33a767ff4c3e41aad6a700b3aba11, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 367530198234023660, guid: 34e33a767ff4c3e41aad6a700b3aba11, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 367530198234023660, guid: 34e33a767ff4c3e41aad6a700b3aba11, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 367530198234023660, guid: 34e33a767ff4c3e41aad6a700b3aba11, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 367530198234023660, guid: 34e33a767ff4c3e41aad6a700b3aba11, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1032004259652541526, guid: 34e33a767ff4c3e41aad6a700b3aba11, type: 3}
+      propertyPath: m_Name
+      value: Cheese_ipc281_Var01
+      objectReference: {fileID: 0}
+    - target: {fileID: 1536455453547445635, guid: 34e33a767ff4c3e41aad6a700b3aba11, type: 3}
+      propertyPath: m_Materials.Array.data[0]
+      value: 
+      objectReference: {fileID: 2100000, guid: fb91608cf2b8db94aae64eff1288601d, type: 2}
+    - target: {fileID: 1913483077932859270, guid: 34e33a767ff4c3e41aad6a700b3aba11, type: 3}
+      propertyPath: sceneId
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1913483077932859270, guid: 34e33a767ff4c3e41aad6a700b3aba11, type: 3}
+      propertyPath: _assetId
+      value: 3468747607
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 34e33a767ff4c3e41aad6a700b3aba11, type: 3}

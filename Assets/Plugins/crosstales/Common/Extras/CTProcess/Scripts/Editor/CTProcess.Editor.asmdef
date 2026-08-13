@@ -1,0 +1,18 @@
+{
+    "name": "CTProcess.Editor",
+    "rootNamespace": "CTProcess.Editor",
+    "references": [
+        "GUID:1d9da239a1e1e9c408d8dcb8d40b5ea7"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -1,0 +1,17 @@
+{
+  "name": "com.bshsf.csvutility",
+  "version": "1.0.1",
+  "displayName": "Csv Utility",
+  "description": "Toolkit for handling, loading, saving, updating, and appending .csv files.",
+  "unity": "2020.4",
+  "author": {
+    "name": "bian shanghai"
+  },
+  "samples": [
+    {
+      "displayName": "CSV Utility Demo",
+      "description": "Usage scenarios for CSV utility.",
+      "path": "Samples~/Example"
+    }
+  ]
+}

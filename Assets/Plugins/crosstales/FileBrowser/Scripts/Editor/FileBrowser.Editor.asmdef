@@ -1,0 +1,20 @@
+{
+    "name": "FileBrowser.Editor",
+    "rootNamespace": "Crosstales.FB.Editor",
+    "references": [
+        "GUID:92128250c25693744aeb4267f50aabd1",
+        "GUID:1dfd6343d4d444a48af591c0aabd16e4",
+        "GUID:1d9da239a1e1e9c408d8dcb8d40b5ea7"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
