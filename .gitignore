@@ -34,6 +34,10 @@
 /Assets/TestOutput/
 /Assets/TestOutput.meta
 
+# XR Simulation writes local editor preferences here
+/Assets/XR/Temp/
+/Assets/XR/Temp.meta
+
 # Android and Gradle-generated files
 /.gradle/
 /**/.gradle/
@@ -80,4 +84,3 @@ Desktop.ini
 *.p12
 *.pem
 *.key
-
