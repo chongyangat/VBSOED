@@ -55653,7 +55653,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_NokovClient: {fileID: 279307849}
-  m_DefaultIP: 192.168.51.4
+  m_DefaultIP: 192.168.1.31
 --- !u!4 &376546750
 Transform:
   m_ObjectHideFlags: 0

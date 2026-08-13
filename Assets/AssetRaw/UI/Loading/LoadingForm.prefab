@@ -180,7 +180,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u89C6\u89C9\u884C\u4E3A\u6A21\u62DF\u4E0E\u5206\u6790\u7BA1\u7406\u7CFB\u7EDF"
+  m_text: Visual Behavior Simulation & Analysis System
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: f70304c8e8fc93447acc551a922415b0, type: 2}
   m_sharedMaterial: {fileID: 51243636360183103, guid: f70304c8e8fc93447acc551a922415b0, type: 2}
@@ -210,9 +210,9 @@ MonoBehaviour:
   m_fontSize: 41.46
   m_fontSizeBase: 41.46
   m_fontWeight: 400
-  m_enableAutoSizing: 0
-  m_fontSizeMin: 18
-  m_fontSizeMax: 72
+  m_enableAutoSizing: 1
+  m_fontSizeMin: 24
+  m_fontSizeMax: 41.46
   m_fontStyle: 0
   m_HorizontalAlignment: 2
   m_VerticalAlignment: 512
@@ -223,7 +223,7 @@ MonoBehaviour:
   m_lineSpacingMax: 0
   m_paragraphSpacing: 0
   m_charWidthMaxAdj: 0
-  m_enableWordWrapping: 1
+  m_enableWordWrapping: 0
   m_wordWrappingRatios: 0.4
   m_overflowMode: 0
   m_linkedTextComponent: {fileID: 0}
@@ -729,7 +729,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u201C\u7528\u79D1\u6280\u8FD8\u539F\u89C6\u754C\uFF0C\u4EE5\u884C\u52A8\u70B9\u4EAE\u5149\u660E\u201D"
+  m_text: "Restoring vision through technology, illuminating lives through action."
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: f70304c8e8fc93447acc551a922415b0, type: 2}
   m_sharedMaterial: {fileID: 51243636360183103, guid: f70304c8e8fc93447acc551a922415b0, type: 2}
@@ -759,9 +759,9 @@ MonoBehaviour:
   m_fontSize: 35
   m_fontSizeBase: 35
   m_fontWeight: 400
-  m_enableAutoSizing: 0
+  m_enableAutoSizing: 1
   m_fontSizeMin: 18
-  m_fontSizeMax: 72
+  m_fontSizeMax: 35
   m_fontStyle: 1
   m_HorizontalAlignment: 2
   m_VerticalAlignment: 512
@@ -772,7 +772,7 @@ MonoBehaviour:
   m_lineSpacingMax: 0
   m_paragraphSpacing: 0
   m_charWidthMaxAdj: 0
-  m_enableWordWrapping: 1
+  m_enableWordWrapping: 0
   m_wordWrappingRatios: 0.4
   m_overflowMode: 0
   m_linkedTextComponent: {fileID: 0}

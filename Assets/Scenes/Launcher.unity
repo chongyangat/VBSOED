@@ -5675,7 +5675,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   m_NokovClient: {fileID: 1911401007}
   m_Aavatar: {fileID: 5062048440951968341}
-  m_DefaultIP: 192.168.51.4
+  m_DefaultIP: 192.168.1.31
 --- !u!1 &2130122066
 GameObject:
   m_ObjectHideFlags: 0

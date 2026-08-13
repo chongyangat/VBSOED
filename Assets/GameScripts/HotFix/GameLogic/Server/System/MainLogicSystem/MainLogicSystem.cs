@@ -400,7 +400,7 @@ namespace GameLogic
         /// Current PC endpoint on the EYE-VRLab WLAN. LAN discovery remains the primary
         /// connection path; this address is used only when discovery receives no reply.
         /// </summary>
-        private const string ClientFallbackServerIp = "192.168.51.4";
+        private const string ClientFallbackServerIp = "192.168.1.31";
 
         private const int ClientDiscoveryFallbackDelayMs = 6000;
         private int m_ClientDiscoveryGeneration;
