@@ -95,9 +95,17 @@ namespace GameMain
                 // 写入CSV表头
                 _recordingWriter.WriteLine("序号,采集时间,发出时间,链路,延迟(毫秒),抖动(毫秒),丢包率(%),最小延迟,最大延迟,中位延迟,95百分位延迟,99百分位延迟,帧到达延迟,帧间隔（毫秒）,丢帧率(%)");
 
+                // A previous recording may have been stopped while the writer
+                // thread still had queued samples. Never let stale rows leak into
+                // the next session.
+                lock (_queueLock)
+                {
+                    _recordingQueue.Clear();
+                }
+
                 _recordingFilePath = filePath;
-                _isRecording = true;
                 _recordingIndex = 0;
+                _isRecording = true;
 
                 // 启动写入线程
                 StartRecordingThread();
@@ -155,13 +163,15 @@ namespace GameMain
         /// </summary>
         private void RecordingThreadLoop()
         {
-            while (_recordingThreadRunning)
+            while (true)
             {
                 // 等待数据
                 _recordingEvent.WaitOne();
 
-                // 处理队列中的所有数据
-                while (_recordingThreadRunning)
+                // Drain every queued sample before honoring a stop request. The
+                // old loop exited as soon as _recordingThreadRunning became false,
+                // which silently discarded the final measurements.
+                while (true)
                 {
                     PerformanceData dataToWrite = default;
                     bool hasData = false;
@@ -193,6 +203,11 @@ namespace GameMain
                     {
                         Debug.LogError($"[NetworkPerformanceMonitor] 写入录制文件失败: {e.Message}");
                     }
+                }
+
+                if (!_recordingThreadRunning)
+                {
+                    break;
                 }
             }
         }

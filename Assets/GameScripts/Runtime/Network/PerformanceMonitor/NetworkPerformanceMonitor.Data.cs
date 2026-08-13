@@ -266,13 +266,14 @@ namespace GameMain
                 totalLostPackets = 0;
                 totalPackets = 0;
                 currentSequenceNumber = 0;
-                isActive = false;
                 lastFrameTimestamp = 0;
                 lastUnixTimestamp = 0;
                 totalFrames = 0;
                 totalLostFrames = 0;
                 lastReportedIndex = 0;
-                // 保留优先级设置
+                // ResetStatistics only clears measurements. Preserve link
+                // availability and priority so starting a new recording does not
+                // silently stop sampling an already-connected endpoint.
                 Array.Clear(historyBuffer, 0, historyBuffer.Length);
                 Array.Clear(latencySamples, 0, latencySamples.Length);
                 Array.Clear(frameIntervalSamples, 0, frameIntervalSamples.Length);

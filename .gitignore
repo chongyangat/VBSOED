@@ -13,6 +13,7 @@
 /[Bb]undles/
 /.codex-build-temp/
 /TestResults/
+/TestOutput/
 /CodeCoverage/
 
 # HybridCLR generated output and copied hot-update assemblies

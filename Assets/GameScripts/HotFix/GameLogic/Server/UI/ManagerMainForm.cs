@@ -3,6 +3,7 @@ using UnityEngine.UI;
 using UnityEngine;
 using TMPro;
 using System;
+using System.IO;
 using GameMain;
 using Crosstales.FB;
 using Mirror;
@@ -87,7 +88,10 @@ namespace GameLogic
         /// </summary>
         private void OnSelectSavePath()
         {
-            string path = FileBrowser.Instance.OpenSingleFolder("Select Save Folder", m_SavedPathText.text);
+            string initialPath = HasConfiguredSavePath()
+                ? m_SavedPathText.text
+                : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            string path = FileBrowser.Instance.OpenSingleFolder("Select Save Folder", initialPath);
             // 输出日志
             Log.Info("选择保存路径：" + path);
 
@@ -152,24 +156,32 @@ namespace GameLogic
 
         private void OnStartStopRecord(bool isOn)
         {
+            string savePath = string.Empty;
+
             // 开始录制
             if (isOn)
             {
-                // 检查路径
-                if (string.IsNullOrEmpty(m_SavedPathText.text))
+                // Resolve a writable path. The old implementation disabled this
+                // toggle while the placeholder was visible, so clicks were silently
+                // ignored and no recording callback was ever invoked.
+                if (!TryResolveSavePath(out savePath))
                 {
-                    // 输出日志
-                    Log.Error("请填写录制保存地址。");
-                    m_RecordToggle.isOn = false;
+                    m_RecordToggle.SetIsOnWithoutNotify(false);
                     return;
                 }
+
+                m_CurrentSchemeFolderPath = string.Empty;
                 // 重置时间
                 ResetRecordData();
 
                 // 如果性能监控Toggle勾选，则启动性能监控
-                if (m_PerformanceMonitorToggle != null && m_PerformanceMonitorToggle.isOn)
+                bool shouldRecordPerformance =
+                    m_PerformanceMonitorToggle != null && m_PerformanceMonitorToggle.isOn;
+                if (shouldRecordPerformance && !StartPerformanceMonitor())
                 {
-                    StartPerformanceMonitor();
+                    Log.Error("Performance recording could not start because the network monitor is unavailable.");
+                    m_RecordToggle.SetIsOnWithoutNotify(false);
+                    return;
                 }
                 
                 // 启动商品运动数据录制
@@ -192,6 +204,18 @@ namespace GameLogic
             if (isOn)
             {
                 schemeEvent.SaveStart(m_SavedPathText.text);
+
+                // SchemeSys normally creates a timestamped session folder and
+                // synchronously invokes OnSchemeFolderCreated. Keep a direct
+                // fallback so performance recording still starts if that event is
+                // unavailable or arrives after this UI callback.
+                if (m_PerformanceMonitorToggle != null &&
+                    m_PerformanceMonitorToggle.isOn &&
+                    m_PerformanceMonitor != null &&
+                    !m_PerformanceMonitor.IsRecording)
+                {
+                    TryStartPerformanceRecording(savePath, "scheme-folder event was not received");
+                }
             }
             else
             {
@@ -202,16 +226,26 @@ namespace GameLogic
         /// <summary>
         /// 初始化性能监控
         /// </summary>
-        private void InitializePerformanceMonitor()
+        private bool InitializePerformanceMonitor()
         {
-            if (m_PerformanceMonitorInitialized) return;
+            if (m_PerformanceMonitorInitialized && m_PerformanceMonitor != null)
+            {
+                return true;
+            }
+
+            m_PerformanceMonitor = NetworkPerformanceMonitor.Instance;
+            if (m_PerformanceMonitor != null)
+            {
+                m_PerformanceMonitorInitialized = true;
+                return true;
+            }
 
             // 获取NetworkManager实例
             NetworkManager networkManager = NetworkManager.singleton;
             if (networkManager == null)
             {
-                Log.Warning("NetworkManager not found, performance monitor initialization skipped.");
-                return;
+                Log.Error("NetworkManager not found; performance monitor initialization failed.");
+                return false;
             }
 
             // 使用集成助手设置性能监控
@@ -220,19 +254,24 @@ namespace GameLogic
 #else
             m_PerformanceMonitor = NetworkPerformanceIntegration.SetupNetworkPerformanceMonitor(networkManager, false);
 #endif
-            m_PerformanceMonitorInitialized = true;
-            Log.Info("Performance monitor initialized.");
+            m_PerformanceMonitorInitialized = m_PerformanceMonitor != null;
+            if (m_PerformanceMonitorInitialized)
+            {
+                Log.Info("Performance monitor initialized.");
+            }
+
+            return m_PerformanceMonitorInitialized;
         }
 
         /// <summary>
         /// 启动性能监控
         /// </summary>
-        private void StartPerformanceMonitor()
+        private bool StartPerformanceMonitor()
         {
             // 确保性能监控已初始化
-            if (!m_PerformanceMonitorInitialized)
+            if (!InitializePerformanceMonitor())
             {
-                InitializePerformanceMonitor();
+                return false;
             }
 
             // 启用性能监控
@@ -240,8 +279,20 @@ namespace GameLogic
             {
                 m_PerformanceMonitor.IsEnabled = true;
                 m_PerformanceMonitor.ResetStatistics();
+
+                // The monitor may be created after Mirror's OnStartServer callback,
+                // so synchronize the PC/VR link state when recording begins.
+                // Packet-driven eye/mocap links reactivate themselves.
+                if (NetworkServer.active || NetworkClient.active)
+                {
+                    m_PerformanceMonitor.UpdateLinkActivity("PC<->VR 状态同步");
+                }
+
                 Log.Info("Performance monitor started.");
+                return true;
             }
+
+            return false;
         }
         
         /// <summary>
@@ -330,12 +381,12 @@ namespace GameLogic
             Log.Info($"ManagerMainForm: 方案文件夹已创建: {folderPath}");
             
             // 实时录制开始录制到方案文件夹
-            if (m_PerformanceMonitor != null && m_PerformanceMonitor.IsEnabled)
+            if (m_PerformanceMonitorToggle != null &&
+                m_PerformanceMonitorToggle.isOn &&
+                m_PerformanceMonitor != null &&
+                m_PerformanceMonitor.IsEnabled)
             {
-                string csvPath = System.IO.Path.Combine(folderPath,
-                    $"NetworkPerformance_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
-                m_PerformanceMonitor.StartRecording(csvPath);
-                Log.Info($"ManagerMainForm: 开始性能监控实时录制: {csvPath}");
+                TryStartPerformanceRecording(folderPath, "scheme folder created");
             }
             
             // 商品运动数据录制开始录制到方案文件夹
@@ -377,23 +428,94 @@ namespace GameLogic
             }
         }
 
+        private bool HasConfiguredSavePath()
+        {
+            return m_SavedPathText != null &&
+                   !string.IsNullOrWhiteSpace(m_SavedPathText.text) &&
+                   !m_SavedPathText.text.Trim().Equals(
+                       SAVE_PATH_PLACEHOLDER,
+                       StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Resolves a writable recording root. If the operator has not selected a
+        /// folder, use a visible folder under Documents instead of leaving the
+        /// Start Recording control disabled without feedback.
+        /// </summary>
+        private bool TryResolveSavePath(out string savePath)
+        {
+            savePath = HasConfiguredSavePath() ? m_SavedPathText.text.Trim() : string.Empty;
+            if (string.IsNullOrEmpty(savePath))
+            {
+                string documentsPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                if (string.IsNullOrEmpty(documentsPath))
+                {
+                    documentsPath = Application.persistentDataPath;
+                }
+
+                savePath = Path.Combine(documentsPath, "VBSOED", "Recordings");
+            }
+
+            try
+            {
+                Directory.CreateDirectory(savePath);
+                m_SavedPathText.text = savePath;
+                PlayerPrefs.SetString(SAVED_PATH_KEY, savePath);
+                PlayerPrefs.Save();
+                return true;
+            }
+            catch (Exception exception)
+            {
+                Log.Error($"Unable to use recording folder '{savePath}': {exception.Message}");
+                savePath = string.Empty;
+                return false;
+            }
+        }
+
+        private bool TryStartPerformanceRecording(string folderPath, string source)
+        {
+            if (m_PerformanceMonitor == null)
+            {
+                Log.Error($"Performance recording failed ({source}): monitor is unavailable.");
+                return false;
+            }
+
+            if (m_PerformanceMonitor.IsRecording)
+            {
+                return true;
+            }
+
+            try
+            {
+                Directory.CreateDirectory(folderPath);
+                string csvPath = Path.Combine(
+                    folderPath,
+                    $"NetworkPerformance_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
+                bool started = m_PerformanceMonitor.StartRecording(csvPath);
+                if (!started || !m_PerformanceMonitor.IsRecording)
+                {
+                    Log.Error($"Performance recording failed ({source}): {csvPath}");
+                    return false;
+                }
+
+                Log.Info($"Performance recording started ({source}): {csvPath}");
+                return true;
+            }
+            catch (Exception exception)
+            {
+                Log.Error($"Performance recording failed ({source}): {exception.Message}");
+                return false;
+            }
+        }
+
         private void ResetRecordUI()
         {
             ResetRecordData();
-            bool hasSavePath = !string.IsNullOrEmpty(m_SavedPathText.text)
-                               && !m_SavedPathText.text.Equals(SAVE_PATH_PLACEHOLDER);
-
-            // The performance-monitor option is independent of the save-path
-            // picker, so the operation area must remain visible. Recording is
-            // disabled until the user chooses a folder.
+            // Keep recording available. TryResolveSavePath chooses a safe default
+            // when the user starts without first browsing for a folder.
             m_RecordFunRoot.SetActive(true);
-            m_RecordToggle.interactable = hasSavePath;
-
-            if (!hasSavePath)
-            {
-                m_RecordToggle.SetIsOnWithoutNotify(false);
-                Log.Warning("请填写录制保存地址。");
-            }
+            m_RecordToggle.interactable = true;
+            m_RecordToggle.SetIsOnWithoutNotify(false);
         }
 
         /// <summary>

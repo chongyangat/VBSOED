@@ -327,6 +327,94 @@ public class NetworkPerformanceTest
         Debug.Log($"[测试] 首行: {lines[1]}");
     }
 
+    [Test]
+    [Description("The recording thread must flush every queued sample before stopping")]
+    public void Test_Recording_StopFlushesPendingSamples()
+    {
+        string testDir = Path.Combine(Application.dataPath, "..", "Temp", "NetworkPerfRecordingTest");
+        Directory.CreateDirectory(testDir);
+        string csvPath = Path.Combine(testDir, "recording_flush.csv");
+
+        GameObject monitorObject = new GameObject("NetworkPerformanceMonitor_RecordingTest");
+        NetworkPerformanceMonitor monitor = monitorObject.AddComponent<NetworkPerformanceMonitor>();
+
+        try
+        {
+            Assert.IsTrue(monitor.StartRecording(csvPath));
+
+            MethodInfo writeMethod = typeof(NetworkPerformanceMonitor).GetMethod(
+                "WriteToRecordingFile",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(writeMethod);
+
+            for (int i = 0; i < 32; i++)
+            {
+                NetworkPerformanceMonitor.PerformanceData sample = new NetworkPerformanceMonitor.PerformanceData
+                {
+                    sampleTimestamp = "2026-08-13 23:00:00.000",
+                    sentTimestamp = 1786633200000UL,
+                    link = "PC<->VR 状态同步",
+                    latency = i,
+                    jitter = 1f,
+                    packetLoss = 0f,
+                    latencyMin = 0f,
+                    latencyMax = i,
+                    latencyMedian = i / 2f,
+                    latency95th = i,
+                    latency99th = i,
+                    frameArrivalDelay = -1f,
+                    frameInterval = -1f,
+                    frameLossRate = -1f,
+                    sequenceNumber = (uint)(i + 1)
+                };
+
+                writeMethod.Invoke(monitor, new object[] { sample });
+            }
+
+            Assert.AreEqual(csvPath, monitor.StopRecording());
+            Assert.AreEqual(33, File.ReadAllLines(csvPath).Length,
+                "CSV should contain one header and every queued sample after StopRecording.");
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(monitorObject);
+        }
+    }
+
+    [Test]
+    [Description("Resetting statistics must preserve an active link and allow CSV sampling")]
+    public void Test_Recording_ActiveLinkProducesCsvRowAfterStatisticsReset()
+    {
+        const string linkName = "PC<->VR 状态同步";
+        string testDir = Path.Combine(Application.dataPath, "..", "Temp", "NetworkPerfRecordingTest");
+        Directory.CreateDirectory(testDir);
+        string csvPath = Path.Combine(testDir, "active_link.csv");
+
+        GameObject monitorObject = new GameObject("NetworkPerformanceMonitor_ActiveLinkTest");
+        NetworkPerformanceMonitor monitor = monitorObject.AddComponent<NetworkPerformanceMonitor>();
+
+        try
+        {
+            monitor.UpdateLinkActivity(linkName);
+            monitor.ResetStatistics();
+            Assert.IsTrue(monitor.IsLinkActive(linkName),
+                "ResetStatistics must not deactivate a connected link.");
+
+            Assert.IsTrue(monitor.StartRecording(csvPath));
+            monitor.SamplePerformanceData(linkName);
+            monitor.StopRecording();
+
+            string[] lines = File.ReadAllLines(csvPath);
+            Assert.AreEqual(2, lines.Length,
+                "CSV should contain a header and one sampled link row.");
+            StringAssert.Contains(linkName, lines[1]);
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(monitorObject);
+        }
+    }
+
     #endregion
 
     [TearDown]
