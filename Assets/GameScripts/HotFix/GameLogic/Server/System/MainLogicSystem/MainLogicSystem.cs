@@ -400,7 +400,7 @@ namespace GameLogic
         /// Current PC endpoint on the EYE-VRLab WLAN. LAN discovery remains the primary
         /// connection path; this address is used only when discovery receives no reply.
         /// </summary>
-        private const string ClientFallbackServerIp = "192.168.1.31";
+        private const string ClientFallbackServerIp = "192.168.51.4";
 
         private const int ClientDiscoveryFallbackDelayMs = 6000;
         private int m_ClientDiscoveryGeneration;
@@ -412,7 +412,21 @@ namespace GameLogic
                 return;
             }
 
-            m_NetworkDiscovery.StartDiscovery();
+            var roomManager = ASUNetworkRoomManager.singleton;
+            if (m_NetworkDiscovery == null && roomManager != null)
+            {
+                m_NetworkDiscovery = roomManager.GetComponent<NetworkDiscovery>();
+            }
+
+            if (m_NetworkDiscovery != null)
+            {
+                m_NetworkDiscovery.StartDiscovery();
+            }
+            else
+            {
+                Log.Warning("LAN discovery is unavailable; the client will use the direct fallback endpoint.");
+            }
+
             int generation = ++m_ClientDiscoveryGeneration;
             TryConnectFallbackServer(generation).Forget();
         }
@@ -428,12 +442,23 @@ namespace GameLogic
                 return;
             }
 
-            m_NetworkDiscovery.StopDiscovery();
-            ASUNetworkRoomManager.singleton.networkAddress = ClientFallbackServerIp;
+            if (m_NetworkDiscovery != null)
+            {
+                m_NetworkDiscovery.StopDiscovery();
+            }
+
+            var roomManager = ASUNetworkRoomManager.singleton;
+            if (roomManager == null)
+            {
+                Log.Warning("Direct fallback connection was cancelled because the network manager is no longer available.");
+                return;
+            }
+
+            roomManager.networkAddress = ClientFallbackServerIp;
             Log.Warning(
                 $"No LAN discovery reply after {ClientDiscoveryFallbackDelayMs / 1000}s; "
                 + $"connecting directly to EYE-VRLab PC {ClientFallbackServerIp}:7777.");
-            ASUNetworkRoomManager.singleton.StartClient();
+            roomManager.StartClient();
             InitGaze(ClientFallbackServerIp);
             GameModule.Event.Fire(ServerDiscoveredEventArgs.EventId,
                 ServerDiscoveredEventArgs.Create(ClientFallbackServerIp));
@@ -1320,9 +1345,18 @@ namespace GameLogic
             {
                 ASUNetworkRoomManager.singleton.StopHost();
             }
-            m_NetworkDiscovery.StopDiscovery();
+            if (m_NetworkDiscovery != null)
+            {
+                m_NetworkDiscovery.StopDiscovery();
+            }
 #else
-
+            // Invalidate delayed fallback tasks before their continuation can touch
+            // objects destroyed during shutdown or a scene/module reload.
+            ++m_ClientDiscoveryGeneration;
+            if (m_NetworkDiscovery != null)
+            {
+                m_NetworkDiscovery.StopDiscovery();
+            }
 #endif
             // 注册事件（公共）
             GameModule.Event.Unsubscribe(TeleportPlayerEventArgs.EventId, OnTeleportPlayer);
@@ -1344,7 +1378,10 @@ namespace GameLogic
             // 注销准备就绪状态
             GameEvent.RemoveEventListener<bool>(ILoginUI_Event.OnUserReadyChange, OnUserReadyChange);
             // 注销发现服务端事件
-            m_NetworkDiscovery.OnServerFound.RemoveListener(OnDiscoveredServer);
+            if (m_NetworkDiscovery != null)
+            {
+                m_NetworkDiscovery.OnServerFound.RemoveListener(OnDiscoveredServer);
+            }
             // 注销根据动捕修正视角事件
             GameEvent.RemoveEventListener(IActorLogicEvent_Event.FixViewByMotionCapture, OnFixViewByMotionCapture);
             // 注销进入大厅房间事件
