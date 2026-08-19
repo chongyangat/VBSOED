@@ -7,6 +7,11 @@ namespace GameMain
     /// </summary>
     public class PositionFollower : MonoBehaviour
     {
+        private const float DefaultFallbackHeight = 1f;
+        private const float DefaultMinTargetHeight = 0.2f;
+        private const float DefaultMaxTargetHeight = 2.5f;
+        private const float DefaultMaxHorizontalDistance = 5f;
+
         [Header("跟随设置")]
         [Tooltip("要跟随的目标物体")]
         public Transform target; // 要跟随的目标物体
@@ -139,6 +144,62 @@ namespace GameMain
 
             _initialOffset = worldPosition - target.position - positionOffset;
             _isInitialized = true;
+        }
+
+        /// <summary>
+        /// 将跟随点的水平位置对齐到指定锚点，同时保留有效的目标高度。
+        /// 目标位置异常时暂停跟随并使用锚点上方的安全高度，
+        /// 避免相机落地或飞离场景。下一次对齐读到有效目标后恢复跟随。
+        /// </summary>
+        public void SnapHorizontalTo(
+            Vector3 anchorPosition,
+            float fallbackHeight = DefaultFallbackHeight,
+            float minTargetHeight = DefaultMinTargetHeight,
+            float maxTargetHeight = DefaultMaxTargetHeight,
+            float maxHorizontalDistance = DefaultMaxHorizontalDistance)
+        {
+            Vector3 alignedPosition = anchorPosition;
+            float targetHeight = target != null
+                ? target.position.y + positionOffset.y - anchorPosition.y
+                : float.NaN;
+            Vector2 horizontalDelta = target != null
+                ? new Vector2(
+                    target.position.x - anchorPosition.x,
+                    target.position.z - anchorPosition.z)
+                : new Vector2(float.NaN, float.NaN);
+            bool hasValidTarget = target != null
+                && IsFinite(target.position)
+                && IsFinite(targetHeight)
+                && targetHeight >= minTargetHeight
+                && targetHeight <= maxTargetHeight
+                && horizontalDelta.sqrMagnitude <= maxHorizontalDistance * maxHorizontalDistance;
+
+            if (hasValidTarget)
+            {
+                alignedPosition.y = anchorPosition.y + targetHeight;
+                enabled = true;
+                SnapTo(alignedPosition);
+            }
+            else
+            {
+                alignedPosition.y = anchorPosition.y + fallbackHeight;
+                transform.position = alignedPosition;
+                _isInitialized = false;
+                enabled = false;
+                Debug.LogWarning(
+                    $"PositionFollower: 目标位置 {target?.position.ToString() ?? "None"} 无效，"
+                    + $"暂停跟随并使用安全位置 {alignedPosition}。");
+            }
+        }
+
+        private static bool IsFinite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
+        private static bool IsFinite(Vector3 value)
+        {
+            return IsFinite(value.x) && IsFinite(value.y) && IsFinite(value.z);
         }
 
         // 重置偏移量到当前位置

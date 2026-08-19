@@ -1200,8 +1200,8 @@ namespace GameLogic
             var sceneName = userData["SceneName"] as string;
 #if MANAGER_SERVER
             // 相机跟随的是数字人的 Center，而不是下面被传送的网络 Player。
-            // 先将 Center 对齐到本次传送点，并重算其相对 Hips 的偏移，避免
-            // PositionFollower 在 LateUpdate 中把相机重新带回动捕原始坐标。
+            // 将 Center 的 X/Z 对齐到本次传送点，Y 轴保留有效的 Hips 高度，
+            // 避免相机落到 StartPos 的地面或被异常动捕坐标带离场景。
             var motionCaptureRoot = GameObject.Find("MotionCapAvatar");
             var cameraTarget = motionCaptureRoot != null
                 ? motionCaptureRoot.transform.Find("avatar_001/Center")
@@ -1215,11 +1215,11 @@ namespace GameLogic
                 var positionFollower = cameraTarget.GetComponent<PositionFollower>();
                 if (positionFollower != null)
                 {
-                    positionFollower.SnapTo(ne.Position);
+                    positionFollower.SnapHorizontalTo(ne.Position);
                 }
                 else
                 {
-                    cameraTarget.position = ne.Position;
+                    cameraTarget.position = ne.Position + Vector3.up;
                 }
 
                 var mainCamera = Camera.main;

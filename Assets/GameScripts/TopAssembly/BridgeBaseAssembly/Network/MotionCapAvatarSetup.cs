@@ -186,8 +186,8 @@ namespace VBSOED
             transform.position = new Vector3(transform.position.x, teleportPos.y, transform.position.z);
 
 #if MANAGER_SERVER
-            // 父对象平移后，重新锚定管理端摄像机跟随点。否则 Center 上的
-            // PositionFollower 会再次使用动捕 Hips 的原始世界坐标覆盖 StartPos。
+            // 父对象平移后，重新锚定管理端摄像机跟随点的 X/Z；Y 轴保留
+            // 有效的 Hips 高度，异常时退回安全高度。
             var cameraTarget = m_Aavatar.transform.Find("Center");
             if (cameraTarget == null)
             {
@@ -198,11 +198,11 @@ namespace VBSOED
                 var positionFollower = cameraTarget.GetComponent<PositionFollower>();
                 if (positionFollower != null)
                 {
-                    positionFollower.SnapTo(teleportPos);
+                    positionFollower.SnapHorizontalTo(teleportPos);
                 }
                 else
                 {
-                    cameraTarget.position = teleportPos;
+                    cameraTarget.position = teleportPos + Vector3.up;
                 }
             }
 #endif
