@@ -350,16 +350,11 @@ namespace Codex.Editor
         {
             string applicationIdentifier =
                 PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.Android);
-            if (!CodexQuestBuildTools.BoundarylessBuildRequested)
-            {
-                return;
-            }
-
             string manifestPath = Path.Combine(path, "src", "main", "AndroidManifest.xml");
             if (!File.Exists(manifestPath))
             {
                 throw new BuildFailedException(
-                    $"Could not add the boundaryless feature; generated manifest not found: {manifestPath}");
+                    $"Could not configure the Quest launch mode; generated manifest not found: {manifestPath}");
             }
 
             var document = new XmlDocument { PreserveWhitespace = true };
@@ -371,6 +366,28 @@ namespace Codex.Editor
             XmlNode existing = document.SelectSingleNode(
                 $"/manifest/uses-feature[@android:name='{BoundarylessFeature}']",
                 namespaceManager);
+
+            if (!CodexQuestBuildTools.BoundarylessBuildRequested)
+            {
+                bool removedBoundarylessFeature = false;
+                if (existing != null)
+                {
+                    existing.ParentNode?.RemoveChild(existing);
+                    document.Save(manifestPath);
+                    removedBoundarylessFeature = true;
+                }
+
+                bool removedFocusWorkaround = RemoveInitialQuestFocusWorkaround(path);
+                if (removedBoundarylessFeature || removedFocusWorkaround)
+                {
+                    Debug.Log(
+                        $"[CodexQuestBuild] Removed stale boundaryless launch configuration "
+                        + $"from standard Quest build: {applicationIdentifier}");
+                }
+
+                return;
+            }
+
             bool changed = false;
             if (existing == null)
             {
@@ -483,6 +500,48 @@ namespace Codex.Editor
             Debug.Log(
                 $"[CodexQuestBuild] Added the initial Quest focus workaround to: "
                 + activitySourcePath);
+        }
+
+        private static bool RemoveInitialQuestFocusWorkaround(string unityLibraryPath)
+        {
+            string activitySourcePath = Path.Combine(
+                unityLibraryPath,
+                "src",
+                "main",
+                "java",
+                "com",
+                "unity3d",
+                "player",
+                "UnityPlayerActivity.java");
+            if (!File.Exists(activitySourcePath))
+            {
+                return false;
+            }
+
+            string source = File.ReadAllText(activitySourcePath);
+            if (!source.Contains(QuestFocusResumeMarker))
+            {
+                return false;
+            }
+
+            string workaround =
+                "\n\n        // " + QuestFocusResumeMarker
+                + "\n        // Some Quest firmware does not deliver the initial Android window-focus event"
+                + "\n        // to a side-loaded focus-aware activity. Unity then remains paused forever."
+                + "\n        if (getPackageName().endsWith(\".CodexTest\")"
+                + " || getPackageName().contains(\".CodexTest.\"))"
+                + "\n        {"
+                + "\n            mUnityPlayer.windowFocusChanged(true);"
+                + "\n        }";
+            if (!source.Contains(workaround))
+            {
+                throw new BuildFailedException(
+                    $"Could not remove the stale Quest focus workaround because its generated "
+                    + $"source no longer matches the expected template: {activitySourcePath}");
+            }
+
+            File.WriteAllText(activitySourcePath, source.Replace(workaround, string.Empty));
+            return true;
         }
 
         /// <summary>
