@@ -18,6 +18,8 @@ namespace Codex.Editor
     /// </summary>
     public static class CodexQuestBuildTools
     {
+        internal static bool BoundarylessBuildRequested { get; private set; }
+
         public static void InstallHybridClr()
         {
             var installer = new InstallerController();
@@ -222,7 +224,9 @@ namespace Codex.Editor
                 "VBSOED-Quest-Pro-CodexTest-Boundaryless.apk",
                 "com.AovisVision.VisualBehaviorSimulationOfEyeDisease.User.Debug.CodexTest",
                 "VBSOED Boundaryless Test",
-                BuildOptions.None);
+                BuildOptions.None,
+                refreshHybridClrArtifacts: true,
+                enableBoundaryless: true);
         }
 
         public static void BuildAndroidBoundarylessOfflineSideBySideTestPlayer()
@@ -231,7 +235,9 @@ namespace Codex.Editor
                 "VBSOED-Quest-Pro-CodexTest-Boundaryless-Offline.apk",
                 "com.AovisVision.VisualBehaviorSimulationOfEyeDisease.User.Debug.CodexTest",
                 "VBSOED Offline Test",
-                BuildOptions.None);
+                BuildOptions.None,
+                refreshHybridClrArtifacts: true,
+                enableBoundaryless: true);
         }
 
         private static void BuildAndroidPlayerInternal(
@@ -239,7 +245,8 @@ namespace Codex.Editor
             string temporaryApplicationIdentifier,
             string temporaryProductName,
             BuildOptions buildOptions,
-            bool refreshHybridClrArtifacts = true)
+            bool refreshHybridClrArtifacts = true,
+            bool enableBoundaryless = false)
         {
             if (!EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Android, BuildTarget.Android))
             {
@@ -271,10 +278,12 @@ namespace Codex.Editor
             string previousApplicationIdentifier =
                 PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.Android);
             string previousProductName = PlayerSettings.productName;
+            bool previousBoundarylessBuildRequested = BoundarylessBuildRequested;
             BuildReport report;
             try
             {
                 EditorUserBuildSettings.exportAsGoogleAndroidProject = false;
+                BoundarylessBuildRequested = enableBoundaryless;
                 if (!string.IsNullOrEmpty(temporaryApplicationIdentifier))
                 {
                     PlayerSettings.SetApplicationIdentifier(
@@ -303,6 +312,7 @@ namespace Codex.Editor
                     previousApplicationIdentifier);
                 PlayerSettings.productName = previousProductName;
                 EditorUserBuildSettings.exportAsGoogleAndroidProject = previousExportAsGradleProject;
+                BoundarylessBuildRequested = previousBoundarylessBuildRequested;
             }
 
             BuildSummary summary = report.summary;
@@ -321,8 +331,8 @@ namespace Codex.Editor
 
     /// <summary>
     /// Adds Meta's boundaryless declaration while retaining the focus-aware
-    /// metadata required for Quest to hand rendering focus to Unity.
-    /// The production application identifier is intentionally left unchanged.
+    /// metadata required for Quest to hand rendering focus to Unity. The
+    /// processor is enabled only by the explicit boundaryless build entries.
     /// </summary>
     internal sealed class CodexBoundarylessManifestProcessor : IPostGenerateGradleAndroidProject
     {
@@ -340,7 +350,7 @@ namespace Codex.Editor
         {
             string applicationIdentifier =
                 PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.Android);
-            if (!IsCodexTestPackage(applicationIdentifier))
+            if (!CodexQuestBuildTools.BoundarylessBuildRequested)
             {
                 return;
             }
@@ -513,11 +523,6 @@ namespace Codex.Editor
             Debug.Log("[CodexQuestBuild] Disabled AGP release lint for the generated test launcher.");
         }
 
-        private static bool IsCodexTestPackage(string applicationIdentifier)
-        {
-            return applicationIdentifier.EndsWith(".CodexTest", StringComparison.Ordinal)
-                || applicationIdentifier.IndexOf(".CodexTest.", StringComparison.Ordinal) >= 0;
-        }
     }
 }
 #endif
