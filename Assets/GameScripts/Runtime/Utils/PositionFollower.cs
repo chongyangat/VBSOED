@@ -36,12 +36,24 @@ namespace GameMain
 
         void Start()
         {
-            Initialize();
+            if (!_isInitialized)
+            {
+                Initialize();
+            }
         }
 
         void LateUpdate()
         {
             if (target == null) return;
+
+            if (!_isInitialized)
+            {
+                Initialize();
+                if (!_isInitialized)
+                {
+                    return;
+                }
+            }
 
             // 计算目标位置（忽略目标旋转）
             _targetPosition = target.position + _initialOffset;
@@ -106,7 +118,27 @@ namespace GameMain
         public void SetTarget(Transform newTarget)
         {
             target = newTarget;
+            _isInitialized = false;
             Initialize();
+        }
+
+        /// <summary>
+        /// 立即把跟随点对齐到指定世界坐标，并重新计算与目标的偏移。
+        /// 后续仍会继续跟随目标的位移。
+        /// </summary>
+        public void SnapTo(Vector3 worldPosition)
+        {
+            transform.position = worldPosition;
+
+            if (target == null)
+            {
+                _isInitialized = false;
+                Debug.LogWarning("PositionFollower: 对齐后无法继续跟随，因为没有设置目标物体!");
+                return;
+            }
+
+            _initialOffset = worldPosition - target.position - positionOffset;
+            _isInitialized = true;
         }
 
         // 重置偏移量到当前位置
@@ -115,6 +147,7 @@ namespace GameMain
             if (target != null)
             {
                 _initialOffset = transform.position - target.position;
+                _isInitialized = true;
             }
         }
     }

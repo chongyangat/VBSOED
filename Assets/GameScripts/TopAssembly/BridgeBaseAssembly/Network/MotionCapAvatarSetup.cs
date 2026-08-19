@@ -185,6 +185,28 @@ namespace VBSOED
             // 设置高度为头显基准点
             transform.position = new Vector3(transform.position.x, teleportPos.y, transform.position.z);
 
+#if MANAGER_SERVER
+            // 父对象平移后，重新锚定管理端摄像机跟随点。否则 Center 上的
+            // PositionFollower 会再次使用动捕 Hips 的原始世界坐标覆盖 StartPos。
+            var cameraTarget = m_Aavatar.transform.Find("Center");
+            if (cameraTarget == null)
+            {
+                Debug.LogWarning("动捕角色同步完成，但没有找到摄像机跟随点 avatar_001/Center。");
+            }
+            else
+            {
+                var positionFollower = cameraTarget.GetComponent<PositionFollower>();
+                if (positionFollower != null)
+                {
+                    positionFollower.SnapTo(teleportPos);
+                }
+                else
+                {
+                    cameraTarget.position = teleportPos;
+                }
+            }
+#endif
+
             // 输出日志
             // 把下面转成$""的形式
             Debug.Log($"传送角色，动捕角色同步位置完成：位置：{teleportPos}，旋转：{teleportRot.eulerAngles}");

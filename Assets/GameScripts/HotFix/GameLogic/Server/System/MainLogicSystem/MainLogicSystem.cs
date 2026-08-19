@@ -12,6 +12,7 @@ using System.Collections.Generic;
 using cfg;
 using System.Linq;
 using XNF.BaseFrame.EyeTracking;
+using UnityEngine.SceneManagement;
 
 
 #if MANAGER_SERVER
@@ -1114,8 +1115,9 @@ namespace GameLogic
         /// <param name="data">传递的数据</param>
         private void TeleportPlayerToStartPos(string sceneName = null, object data = null)
         {
-            // 找到初始点，并传送角色到初始点
-            var initPos = GameObject.Find("StartPos");
+            // 试验内容以 Additive 方式加载，大厅和内容场景里都可能存在 StartPos。
+            // 必须在指定场景内查找，避免 GameObject.Find 随机取得大厅的同名对象。
+            var initPos = FindStartPosition(sceneName);
             // 如果没有找到，给出错误提示
             if (initPos == null)
             {
@@ -1131,6 +1133,34 @@ namespace GameLogic
             // 发送传送事件
             GameModule.Event.Fire(TeleportPlayerEventArgs.EventId,
                 TeleportPlayerEventArgs.Create(initPos.transform.position, initPos.transform.rotation, true, data));
+        }
+
+        private GameObject FindStartPosition(string sceneAssetName)
+        {
+            if (!string.IsNullOrEmpty(sceneAssetName))
+            {
+                string unitySceneName = SceneComponent.GetSceneName(sceneAssetName);
+                Scene scene = SceneManager.GetSceneByName(unitySceneName);
+                if (scene.IsValid() && scene.isLoaded)
+                {
+                    foreach (GameObject root in scene.GetRootGameObjects())
+                    {
+                        Transform startPosition = root.GetComponentsInChildren<Transform>(true)
+                            .FirstOrDefault(item => item.name == "StartPos");
+                        if (startPosition != null)
+                        {
+                            return startPosition.gameObject;
+                        }
+                    }
+
+                    Log.Error($"Scene '{sceneAssetName}' is loaded but does not have a StartPos object");
+                    return null;
+                }
+
+                Log.Warning($"Scene '{sceneAssetName}' is not loaded; falling back to global StartPos lookup");
+            }
+
+            return GameObject.Find("StartPos");
         }
 
         /// <summary>
@@ -1169,16 +1199,54 @@ namespace GameLogic
             }
             var sceneName = userData["SceneName"] as string;
 #if MANAGER_SERVER
-            // 找到玩家
-            var player = GameObject.Find("MotionCapAvatar").transform
-                .Find("avatar_001/Center").gameObject;
-            // 配置相机控制器
-            var cameraController = Camera.main.GetComponent<CameraController>();
-            cameraController.InitFromTarget(player.transform);
-            cameraController.enabled = true;
+            // 相机跟随的是数字人的 Center，而不是下面被传送的网络 Player。
+            // 先将 Center 对齐到本次传送点，并重算其相对 Hips 的偏移，避免
+            // PositionFollower 在 LateUpdate 中把相机重新带回动捕原始坐标。
+            var motionCaptureRoot = GameObject.Find("MotionCapAvatar");
+            var cameraTarget = motionCaptureRoot != null
+                ? motionCaptureRoot.transform.Find("avatar_001/Center")
+                : null;
+            if (cameraTarget == null)
+            {
+                Log.Error("Manager camera target 'MotionCapAvatar/avatar_001/Center' was not found");
+            }
+            else
+            {
+                var positionFollower = cameraTarget.GetComponent<PositionFollower>();
+                if (positionFollower != null)
+                {
+                    positionFollower.SnapTo(ne.Position);
+                }
+                else
+                {
+                    cameraTarget.position = ne.Position;
+                }
+
+                var mainCamera = Camera.main;
+                var cameraController = mainCamera != null
+                    ? mainCamera.GetComponent<CameraController>()
+                    : null;
+                if (cameraController == null)
+                {
+                    Log.Error("Manager main camera does not have a CameraController");
+                }
+                else
+                {
+                    cameraController.InitFromTarget(cameraTarget);
+                    cameraController.enabled = true;
+                }
+            }
+
             // 把虚拟玩家放到初始点
-            player = GameObject.FindWithTag("Player");
-            player.transform.position = ne.Position;
+            var player = GameObject.FindWithTag("Player");
+            if (player != null)
+            {
+                player.transform.position = ne.Position;
+            }
+            else
+            {
+                Log.Warning("Manager network Player was not found during teleport");
+            }
             // 角色传送完成后，打开主界面
             // 如果已经打开了就不打开了
             var uiPrefab = "Assets/AssetRaw/UI/Server/ManagerMainForm.prefab";
