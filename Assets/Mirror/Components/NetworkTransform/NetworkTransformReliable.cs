@@ -310,14 +310,26 @@ namespace Mirror
                 }
             }
 
+            // Invalid client data must not enter interpolation or become the
+            // baseline for the next delta-compressed packet.
+            bool validPosition = !position.HasValue || IsFinite(position.Value);
+            bool validRotation = !rotation.HasValue || IsValid(rotation.Value);
+            bool validScale = !scale.HasValue || IsFinite(scale.Value);
+
+            if (!validPosition) position = null;
+            if (!validRotation) rotation = null;
+            if (!validScale) scale = null;
+
             // handle depending on server / client / host.
             // server has priority for host mode.
             if (isServer) OnClientToServerSync(position, rotation, scale);
             else if (isClient) OnServerToClientSync(position, rotation, scale);
 
             // save deserialized as 'last' for next delta compression
-            if (syncPosition) Compression.ScaleToLong(position.Value, positionPrecision, out lastDeserializedPosition);
-            if (syncScale) Compression.ScaleToLong(scale.Value, scalePrecision, out lastDeserializedScale);
+            if (syncPosition && position.HasValue)
+                Compression.ScaleToLong(position.Value, positionPrecision, out lastDeserializedPosition);
+            if (syncScale && scale.HasValue)
+                Compression.ScaleToLong(scale.Value, scalePrecision, out lastDeserializedScale);
         }
 
         // sync ////////////////////////////////////////////////////////////////

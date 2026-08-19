@@ -242,6 +242,16 @@ namespace GameMain
         /// </summary>
         private Transform m_PlayerTransform;
 
+        private const string PlayerTransformPath =
+            "UserClient/[BuildingBlock] Camera Rig/TrackingSpace/CenterEyeAnchor";
+        private const float MinQuaternionSqrMagnitude = 0.000001f;
+        private const float InvalidPoseWarningInterval = 5f;
+
+        private Vector3 m_LastValidPosition;
+        private Quaternion m_LastValidRotation = Quaternion.identity;
+        private bool m_HasLastValidPose;
+        private float m_NextInvalidPoseWarningTime;
+
         /// <summary>
         /// 同步位置
         /// </summary>
@@ -251,14 +261,110 @@ namespace GameMain
             {
                 return;
             }
-            // 同步位置
-            transform.position = m_PlayerTransform.position;
-            // 只同步Y轴旋转（因如果全同步，当用户戴着头显抬头时，胶囊的底部会翘起来，导致产生预期半径外的碰撞）
-            transform.rotation = Quaternion.Euler(
-                transform.eulerAngles.x, m_PlayerTransform.eulerAngles.y,
-                transform.eulerAngles.z);
-            // 同步朝向数据
-            m_PlayerDir = m_PlayerTransform.rotation.eulerAngles;
+
+            Vector3 playerPosition = m_PlayerTransform.position;
+            Quaternion playerRotation = m_PlayerTransform.rotation;
+            if (!TryNormalize(playerRotation, out Quaternion normalizedPlayerRotation)
+                || !IsFinite(playerPosition))
+            {
+                RestoreLastValidPoseIfNeeded();
+                WarnInvalidPlayerPose(playerPosition, playerRotation);
+                return;
+            }
+
+            Vector3 playerDirection = normalizedPlayerRotation.eulerAngles;
+            if (!IsFinite(playerDirection))
+            {
+                RestoreLastValidPoseIfNeeded();
+                WarnInvalidPlayerPose(playerPosition, playerRotation);
+                return;
+            }
+
+            // 只同步 Y 轴旋转。不要从当前玩家 Transform 回读 X/Z：
+            // 一旦某帧 XR 跟踪返回 NaN，回读会让非法旋转永久自我保持。
+            Quaternion yawRotation = Quaternion.Euler(0f, playerDirection.y, 0f);
+            if (!TryNormalize(yawRotation, out Quaternion normalizedYawRotation))
+            {
+                RestoreLastValidPoseIfNeeded();
+                WarnInvalidPlayerPose(playerPosition, playerRotation);
+                return;
+            }
+
+            transform.SetPositionAndRotation(playerPosition, normalizedYawRotation);
+            m_PlayerDir = playerDirection;
+            CacheValidPose(playerPosition, normalizedYawRotation);
+        }
+
+        private void CacheValidPose(Vector3 position, Quaternion rotation)
+        {
+            if (!IsFinite(position) || !TryNormalize(rotation, out Quaternion normalizedRotation))
+            {
+                return;
+            }
+
+            m_LastValidPosition = position;
+            m_LastValidRotation = normalizedRotation;
+            m_HasLastValidPose = true;
+        }
+
+        private void RestoreLastValidPoseIfNeeded()
+        {
+            if (!m_HasLastValidPose)
+            {
+                return;
+            }
+
+            if (!IsFinite(transform.position)
+                || !TryNormalize(transform.rotation, out _))
+            {
+                transform.SetPositionAndRotation(m_LastValidPosition, m_LastValidRotation);
+            }
+        }
+
+        private void WarnInvalidPlayerPose(Vector3 position, Quaternion rotation)
+        {
+            if (Time.unscaledTime < m_NextInvalidPoseWarningTime)
+            {
+                return;
+            }
+
+            m_NextInvalidPoseWarningTime = Time.unscaledTime + InvalidPoseWarningInterval;
+            Log.Warning(
+                $"[VirtualPlayer] Ignored invalid HMD pose on local player. "
+                + $"position={position}, rotation=({rotation.x}, {rotation.y}, {rotation.z}, {rotation.w})");
+        }
+
+        private static bool IsFinite(Vector3 value)
+        {
+            return IsFinite(value.x) && IsFinite(value.y) && IsFinite(value.z);
+        }
+
+        private static bool IsFinite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
+        private static bool TryNormalize(Quaternion value, out Quaternion normalized)
+        {
+            float sqrMagnitude = value.x * value.x
+                + value.y * value.y
+                + value.z * value.z
+                + value.w * value.w;
+            if (!IsFinite(value.x) || !IsFinite(value.y)
+                || !IsFinite(value.z) || !IsFinite(value.w)
+                || !IsFinite(sqrMagnitude) || sqrMagnitude < MinQuaternionSqrMagnitude)
+            {
+                normalized = Quaternion.identity;
+                return false;
+            }
+
+            float inverseMagnitude = 1f / Mathf.Sqrt(sqrMagnitude);
+            normalized = new Quaternion(
+                value.x * inverseMagnitude,
+                value.y * inverseMagnitude,
+                value.z * inverseMagnitude,
+                value.w * inverseMagnitude);
+            return true;
         }
 #endif
 
@@ -292,7 +398,15 @@ namespace GameMain
         private void Start()
         {
 #if !MANAGER_SERVER
-            m_PlayerTransform = GameObject.Find("UserClient/[BuildingBlock] Camera Rig/TrackingSpace/CenterEyeAnchor").transform;
+            GameObject playerTransformObject = GameObject.Find(PlayerTransformPath);
+            if (playerTransformObject == null)
+            {
+                Log.Error($"[VirtualPlayer] HMD transform was not found: {PlayerTransformPath}");
+                return;
+            }
+
+            m_PlayerTransform = playerTransformObject.transform;
+            CacheValidPose(transform.position, transform.rotation);
 #endif
         }
 
@@ -337,6 +451,13 @@ namespace GameMain
                 UpdateHDMPosDir();
             }
 #else
+            // Quest 上同时存在本地玩家和远端镜像。只有本地拥有的玩家
+            // 可以从 HMD 写入位姿，否则会与 Mirror NetworkTransform 每帧争抢 Transform。
+            if (!isLocalPlayer || !isOwned)
+            {
+                return;
+            }
+
             UpdateByPlayer();
 #endif
         }

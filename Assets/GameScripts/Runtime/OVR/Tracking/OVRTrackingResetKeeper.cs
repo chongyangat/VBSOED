@@ -217,6 +217,10 @@ namespace GameMain
         private float m_LastDominantSystemGestureTime = float.NegativeInfinity;
         private Vector3 m_LastStableSamplePosition;
         private Quaternion m_LastStableSampleRotation = Quaternion.identity;
+        private Vector3 m_LastValidTrackingSpacePosition;
+        private Quaternion m_LastValidTrackingSpaceRotation = Quaternion.identity;
+        private bool m_HasLastValidTrackingSpacePose;
+        private float m_NextInvalidPoseWarningTime;
         private string m_PendingReason = string.Empty;
         private int m_ResetSequence;
         private ResetStateData m_ResetState;
@@ -357,8 +361,17 @@ namespace GameMain
 
             if (m_ReferencesValid)
             {
-                InitializeReferencePose();
-                m_LastHeadsetTracked = IsHeadsetTracked();
+                CacheTrackingSpacePoseIfValid();
+                if (HasValidPose(m_CenterEyeAnchor))
+                {
+                    InitializeReferencePose();
+                    m_LastHeadsetTracked = IsHeadsetTracked();
+                }
+                else
+                {
+                    m_LastHeadsetTracked = false;
+                    m_State = DetectionState.TrackingLost;
+                }
             }
 
             TrySubscribeEvents();
@@ -427,6 +440,15 @@ namespace GameMain
 
             bool isTracked = IsHeadsetTracked();
             if (!isTracked)
+            {
+                HandleTrackingLost();
+                return;
+            }
+
+            // Meta tracking can briefly report tracked while exposing an invalid
+            // pose during proximity/focus/recenter transitions. Never feed such a
+            // sample into compensation math or the TrackingSpace transform.
+            if (!ValidateCurrentTrackingPoses())
             {
                 HandleTrackingLost();
                 return;
@@ -600,6 +622,56 @@ namespace GameMain
             InitializeReferencePose();
             m_EnableTime = Time.unscaledTime;
             m_State = DetectionState.Warmup;
+        }
+
+        private bool ValidateCurrentTrackingPoses()
+        {
+            bool trackingSpaceValid = HasValidPose(m_TrackingSpace);
+            if (trackingSpaceValid)
+            {
+                CacheTrackingSpacePoseIfValid();
+            }
+            else if (m_HasLastValidTrackingSpacePose)
+            {
+                m_TrackingSpace.SetPositionAndRotation(
+                    m_LastValidTrackingSpacePosition,
+                    m_LastValidTrackingSpaceRotation);
+            }
+
+            bool eyePoseValid = HasValidPose(m_CenterEyeAnchor);
+            if (!trackingSpaceValid || !eyePoseValid)
+            {
+                WarnInvalidTrackingPose(trackingSpaceValid, eyePoseValid);
+                return false;
+            }
+
+            return true;
+        }
+
+        private void CacheTrackingSpacePoseIfValid()
+        {
+            if (!HasValidPose(m_TrackingSpace))
+            {
+                return;
+            }
+
+            m_LastValidTrackingSpacePosition = m_TrackingSpace.position;
+            m_LastValidTrackingSpaceRotation = m_TrackingSpace.rotation;
+            m_HasLastValidTrackingSpacePose = true;
+        }
+
+        private void WarnInvalidTrackingPose(bool trackingSpaceValid, bool eyePoseValid)
+        {
+            if (Time.unscaledTime < m_NextInvalidPoseWarningTime)
+            {
+                return;
+            }
+
+            m_NextInvalidPoseWarningTime = Time.unscaledTime + 5f;
+            Debug.LogWarning(
+                $"[HMDResetKeeper] Ignored invalid tracking pose. "
+                + $"trackingSpaceValid={trackingSpaceValid}, eyePoseValid={eyePoseValid}.",
+                this);
         }
 
         private void UpdateDominantSystemGestureTimestamp()
@@ -779,6 +851,11 @@ namespace GameMain
                 return;
             }
 
+            if (!ValidateCurrentTrackingPoses())
+            {
+                return;
+            }
+
             float now = Time.unscaledTime;
             UpdateDominantSystemGestureTimestamp();
             if (WasRecentDominantSystemGesture())
@@ -943,6 +1020,37 @@ namespace GameMain
                 && !float.IsNaN(value.z) && !float.IsInfinity(value.z);
         }
 
+        private static bool IsFinite(Quaternion value)
+        {
+            return !float.IsNaN(value.x) && !float.IsInfinity(value.x)
+                && !float.IsNaN(value.y) && !float.IsInfinity(value.y)
+                && !float.IsNaN(value.z) && !float.IsInfinity(value.z)
+                && !float.IsNaN(value.w) && !float.IsInfinity(value.w);
+        }
+
+        private static bool IsValidRotation(Quaternion value)
+        {
+            if (!IsFinite(value))
+            {
+                return false;
+            }
+
+            float sqrMagnitude = value.x * value.x
+                + value.y * value.y
+                + value.z * value.z
+                + value.w * value.w;
+            return !float.IsNaN(sqrMagnitude)
+                && !float.IsInfinity(sqrMagnitude)
+                && sqrMagnitude > 0.000001f;
+        }
+
+        private static bool HasValidPose(Transform pose)
+        {
+            return pose != null
+                && IsFinite(pose.position)
+                && IsValidRotation(pose.rotation);
+        }
+
         #endregion
 
         #region Continuous stability and compensation
@@ -1058,6 +1166,15 @@ namespace GameMain
             Quaternion currentEyeRotation = m_CenterEyeAnchor.rotation;
             Vector3 targetEyePosition = requestedPosition ?? currentEyePosition;
             Quaternion targetEyeRotation = requestedRotation ?? currentEyeRotation;
+            if (!ValidateCurrentTrackingPoses()
+                || !IsFinite(targetEyePosition)
+                || !IsValidRotation(targetEyeRotation))
+            {
+                WarnInvalidTrackingPose(
+                    HasValidPose(m_TrackingSpace),
+                    HasValidPose(m_CenterEyeAnchor));
+                return;
+            }
 
             m_IsEnable = true;
             ClearTransientState();
@@ -1075,7 +1192,11 @@ namespace GameMain
             m_ResetState.TargetPosition = targetEyePosition;
             m_ResetState.TargetRotation = targetEyeRotation;
 
-            MapCurrentEyePoseToTarget(targetEyePosition, targetEyeRotation);
+            if (!MapCurrentEyePoseToTarget(targetEyePosition, targetEyeRotation))
+            {
+                CompleteResetRecord(ResetOutcome.Cancelled);
+                return;
+            }
             InitializeReferencePose();
             m_EnableTime = Time.unscaledTime;
             m_LastHeadsetTracked = IsHeadsetTracked();
@@ -1216,10 +1337,20 @@ namespace GameMain
         /// TrackingSpace is always rebuilt as a world-level (yaw-only) rotation so physical
         /// head pitch/roll can never accumulate as a permanent scene tilt.
         /// </summary>
-        private void MapCurrentEyePoseToTarget(
+        private bool MapCurrentEyePoseToTarget(
             Vector3 targetEyePosition,
             Quaternion targetEyeRotation)
         {
+            if (!ValidateCurrentTrackingPoses()
+                || !IsFinite(targetEyePosition)
+                || !IsValidRotation(targetEyeRotation))
+            {
+                WarnInvalidTrackingPose(
+                    HasValidPose(m_TrackingSpace),
+                    HasValidPose(m_CenterEyeAnchor));
+                return false;
+            }
+
             Vector3 currentEyePosition = m_CenterEyeAnchor.position;
             Quaternion currentEyeRotation = m_CenterEyeAnchor.rotation;
             Vector3 originalTrackingPosition = m_TrackingSpace.position;
@@ -1245,11 +1376,27 @@ namespace GameMain
             m_TrackingSpace.position = targetEyePosition
                 - trackingRotationChange * currentEyeOffset;
 
+            if (!HasValidPose(m_TrackingSpace))
+            {
+                if (m_HasLastValidTrackingSpacePose)
+                {
+                    m_TrackingSpace.SetPositionAndRotation(
+                        m_LastValidTrackingSpacePosition,
+                        m_LastValidTrackingSpaceRotation);
+                }
+
+                WarnInvalidTrackingPose(false, HasValidPose(m_CenterEyeAnchor));
+                return false;
+            }
+
+            CacheTrackingSpacePoseIfValid();
+
             Debug.Log(
                 $"[HMDResetKeeper] Level yaw mapping: "
                 + $"yawCorrection={Quaternion.Angle(Quaternion.identity, yawCorrection):F2}deg, "
                 + $"trackingTilt={tiltBefore:F2}deg->{GetTrackingSpaceTiltAngle():F2}deg, "
                 + $"targetPosition={targetEyePosition}.");
+            return true;
         }
 
         private void LevelTrackingSpacePreservingEyePose(string reason)
@@ -1275,6 +1422,11 @@ namespace GameMain
 
         private static Quaternion GetHorizontalRotation(Quaternion rotation)
         {
+            if (!IsValidRotation(rotation))
+            {
+                return Quaternion.identity;
+            }
+
             Vector3 forward = Vector3.ProjectOnPlane(rotation * Vector3.forward, Vector3.up);
             if (forward.sqrMagnitude < 0.0001f)
             {
@@ -1314,6 +1466,14 @@ namespace GameMain
 
         private void InitializeReferencePose()
         {
+            if (!HasValidPose(m_CenterEyeAnchor))
+            {
+                WarnInvalidTrackingPose(
+                    HasValidPose(m_TrackingSpace),
+                    false);
+                return;
+            }
+
             Vector3 position = m_CenterEyeAnchor.position;
             Quaternion rotation = m_CenterEyeAnchor.rotation;
             m_LastCenterEyeAnchorPosition = position;
@@ -1326,6 +1486,14 @@ namespace GameMain
 
         private void UpdateReferencePose()
         {
+            if (!HasValidPose(m_CenterEyeAnchor))
+            {
+                WarnInvalidTrackingPose(
+                    HasValidPose(m_TrackingSpace),
+                    false);
+                return;
+            }
+
             m_PreviousCenterEyeAnchorPosition = m_LastCenterEyeAnchorPosition;
             m_PreviousCenterEyeAnchorRotation = m_LastCenterEyeAnchorRotation;
             m_PreviousReferenceSampleTime = m_LastReferenceSampleTime;
@@ -1341,8 +1509,18 @@ namespace GameMain
                 return;
             }
 
-            m_LastCenterEyeAnchorPosition = position ?? m_CenterEyeAnchor.position;
-            m_LastCenterEyeAnchorRotation = rotation ?? m_CenterEyeAnchor.rotation;
+            Vector3 nextPosition = position ?? m_CenterEyeAnchor.position;
+            Quaternion nextRotation = rotation ?? m_CenterEyeAnchor.rotation;
+            if (!IsFinite(nextPosition) || !IsValidRotation(nextRotation))
+            {
+                WarnInvalidTrackingPose(
+                    HasValidPose(m_TrackingSpace),
+                    HasValidPose(m_CenterEyeAnchor));
+                return;
+            }
+
+            m_LastCenterEyeAnchorPosition = nextPosition;
+            m_LastCenterEyeAnchorRotation = nextRotation;
             m_PreviousCenterEyeAnchorPosition = m_LastCenterEyeAnchorPosition;
             m_PreviousCenterEyeAnchorRotation = m_LastCenterEyeAnchorRotation;
             m_LastReferenceSampleTime = Time.unscaledTime;

@@ -124,6 +124,8 @@ namespace Mirror
         public Vector3 velocity { get; private set; }
         public Vector3 angularVelocity { get; private set; }
 
+        bool invalidSnapshotWarningIssued;
+
         // debugging ///////////////////////////////////////////////////////////
         [Header("Debug")]
         public bool showGizmos;
@@ -207,14 +209,36 @@ namespace Mirror
         // => internal for testing
         protected virtual TransformSnapshot Construct()
         {
+            Vector3 position = GetPosition();
+            Quaternion rotation = GetRotation();
+            Vector3 scale = GetScale();
+
+            // Never serialize invalid Transform data. A single NaN snapshot can
+            // otherwise poison interpolation buffers on every connected peer.
+            if (!IsFinite(position))
+            {
+                WarnInvalidSnapshot("local position");
+                position = Vector3.zero;
+            }
+            if (!IsValid(rotation))
+            {
+                WarnInvalidSnapshot("local rotation");
+                rotation = Quaternion.identity;
+            }
+            if (!IsFinite(scale))
+            {
+                WarnInvalidSnapshot("local scale");
+                scale = Vector3.one;
+            }
+
             // NetworkTime.localTime for double precision until Unity has it too
             return new TransformSnapshot(
                 // our local time is what the other end uses as remote time
                 NetworkTime.localTime, // Unity 2019 doesn't have timeAsDouble yet
                 0,                     // the other end fills out local time itself
-                GetPosition(),
-                GetRotation(),
-                GetScale()
+                position,
+                rotation,
+                scale
             );
         }
 
@@ -230,9 +254,27 @@ namespace Mirror
             // then the server would assume that it's one super slow move and
             // replay it for 10 seconds.
 
-            if (!position.HasValue) position = snapshots.Count > 0 ? snapshots.Values[snapshots.Count - 1].position : GetPosition();
-            if (!rotation.HasValue) rotation = snapshots.Count > 0 ? snapshots.Values[snapshots.Count - 1].rotation : GetRotation();
-            if (!scale.HasValue) scale = snapshots.Count > 0 ? snapshots.Values[snapshots.Count - 1].scale : GetScale();
+            if (!IsFinite(timeStamp))
+            {
+                WarnInvalidSnapshot("timestamp");
+                return;
+            }
+
+            if (!position.HasValue || !IsFinite(position.Value))
+            {
+                if (position.HasValue) WarnInvalidSnapshot("position");
+                position = GetFallbackPosition(snapshots);
+            }
+            if (!rotation.HasValue || !IsValid(rotation.Value))
+            {
+                if (rotation.HasValue) WarnInvalidSnapshot("rotation");
+                rotation = GetFallbackRotation(snapshots);
+            }
+            if (!scale.HasValue || !IsFinite(scale.Value))
+            {
+                if (scale.HasValue) WarnInvalidSnapshot("scale");
+                scale = GetFallbackScale(snapshots);
+            }
 
             // insert transform snapshot
             SnapshotInterpolation.InsertIfNotExists(
@@ -270,16 +312,97 @@ namespace Mirror
 
             // calculate the velocity and angular velocity for the object
             // these can be used to drive animations or other behaviours
-            if (!isOwned && Time.deltaTime > 0)
+            Vector3 position = interpolatePosition ? interpolated.position : endGoal.position;
+            Quaternion rotation = interpolateRotation ? interpolated.rotation : endGoal.rotation;
+            Vector3 scale = interpolateScale ? interpolated.scale : endGoal.scale;
+            bool positionValid = IsFinite(position);
+            bool rotationValid = IsValid(rotation);
+            bool scaleValid = IsFinite(scale);
+
+            if (!isOwned && Time.deltaTime > 0 && positionValid && rotationValid
+                && IsFinite(transform.localPosition) && IsValid(transform.localRotation))
             {
-                velocity = (transform.localPosition - interpolated.position) / Time.deltaTime;
-                angularVelocity = (transform.localRotation.eulerAngles - interpolated.rotation.eulerAngles) / Time.deltaTime;
+                velocity = (transform.localPosition - position) / Time.deltaTime;
+                angularVelocity = (transform.localRotation.eulerAngles - rotation.eulerAngles) / Time.deltaTime;
             }
 
             // interpolate parts
-            if (syncPosition) SetPosition(interpolatePosition ? interpolated.position : endGoal.position);
-            if (syncRotation) SetRotation(interpolateRotation ? interpolated.rotation : endGoal.rotation);
-            if (syncScale) SetScale(interpolateScale ? interpolated.scale : endGoal.scale);
+            if (syncPosition && positionValid) SetPosition(position);
+            else if (syncPosition) WarnInvalidSnapshot("interpolated position");
+
+            if (syncRotation && rotationValid) SetRotation(rotation);
+            else if (syncRotation) WarnInvalidSnapshot("interpolated rotation");
+
+            if (syncScale && scaleValid) SetScale(scale);
+            else if (syncScale) WarnInvalidSnapshot("interpolated scale");
+        }
+
+        Vector3 GetFallbackPosition(SortedList<double, TransformSnapshot> snapshots)
+        {
+            if (snapshots.Count > 0)
+            {
+                Vector3 previous = snapshots.Values[snapshots.Count - 1].position;
+                if (IsFinite(previous)) return previous;
+            }
+
+            Vector3 current = GetPosition();
+            return IsFinite(current) ? current : Vector3.zero;
+        }
+
+        Quaternion GetFallbackRotation(SortedList<double, TransformSnapshot> snapshots)
+        {
+            if (snapshots.Count > 0)
+            {
+                Quaternion previous = snapshots.Values[snapshots.Count - 1].rotation;
+                if (IsValid(previous)) return previous;
+            }
+
+            Quaternion current = GetRotation();
+            return IsValid(current) ? current : Quaternion.identity;
+        }
+
+        Vector3 GetFallbackScale(SortedList<double, TransformSnapshot> snapshots)
+        {
+            if (snapshots.Count > 0)
+            {
+                Vector3 previous = snapshots.Values[snapshots.Count - 1].scale;
+                if (IsFinite(previous)) return previous;
+            }
+
+            Vector3 current = GetScale();
+            return IsFinite(current) ? current : Vector3.one;
+        }
+
+        protected static bool IsFinite(Vector3 value) =>
+            IsFinite(value.x) && IsFinite(value.y) && IsFinite(value.z);
+
+        protected static bool IsValid(Quaternion value)
+        {
+            if (!IsFinite(value.x) || !IsFinite(value.y)
+                || !IsFinite(value.z) || !IsFinite(value.w))
+                return false;
+
+            float sqrMagnitude = value.x * value.x
+                + value.y * value.y
+                + value.z * value.z
+                + value.w * value.w;
+            return IsFinite(sqrMagnitude) && sqrMagnitude > 0.000001f;
+        }
+
+        protected static bool IsFinite(float value) =>
+            !float.IsNaN(value) && !float.IsInfinity(value);
+
+        protected static bool IsFinite(double value) =>
+            !double.IsNaN(value) && !double.IsInfinity(value);
+
+        void WarnInvalidSnapshot(string channel)
+        {
+            if (invalidSnapshotWarningIssued) return;
+
+            invalidSnapshotWarningIssued = true;
+            Debug.LogWarning(
+                $"[{GetType().Name}] Ignored invalid {channel} on '{name}' (netId={netId}).",
+                this);
         }
 
         // client->server teleport to force position without interpolation.
