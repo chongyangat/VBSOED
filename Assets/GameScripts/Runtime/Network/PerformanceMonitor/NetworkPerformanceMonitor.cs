@@ -31,7 +31,7 @@ namespace GameMain
         [SerializeField]
         private bool _isEnabled = true;
 
-        [Tooltip("数据采样间隔（秒）")]
+        [Tooltip("普通链路的数据采样间隔（秒）；PC<->VR 状态同步链路自动跟随 Mirror 发送频率")]
         [SerializeField]
         [Range(0.1f, 5f)]
         private float _sampleInterval = 1.0f;
@@ -83,12 +83,20 @@ namespace GameMain
         /// <summary>
         /// 当前活动链路
         /// </summary>
-        private string _currentLink = "PC<->VR 状态同步";
+        private string _currentLink = StateSyncLinkName;
 
         /// <summary>
         /// 上次采样时间
         /// </summary>
         private float _lastSampleTime = 0f;
+
+        /// <summary>
+        /// PC&lt;-&gt;VR 状态同步链路的上次采样时间。
+        /// 使用与 Mirror 广播相同的高精度时钟和间隔算法，避免 60 Hz 被帧时间余数拖低。
+        /// </summary>
+        private double _lastStateSyncSampleTime;
+
+        private const string StateSyncLinkName = "PC<->VR 状态同步";
 
         /// <summary>
         /// 上次性能数据上报时间（VR端）
@@ -131,6 +139,11 @@ namespace GameMain
             get => _isEnabled;
             set => _isEnabled = value;
         }
+
+        /// <summary>
+        /// PC&lt;-&gt;VR 状态同步链路的采样间隔，始终跟随 Mirror 的发送间隔。
+        /// </summary>
+        public static float StateSyncSampleInterval => NetworkServer.sendInterval;
 
         /// <summary>
         /// 当前活动链路
@@ -190,7 +203,7 @@ namespace GameMain
             }
 
             // 根据运行环境初始化链路
-            InitializeLink("PC<->VR 状态同步");
+            InitializeLink(StateSyncLinkName);
 #if MANAGER_SERVER
             InitializeLink("MoCap→PC");
 #else
@@ -214,6 +227,7 @@ namespace GameMain
             UDPClockSync.Initialize(isServer: false);
 #endif
             _lastSampleTime = Time.time;
+            _lastStateSyncSampleTime = NetworkTime.localTime;
 
             // 初始化 GC 监控基线
             InitGCMonitor();
@@ -252,6 +266,8 @@ namespace GameMain
             if (!_isEnabled)
                 return;
 
+            SampleStateSyncAtMirrorRate();
+
             if (Time.time - _lastSampleTime >= _sampleInterval)
             {
                 SampleAllLinks();
@@ -265,6 +281,29 @@ namespace GameMain
         }
 
         /// <summary>
+        /// 按 Mirror 的实际发送节拍采集 PC&lt;-&gt;VR 状态同步链路。
+        /// </summary>
+        private void SampleStateSyncAtMirrorRate()
+        {
+            double interval = StateSyncSampleInterval;
+            if (interval <= 0d || double.IsNaN(interval) || double.IsInfinity(interval))
+            {
+                return;
+            }
+
+            if (!AccurateInterval.Elapsed(NetworkTime.localTime, interval, ref _lastStateSyncSampleTime))
+            {
+                return;
+            }
+
+            // 未连接时只推进采样时钟，不调用 SamplePerformanceData，避免每秒输出 60 条无效链路日志。
+            if (IsLinkActive(StateSyncLinkName))
+            {
+                SamplePerformanceData(StateSyncLinkName);
+            }
+        }
+
+        /// <summary>
         /// 采样所有链路的性能数据
         /// </summary>
         private void SampleAllLinks()
@@ -273,7 +312,8 @@ namespace GameMain
             {
                 // 跳过有专门数据接收方法的链路，避免双重采样
                 // 这些链路已经在 RecordEyeTrackingData() 和 RecordMoCapFrame() 中处理了
-                if (linkName == "EyeTracking→PC" || linkName == "MoCap→PC" ||
+                if (linkName == StateSyncLinkName ||
+                    linkName == "EyeTracking→PC" || linkName == "MoCap→PC" ||
                     linkName == "MoCap→VR" || linkName.StartsWith("MoCap→VR_Client"))
                 {
                     continue;
@@ -352,7 +392,7 @@ namespace GameMain
                 float frameLossRate = -1;
 
                 // 对于眼动UDP数据，使用不同的延迟计算方法
-                if (link == "PC<->VR 状态同步")
+                if (link == StateSyncLinkName)
                 {
                     // 状态同步链路使用NetworkTime.rtt
                     latency = CalculateLatency(link);
@@ -409,7 +449,7 @@ namespace GameMain
                 }
 
                 UDPClockSync.ClockSyncSnapshot sync = UDPClockSync.GetSnapshot();
-                bool isMirrorRtt = link == "PC<->VR 状态同步";
+                bool isMirrorRtt = link == StateSyncLinkName;
                 PerformanceData data = new PerformanceData
                 {
                     sentTimestamp = sendTimeMs,
@@ -889,8 +929,8 @@ namespace GameMain
         /// </summary>
         public void OnStateSyncData()
         {
-            SetCurrentLink("PC<->VR 状态同步");
-            SamplePerformanceData("PC<->VR 状态同步");
+            SetCurrentLink(StateSyncLinkName);
+            SamplePerformanceData(StateSyncLinkName);
         }
 
         /// <summary>
@@ -898,7 +938,7 @@ namespace GameMain
         /// </summary>
         public void MarkEventStart()
         {
-            SetCurrentLink("PC<->VR 状态同步");
+            SetCurrentLink(StateSyncLinkName);
         }
 
         /// <summary>
@@ -907,7 +947,7 @@ namespace GameMain
         /// <param name="eventId">事件ID</param>
         public void MarkEventStart(string eventId)
         {
-            SetCurrentLink("PC<->VR 状态同步");
+            SetCurrentLink(StateSyncLinkName);
         }
 
         /// <summary>
@@ -916,7 +956,7 @@ namespace GameMain
         /// <returns>事件同步延迟</returns>
         public float MarkEventEnd()
         {
-            SetCurrentLink("PC<->VR 状态同步");
+            SetCurrentLink(StateSyncLinkName);
             return 0f;
         }
 
@@ -927,7 +967,7 @@ namespace GameMain
         /// <returns>事件同步延迟</returns>
         public float MarkEventEnd(string eventId)
         {
-            SetCurrentLink("PC<->VR 状态同步");
+            SetCurrentLink(StateSyncLinkName);
             return 0f;
         }
 

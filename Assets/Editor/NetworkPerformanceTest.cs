@@ -4,6 +4,7 @@ using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
 using GameMain;
+using Mirror;
 
 /// <summary>
 /// Editor tests for the network measurement chain. Directional latency is only
@@ -191,6 +192,26 @@ public class NetworkPerformanceTest
         finally
         {
             UnityEngine.Object.DestroyImmediate(monitorObject);
+        }
+    }
+
+    [Test]
+    [Description("PC/VR state-sync sampling follows Mirror's configured send rate")]
+    public void StateSyncSampling_UsesMirrorSendInterval()
+    {
+        int originalTickRate = NetworkServer.tickRate;
+
+        try
+        {
+            NetworkServer.tickRate = 60;
+            Assert.AreEqual(1f / 60f, NetworkPerformanceMonitor.StateSyncSampleInterval, 0.000001f);
+
+            NetworkServer.tickRate = 30;
+            Assert.AreEqual(1f / 30f, NetworkPerformanceMonitor.StateSyncSampleInterval, 0.000001f);
+        }
+        finally
+        {
+            NetworkServer.tickRate = originalTickRate;
         }
     }
 
