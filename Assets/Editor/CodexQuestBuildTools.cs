@@ -340,7 +340,7 @@ namespace Codex.Editor
         {
             string applicationIdentifier =
                 PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.Android);
-            if (!applicationIdentifier.EndsWith(".CodexTest", StringComparison.Ordinal))
+            if (!IsCodexTestPackage(applicationIdentifier))
             {
                 return;
             }
@@ -460,7 +460,8 @@ namespace Codex.Editor
                 + "\n\n        // " + QuestFocusResumeMarker
                 + "\n        // Some Quest firmware does not deliver the initial Android window-focus event"
                 + "\n        // to a side-loaded focus-aware activity. Unity then remains paused forever."
-                + "\n        if (getPackageName().endsWith(\".CodexTest\"))"
+                + "\n        if (getPackageName().endsWith(\".CodexTest\")"
+                + " || getPackageName().contains(\".CodexTest.\"))"
                 + "\n        {"
                 + "\n            mUnityPlayer.windowFocusChanged(true);"
                 + "\n        }";
@@ -510,6 +511,12 @@ namespace Codex.Editor
 
             File.WriteAllText(launcherGradlePath, gradle.Replace(lintBlock, patchedLintBlock));
             Debug.Log("[CodexQuestBuild] Disabled AGP release lint for the generated test launcher.");
+        }
+
+        private static bool IsCodexTestPackage(string applicationIdentifier)
+        {
+            return applicationIdentifier.EndsWith(".CodexTest", StringComparison.Ordinal)
+                || applicationIdentifier.IndexOf(".CodexTest.", StringComparison.Ordinal) >= 0;
         }
     }
 }

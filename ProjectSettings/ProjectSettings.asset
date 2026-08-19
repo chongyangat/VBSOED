@@ -13,7 +13,7 @@ PlayerSettings:
   useOnDemandResources: 0
   accelerometerFrequency: 60
   companyName: AovisVision
-  productName: VBSOED Quest Optimized
+  productName: "VBSOE\u7528\u6237\u7AEF_\u65E0\u6570\u5B57\u4EBA"
   defaultCursor: {fileID: 0}
   cursorHotspot: {x: 0, y: 0}
   m_SplashScreenBackgroundColor: {r: 0.13725491, g: 0.12156863, b: 0.1254902, a: 1}
@@ -165,7 +165,7 @@ PlayerSettings:
   androidSupportedAspectRatio: 1
   androidMaxAspectRatio: 2.1
   applicationIdentifier:
-    Android: com.AovisVision.VisualBehaviorSimulationOfEyeDisease.User.Debug.CodexTest
+    Android: com.AovisVision.VisualBehaviorSimulationOfEyeDisease.User.Debug.CodexTest.NoAvatar
     Standalone: com.AovisVision.VisualBehaviorSimulationOfEyeDisease.Manager.Debug
   buildNumber:
     Standalone: 0

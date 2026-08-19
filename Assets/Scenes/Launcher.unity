@@ -203,10 +203,8 @@ MonoBehaviour:
   _bufferSize: 1000
   _jitterWindowSize: 20
   IsShowLog: 0
-  _enableClockOffsetCorrection: 1
-  _offsetCorrectionWindowSize: 20
-  _offsetCorrectionThreshold: 1
   _reportInterval: 1
+  _enableGCMonitoring: 1
 --- !u!1 &54188855
 GameObject:
   m_ObjectHideFlags: 0
@@ -1868,10 +1866,26 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   m_IsShowPosLog: 0
   m_TriggerDistance: 0.1
+  m_TriggerAngle: 15
+  m_MaxNaturalHeadSpeed: 2
+  m_MaxNaturalAngularSpeed: 240
+  m_MinAngularSpeedJump: 360
+  m_TriggerAngularAcceleration: 4000
+  m_LargeRotationJumpAngle: 45
   m_StartCheckDelay: 1
   m_StabilizeWaitTime: 0.5
-  m_AngleTolerance: 15
   m_StabilizePositionThreshold: 0.003
+  m_StabilizeAngleThreshold: 1
+  m_MaxPendingDuration: 5
+  m_RecenterEventQuietPeriod: 1.25
+  m_ManualRecenterSuppression: 2.5
+  m_TeleportSuppression: 0.75
+  m_SystemGestureGracePeriod: 3
+  m_SystemRecenterStabilizeWaitTime: 0.75
+  m_ResetCooldownDuration: 2
+  m_MaxTrackingSpaceTilt: 0.5
+  m_FloorUpdateHorizontalTolerance: 0.03
+  m_FloorUpdateYawTolerance: 2
   m_CenterEyeAnchor: {fileID: 7041517664354135563}
   m_TrackingSpace: {fileID: 4189327412925219562}
   m_LeftHand: {fileID: 6314071497469780007}
@@ -4071,10 +4085,8 @@ MonoBehaviour:
   _bufferSize: 1000
   _jitterWindowSize: 20
   IsShowLog: 0
-  _enableClockOffsetCorrection: 1
-  _offsetCorrectionWindowSize: 20
-  _offsetCorrectionThreshold: 1
   _reportInterval: 1
+  _enableGCMonitoring: 1
 --- !u!1 &1450219110
 GameObject:
   m_ObjectHideFlags: 0
@@ -5675,7 +5687,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   m_NokovClient: {fileID: 1911401007}
   m_Aavatar: {fileID: 5062048440951968341}
-  m_DefaultIP: 192.168.51.4
+  m_DefaultIP: 192.168.51.6
 --- !u!1 &2130122066
 GameObject:
   m_ObjectHideFlags: 0
@@ -9061,7 +9073,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &493062787639173827
 Transform:
   m_ObjectHideFlags: 0
@@ -14333,7 +14345,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!1 &1351429186733843707
 GameObject:
   m_ObjectHideFlags: 0
@@ -18663,7 +18675,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!1 &2095160672831266284
 GameObject:
   m_ObjectHideFlags: 0
@@ -28310,7 +28322,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!1 &3593377664047060715
 GameObject:
   m_ObjectHideFlags: 0
@@ -50367,7 +50379,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!1 &6928500188613436786
 GameObject:
   m_ObjectHideFlags: 0
@@ -55608,7 +55620,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!1 &7770534918918972220
 GameObject:
   m_ObjectHideFlags: 0
@@ -58207,7 +58219,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &8201715643732190405
 Transform:
   m_ObjectHideFlags: 0
@@ -59404,7 +59416,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &8316317217899111295
 Transform:
   m_ObjectHideFlags: 0
