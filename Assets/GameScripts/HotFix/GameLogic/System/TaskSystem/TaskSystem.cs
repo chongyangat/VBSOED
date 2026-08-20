@@ -18,6 +18,36 @@ namespace GameLogic
         /// </summary>
         private TaskList m_SyncTaskList;
 
+        /// <summary>
+        /// 尝试绑定 Mirror 生成的同步任务列表。
+        /// TaskList 可能晚于 OnTrialReady 到达客户端，绑定成功后
+        /// 需主动通知 UI 重新查询，不能依赖已经错过的 SyncList 初始同步回调。
+        /// </summary>
+        private bool TryBindSyncTaskList(bool notifyTaskListUpdate)
+        {
+            if (m_SyncTaskList != null)
+            {
+                return true;
+            }
+
+            m_SyncTaskList = GameObject.FindFirstObjectByType<TaskList>();
+            if (m_SyncTaskList == null)
+            {
+                return false;
+            }
+
+            m_SyncTaskList.m_TaskList.Callback -= OnTasksListChange;
+            m_SyncTaskList.m_TaskList.Callback += OnTasksListChange;
+            Log.Info($"可同步任务列表已找到，当前任务数：{m_SyncTaskList.m_TaskList.Count}。");
+
+            if (notifyTaskListUpdate)
+            {
+                GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().OnTaskListUpdate();
+            }
+
+            return true;
+        }
+
         private void OnTasksListChange(SyncList<TaskVo>.Operation operation, int index, TaskVo oldTask, TaskVo newTask)
         {
             // 输出日志
@@ -43,6 +73,12 @@ namespace GameLogic
 
         public void Add(TaskVo task)
         {
+            if (!TryBindSyncTaskList(false))
+            {
+                Log.Error($"添加任务失败：可同步任务列表尚未生成，任务ID：{task.id}。");
+                return;
+            }
+
             // 输出日志
             Log.Info("添加任务，任务ID：{0}", task.id);
             m_SyncTaskList.Add(task);
@@ -50,6 +86,18 @@ namespace GameLogic
 
         public void AddList(List<TaskVo> list)
         {
+            if (list == null)
+            {
+                Log.Error("添加任务列表失败：任务数据为 null。");
+                return;
+            }
+
+            if (!TryBindSyncTaskList(false))
+            {
+                Log.Error($"添加任务列表失败：可同步任务列表尚未生成，任务数量：{list.Count}。");
+                return;
+            }
+
             // 输出日志
             Log.Info("添加任务列表，任务数量：{0}", list.Count);
             m_SyncTaskList.AddList(list);
@@ -146,7 +194,7 @@ namespace GameLogic
         /// <returns></returns>
         public List<TaskVo> GetTaskList(ETaskStatus status, int qty, bool isOnlySameGroup)
         {
-            if (null == m_SyncTaskList)
+            if (!TryBindSyncTaskList(false))
             {
                 Log.Warning("可同步任务列表还未找到，无法获取列表数据。");
                 return null;
@@ -217,25 +265,12 @@ namespace GameLogic
             GameEvent.AddEventListener<int>(ITaskLogicEvent_Event.GiveUp, OnGiveUp);
             GameEvent.AddEventListener<int>(ITaskLogicEvent_Event.Archive, OnArchive);
             // 
-            if (null != m_SyncTaskList)
-            {
-                m_SyncTaskList.m_TaskList.Callback += OnTasksListChange;
-            }
+            TryBindSyncTaskList(false);
         }
 
         public override void OnUpdate()
         {
-            if (null == m_SyncTaskList)
-            {
-                // TODO 临时 有时间再优化
-                m_SyncTaskList = GameObject.FindFirstObjectByType<TaskList>();
-                if (null != m_SyncTaskList)
-                {
-                    // 输出日志
-                    Log.Info("可同步任务列表已找到，添加列表变化监听事件。");
-                    m_SyncTaskList.m_TaskList.Callback += OnTasksListChange;
-                }
-            }
+            TryBindSyncTaskList(true);
         }
 
         public override void OnDestroy()

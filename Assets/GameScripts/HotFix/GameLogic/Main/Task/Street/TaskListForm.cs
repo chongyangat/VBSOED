@@ -72,6 +72,19 @@ namespace GameLogic.Street
         /// </summary>
         private readonly List<TaskVo> m_CurTasksList = new();
 
+        /// <summary>
+        /// 是否已经收到过服务端的非空任务数据。
+        /// 首次空列表通常表示 Mirror 尚未完成同步，不代表任务已完成。
+        /// </summary>
+#if !MANAGER_SERVER
+        private bool m_HasReceivedTaskData;
+#endif
+
+        /// <summary>
+        /// 防止多个列表更新同时重复打开任务结算界面。
+        /// </summary>
+        private bool m_IsOpeningResult;
+
         private void OnTrialReady()
         {
             // 发送请求获取任务列表
@@ -88,20 +101,31 @@ namespace GameLogic.Street
                 Log.Warning("⚠ 任务列表更新，但不是当前界面触发的，忽略。");
                 return;
             }
-            if (taskVoList == null || taskVoList.Count == 0)
+            if (taskVoList == null)
             {
-                Debug.LogWarning("⚠ 任务列表为空，可能已经没有要做的任务了。");
-#if !MANAGER_SERVER
-                // 人为操作才有效任务列表为空，应该已经做完本次任务。
-                //if (m_IsOperatorUpdate)
-                //{
-                _ = GoToResult();
-                //m_IsOperatorUpdate = false;
-                // 人为操作就不更新任务列表
+                Log.Warning("⚠ 任务列表查询返回 null，等待 Mirror 任务对象完成同步。");
                 return;
-                //}
-#endif
             }
+
+            if (taskVoList.Count == 0)
+            {
+#if !MANAGER_SERVER
+                if (m_HasReceivedTaskData)
+                {
+                    Log.Info("任务列表已从非空变为空，确认 Street 任务已全部完成。");
+                    _ = GoToResult();
+                }
+                else
+                {
+                    Log.Warning("⚠ 首次 Street 任务查询为空，视为同步尚未完成，不进入任务结算。");
+                }
+#endif
+                return;
+            }
+
+#if !MANAGER_SERVER
+            m_HasReceivedTaskData = true;
+#endif
             // 清空旧任务
             ClearOldTasks();
             //
@@ -164,6 +188,12 @@ namespace GameLogic.Street
         /// </summary>
         private async Task GoToResult()
         {
+            if (m_IsOpeningResult)
+            {
+                return;
+            }
+
+            m_IsOpeningResult = true;
             // 准备数据
             // 消耗时间，用00:00:00表示，基于当前时间与m_StartTime计算。
             var caosTime = Time.time - m_StartTime;
@@ -321,6 +351,10 @@ namespace GameLogic.Street
 
             // 初始化任务
             Init();
+#if !MANAGER_SERVER
+            m_HasReceivedTaskData = false;
+#endif
+            m_IsOpeningResult = false;
         }
 
 #if DEBUG_TASK_LIST_FORM
