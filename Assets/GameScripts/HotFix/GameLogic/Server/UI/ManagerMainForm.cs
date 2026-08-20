@@ -148,6 +148,16 @@ namespace GameLogic
         private bool m_PerformanceRecordingPending;
         private string m_PendingPerformanceFolderPath = string.Empty;
 
+        /// <summary>
+        /// 当前实验结束时是否需要归档 Unity 日志。
+        /// </summary>
+        private bool m_UnityLogArchivePending;
+
+        /// <summary>
+        /// 当前实验开始时间，用于生成唯一的日志文件名。
+        /// </summary>
+        private DateTime m_UnityLogRecordingStartedAt;
+
         [Tooltip("是否已初始化性能监控")]
         private bool m_PerformanceMonitorInitialized = false;
         
@@ -196,6 +206,8 @@ namespace GameLogic
                     UDPClockSync.RequestImmediateSyncBurst();
                     Log.Info("Clock synchronization started; VR-to-PC delay remains invalid until sync state is Ready.");
                 }
+
+                PrepareUnityLogArchive();
                 
                 // 启动商品运动数据录制
                 StartProductMovementRecorder();
@@ -234,7 +246,94 @@ namespace GameLogic
             else
             {
                 schemeEvent.SaveComplete(m_SavedPathText.text);
+                ArchiveUnityLog();
             }
+        }
+
+        /// <summary>
+        /// 为本次实验准备 Unity 日志归档，并在原日志中写入清晰的开始标记。
+        /// </summary>
+        private void PrepareUnityLogArchive()
+        {
+            m_UnityLogRecordingStartedAt = DateTime.Now;
+            m_UnityLogArchivePending = true;
+            Log.Info($"[ExperimentRecording] Unity log capture started at " +
+                     $"{m_UnityLogRecordingStartedAt:yyyy-MM-dd HH:mm:ss.fff}.");
+        }
+
+        /// <summary>
+        /// 将当前 Unity Editor/Player 日志快照复制到当前实验文件夹。
+        /// 日志文件在 Unity 运行时会被占用，因此使用共享读方式复制。
+        /// </summary>
+        private void ArchiveUnityLog()
+        {
+            if (!m_UnityLogArchivePending)
+            {
+                return;
+            }
+
+            m_UnityLogArchivePending = false;
+            Log.Info($"[ExperimentRecording] Recording stopped at " +
+                     $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}; archiving Unity log.");
+
+            string sourcePath = ResolveUnityLogPath();
+            if (string.IsNullOrEmpty(sourcePath) || !File.Exists(sourcePath))
+            {
+                Log.Warning($"Unity log archive skipped: source log was not found at '{sourcePath}'.");
+                return;
+            }
+
+            string folderPath = string.IsNullOrEmpty(m_CurrentSchemeFolderPath)
+                ? m_SavedPathText.text.Trim()
+                : m_CurrentSchemeFolderPath;
+
+            try
+            {
+                Directory.CreateDirectory(folderPath);
+                string destinationPath = Path.Combine(
+                    folderPath,
+                    $"UnityLog_{m_UnityLogRecordingStartedAt:yyyyMMdd_HHmmss_fff}.log");
+
+                using (var sourceStream = new FileStream(
+                           sourcePath,
+                           FileMode.Open,
+                           FileAccess.Read,
+                           FileShare.ReadWrite | FileShare.Delete))
+                using (var destinationStream = new FileStream(
+                           destinationPath,
+                           FileMode.Create,
+                           FileAccess.Write,
+                           FileShare.Read))
+                {
+                    sourceStream.CopyTo(destinationStream);
+                    destinationStream.Flush();
+                }
+
+                Log.Info($"Unity log archived to: {destinationPath}");
+            }
+            catch (Exception exception)
+            {
+                Log.Error($"Unable to archive Unity log '{sourcePath}': {exception.Message}");
+            }
+        }
+
+        private static string ResolveUnityLogPath()
+        {
+            string logPath = Application.consoleLogPath;
+            if (!string.IsNullOrEmpty(logPath) && File.Exists(logPath))
+            {
+                return logPath;
+            }
+
+#if UNITY_EDITOR_WIN
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrEmpty(localAppData))
+            {
+                return Path.Combine(localAppData, "Unity", "Editor", "Editor.log");
+            }
+#endif
+
+            return logPath;
         }
 
         /// <summary>
@@ -566,6 +665,7 @@ namespace GameLogic
         private void ResetRecordUI()
         {
             ResetRecordData();
+            m_UnityLogArchivePending = false;
             // Keep recording available. TryResolveSavePath chooses a safe default
             // when the user starts without first browsing for a folder.
             m_RecordFunRoot.SetActive(true);
