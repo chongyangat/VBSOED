@@ -1408,7 +1408,8 @@ namespace GameLogic
         public override void OnUpdate()
         {
 #if MANAGER_SERVER
-            if (Input.GetKeyDown(KeyCode.F6))
+            bool isControlHeld = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+            if (isControlHeld && Input.GetKeyDown(KeyCode.A))
             {
                 RequestRemoteQuestRecenter();
             }
@@ -1459,10 +1460,10 @@ namespace GameLogic
                 NetSyncStateWillChangeEventArgs.EventId,
                 NetSyncStateWillChangeEventArgs.Create(
                     RemoteQuestRecenterStateName,
-                    "manager F6 key",
+                    "manager Ctrl+A shortcut",
                     ECallState.CLIENT_RPC,
                     true));
-            Log.Info("Remote Quest recenter sent from manager (F6)");
+            Log.Info("Remote Quest recenter sent from manager (Ctrl+A)");
         }
 #endif
 
