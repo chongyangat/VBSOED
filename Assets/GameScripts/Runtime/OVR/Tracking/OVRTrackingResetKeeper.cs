@@ -391,6 +391,9 @@ namespace GameMain
             {
                 GameModule.Event.Unsubscribe(SetOVRTrackingRestoreEventArgs.EventId, OnSetOVRTrackingRestore);
                 GameModule.Event.Unsubscribe(TeleportPlayerEventArgs.EventId, OnTeleportPlayer);
+                GameModule.Event.Unsubscribe(
+                    RequestOVRSystemRecenterEventArgs.EventId,
+                    OnRequestOVRSystemRecenter);
             }
 
             m_GameEventsSubscribed = false;
@@ -553,6 +556,9 @@ namespace GameMain
             {
                 GameModule.Event.Subscribe(SetOVRTrackingRestoreEventArgs.EventId, OnSetOVRTrackingRestore);
                 GameModule.Event.Subscribe(TeleportPlayerEventArgs.EventId, OnTeleportPlayer);
+                GameModule.Event.Subscribe(
+                    RequestOVRSystemRecenterEventArgs.EventId,
+                    OnRequestOVRSystemRecenter);
                 m_GameEventsSubscribed = true;
             }
 
@@ -709,6 +715,58 @@ namespace GameMain
         {
             return Time.unscaledTime - m_LastDominantSystemGestureTime
                 <= m_SystemGestureGracePeriod;
+        }
+
+        /// <summary>
+        /// Performs the same local Meta recenter used by the headset UI, but marks it as an
+        /// intentional gesture-equivalent operation first. OVRDisplay raises RecenteredPose
+        /// on the following frame, after the cached XR pose has been refreshed.
+        /// </summary>
+        private void OnRequestOVRSystemRecenter(object sender, GameEventArgs e)
+        {
+            var args = e as RequestOVRSystemRecenterEventArgs;
+            if (args == null || !EnsureReferences())
+            {
+                return;
+            }
+
+            if (!m_IsEnable)
+            {
+                Restart();
+            }
+
+            m_LastHeadsetTracked = IsHeadsetTracked();
+            if (!m_LastHeadsetTracked || !ValidateCurrentTrackingPoses())
+            {
+                Debug.LogWarning(
+                    $"[HMDResetKeeper] Remote system recenter ignored because HMD tracking "
+                    + $"is not currently valid (reason={args.Reason ?? "unspecified"}).");
+                return;
+            }
+
+            // Supersede an older cooldown/candidate. The manager command is already debounced,
+            // and this operation must be allowed even shortly after scene-entry teleport.
+            ClearTransientState();
+            InitializeReferencePose();
+            m_State = DetectionState.Monitoring;
+            m_LastDominantSystemGestureTime = Time.unscaledTime;
+
+            if (OVRManager.display == null)
+            {
+                Debug.LogWarning(
+                    "[HMDResetKeeper] OVRDisplay is unavailable; falling back to direct "
+                    + "avatar view alignment.");
+                GameModule.Event.Fire(
+                    RequestAvatarViewAlignmentEventArgs.EventId,
+                    RequestAvatarViewAlignmentEventArgs.Create(
+                        args.Reason ?? "remote recenter fallback"));
+                return;
+            }
+
+            Debug.Log(
+                $"[HMDResetKeeper] Remote Meta system recenter requested "
+                + $"(reason={args.Reason ?? "unspecified"}).");
+            OVRManager.display.RecenterPose();
         }
 
         private bool CorrectTrackingSpaceTiltIfNeeded()

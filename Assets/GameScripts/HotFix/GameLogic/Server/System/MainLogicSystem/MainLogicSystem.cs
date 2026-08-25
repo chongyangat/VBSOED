@@ -30,6 +30,13 @@ namespace GameLogic
     /// </summary>
     public sealed class MainLogicSystem : BaseLogicSys<MainLogicSystem>
     {
+        private const string RemoteQuestRecenterStateName = "RemoteQuestRecenter";
+
+#if MANAGER_SERVER
+        private const float RemoteQuestRecenterCooldown = 3f;
+        private float m_NextRemoteQuestRecenterTime;
+#endif
+
         #region 视角恢复
 
         /// <summary>
@@ -568,6 +575,21 @@ namespace GameLogic
             {
                 return;
             }
+
+            if (ne.StateName == RemoteQuestRecenterStateName)
+            {
+#if !MANAGER_SERVER
+                string reason = string.IsNullOrEmpty(ne.State)
+                    ? "manager remote recenter"
+                    : ne.State;
+                Log.Info($"Remote Quest recenter received: {reason}");
+                GameModule.Event.Fire(
+                    RequestOVRSystemRecenterEventArgs.EventId,
+                    RequestOVRSystemRecenterEventArgs.Create(reason));
+#endif
+                return;
+            }
+
             if (ne.StateName != "SyncScene")
             {
                 return;
@@ -1383,10 +1405,16 @@ namespace GameLogic
 #endif
         }
 
-#if DEBUG_MAIN_LOGIC_SYSTEM
         public override void OnUpdate()
         {
-            // 
+#if MANAGER_SERVER
+            if (Input.GetKeyDown(KeyCode.F6))
+            {
+                RequestRemoteQuestRecenter();
+            }
+#endif
+
+#if DEBUG_MAIN_LOGIC_SYSTEM
             if (Input.GetKeyUp(KeyCode.S))
             {
                 // 生成任务列表
@@ -1401,7 +1429,41 @@ namespace GameLogic
                 // 输出日志
                 Debug.Log("[测试]管理端初始化任务");
             }
-        } 
+#endif
+        }
+
+#if MANAGER_SERVER
+        private void RequestRemoteQuestRecenter()
+        {
+            float now = Time.unscaledTime;
+            if (now < m_NextRemoteQuestRecenterTime)
+            {
+                Log.Warning("Remote Quest recenter ignored: command is cooling down");
+                return;
+            }
+
+            if (!m_IsTrialStarted)
+            {
+                Log.Warning("Remote Quest recenter ignored: no trial is currently running");
+                return;
+            }
+
+            if (!NetworkServer.active)
+            {
+                Log.Warning("Remote Quest recenter ignored: Mirror server is not active");
+                return;
+            }
+
+            m_NextRemoteQuestRecenterTime = now + RemoteQuestRecenterCooldown;
+            GameModule.Event.Fire(
+                NetSyncStateWillChangeEventArgs.EventId,
+                NetSyncStateWillChangeEventArgs.Create(
+                    RemoteQuestRecenterStateName,
+                    "manager F6 key",
+                    ECallState.CLIENT_RPC,
+                    true));
+            Log.Info("Remote Quest recenter sent from manager (F6)");
+        }
 #endif
 
         public override void OnDestroy()
