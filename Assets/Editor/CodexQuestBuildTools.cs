@@ -140,6 +140,34 @@ namespace Codex.Editor
                 BuildOptions.None);
         }
 
+        /// <summary>
+        /// Rebuilds the HybridCLR DLL assets and YooAsset built-in package before
+        /// producing the standard Quest APK. Use this entry for deployable builds
+        /// so hot-update code cannot lag behind the native Unity player.
+        /// </summary>
+        public static void BuildAndroidPlayerWithFreshBundles()
+        {
+            if (!EditorUserBuildSettings.SwitchActiveBuildTarget(
+                    BuildTargetGroup.Android, BuildTarget.Android))
+            {
+                throw new BuildFailedException("Could not switch the active build target to Android.");
+            }
+
+            Debug.Log("[CodexQuestBuild] Refreshing HybridCLR DLL assets before rebuilding YooAsset bundles...");
+            BuildDLLCommand.BuildAndCopyDlls(BuildTarget.Android);
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+
+            UnityGameFramework.Editor.ReleaseTools.BuildCurrentPlatformAB();
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+
+            BuildAndroidPlayerInternal(
+                "VBSOED-Quest-Pro.apk",
+                null,
+                null,
+                BuildOptions.None,
+                false);
+        }
+
         public static void BuildAndroidSideBySideTestPlayer()
         {
             BuildAndroidPlayerInternal(
