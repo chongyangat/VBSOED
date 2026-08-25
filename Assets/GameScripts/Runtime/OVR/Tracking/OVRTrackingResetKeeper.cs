@@ -501,6 +501,18 @@ namespace GameMain
                 return;
             }
 
+            // A Meta system gesture can temporarily change the tracking reference and can
+            // also stall app frames while the system UI is visible. Treating the resulting
+            // eye-pose delta as an automatic reset makes TrackingSpace cancel real head
+            // movement, which feels as if the whole scene is attached to the headset.
+            // RecenteredPose is the authoritative signal for this path; until its grace
+            // period ends, only refresh the reference and never run fallback compensation.
+            if (WasRecentDominantSystemGesture())
+            {
+                UpdateReferencePose();
+                return;
+            }
+
             if (CorrectTrackingSpaceTiltIfNeeded())
             {
                 return;
@@ -857,17 +869,22 @@ namespace GameMain
             }
 
             float now = Time.unscaledTime;
-            UpdateDominantSystemGestureTimestamp();
-            if (WasRecentDominantSystemGesture())
-            {
-                StartSystemRecenterAlignment();
-                return;
-            }
 
+            // A Meta recenter may emit a batch of RecenteredPose callbacks. Once the first
+            // callback has completed alignment, later callbacks must not restart the same
+            // operation during cooldown; repeated TrackingSpace writes are perceived as a
+            // head-locked or "sticky" scene.
             if (m_State == DetectionState.Warmup
                 || m_State == DetectionState.Cooldown
                 || m_State == DetectionState.TrackingLost)
             {
+                return;
+            }
+
+            UpdateDominantSystemGestureTimestamp();
+            if (WasRecentDominantSystemGesture())
+            {
+                StartSystemRecenterAlignment();
                 return;
             }
 
@@ -1128,18 +1145,31 @@ namespace GameMain
                 Debug.LogWarning(
                     $"[HMDResetKeeper] Meta recenter did not remain stable for "
                     + $"{m_SystemRecenterStabilizeWaitTime:F2}s within "
-                    + $"{m_MaxPendingDuration:F2}s; applying safe level and requesting "
-                    + "avatar alignment anyway.");
+                    + $"{m_MaxPendingDuration:F2}s; cancelling this alignment to avoid "
+                    + "moving TrackingSpace while the headset reference is still changing.");
+                CompleteResetRecord(ResetOutcome.TimedOut);
+                ClearPendingCompensation();
+                InitializeReferencePose();
+                BeginCooldown(
+                    m_ManualRecenterSuppression,
+                    ResetDetectionSource.ManualSystemRecenter,
+                    "unstable Meta system recenter",
+                    false);
+                return;
             }
 
             LevelTrackingSpacePreservingEyePose("settled Meta system recenter");
             InitializeReferencePose();
             CompleteResetRecord(
-                timedOut ? ResetOutcome.TimedOut : ResetOutcome.Applied,
+                ResetOutcome.Applied,
                 0f,
                 GetTrackingSpaceTiltAngle());
             ClearPendingCompensation();
-            m_State = DetectionState.Monitoring;
+            BeginCooldown(
+                m_ManualRecenterSuppression,
+                ResetDetectionSource.ManualSystemRecenter,
+                "settled Meta system recenter",
+                false);
 
             Debug.Log(
                 "[HMDResetKeeper] Meta system recenter settled; TrackingSpace levelled "
