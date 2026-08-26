@@ -58,6 +58,8 @@ public class NokovRigidBodyState
 {
     public NokovHiResTimer.Timestamp DeliveryTimestamp;
     public NokovPose Pose;
+    public bool IsTracked;
+    public int FrameNumber;
 }
 
 public class NokovSkeletonState
@@ -486,6 +488,43 @@ public class StreamingClient : MonoBehaviour
         return rbState;
     }
 
+    /// <summary>
+    /// Copies one rigid-body sample while holding the streaming lock. Consumers that
+    /// combine the pose with another tracking system must not retain the mutable state
+    /// object returned by GetLatestRigidBodyState.
+    /// </summary>
+    public bool TryGetLatestRigidBodyPose(
+        Int32 rigidBodyId,
+        out NokovPose pose,
+        out NokovHiResTimer.Timestamp deliveryTimestamp,
+        out bool isTracked,
+        out int frameNumber)
+    {
+        lock (m_frameDataUpdateLock)
+        {
+            if (!m_latestRigidBodyStates.TryGetValue(rigidBodyId, out var rbState)
+                || rbState == null
+                || rbState.Pose == null)
+            {
+                pose = null;
+                deliveryTimestamp = default;
+                isTracked = false;
+                frameNumber = 0;
+                return false;
+            }
+
+            pose = new NokovPose
+            {
+                Position = rbState.Pose.Position,
+                Orientation = rbState.Pose.Orientation
+            };
+            deliveryTimestamp = rbState.DeliveryTimestamp;
+            isTracked = rbState.IsTracked;
+            frameNumber = rbState.FrameNumber;
+            return true;
+        }
+    }
+
 
     public NokovSkeletonState GetLatestSkeletonState(Int32 skeletonId)
     {
@@ -855,6 +894,8 @@ public class StreamingClient : MonoBehaviour
                 NokovRigidBodyState rbState = GetOrCreateRigidBodyState(rbData.Id);
 
                 rbState.DeliveryTimestamp = NokovHiResTimer.Now();
+                rbState.IsTracked = bTrackedThisFrame;
+                rbState.FrameNumber = pFrame.FrameNumber;
 
                 rbState.Pose.Position = NokovToUnityTranslation(rbData.X, rbData.Y, rbData.Z);
                 //rbState.Pose.Orientation = new Quaternion(-rbData.QX, rbData.QY, rbData.QZ, -rbData.QW );

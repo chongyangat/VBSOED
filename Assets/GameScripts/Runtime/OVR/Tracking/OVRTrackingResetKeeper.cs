@@ -260,6 +260,34 @@ namespace GameMain
             ResumeInternal(false);
         }
 
+        /// <summary>
+        /// Accepts a world-space adjustment performed by an external spatial-registration
+        /// root. The adjustment is intentional, so it becomes the new tracking reference
+        /// instead of being classified as a Meta pose discontinuity on the next frame.
+        /// </summary>
+        public void NotifyExternalAlignmentApplied()
+        {
+            if (!m_IsEnable || !EnsureReferences() || !ValidateCurrentTrackingPoses())
+            {
+                return;
+            }
+
+            if (m_State == DetectionState.WaitingForStability
+                || m_State == DetectionState.WaitingForSystemRecenterAlignment)
+            {
+                ClearTransientState();
+                m_State = DetectionState.Monitoring;
+            }
+
+            CacheTrackingSpacePoseIfValid();
+            InitializeReferencePose();
+            m_LastHeadsetTracked = IsHeadsetTracked();
+            if (!m_LastHeadsetTracked)
+            {
+                m_State = DetectionState.TrackingLost;
+            }
+        }
+
         private void ResumeInternal(bool preserveProvidedReference)
         {
             if (!EnsureReferences())
@@ -1627,6 +1655,13 @@ namespace GameMain
 
         #endregion
 
+#else
+        /// <summary>
+        /// No-op fallback for builds where the tracking-reset keeper is compiled out.
+        /// </summary>
+        public void NotifyExternalAlignmentApplied()
+        {
+        }
 #endif
     }
 }
