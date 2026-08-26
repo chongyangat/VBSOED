@@ -58,7 +58,7 @@
 - `ApplySingleCorrection()`：由实验人员明确请求一次强制校正，可处理初始大偏差或 Quest 重新定位。
 - `DisableAlignment()`：停止算法更新；是否恢复启用前根位姿由 `Restore Original Root Pose When Disabled` 决定。
 
-正式实验进入场景后，电脑管理端左下角会显示 `Mocap / Quest Alignment` 控制面板：
+正式实验进入场景后，电脑管理端左下角会显示折叠的 `Mocap Controls` 标题条。鼠标移入标题条后向上展开控制项，鼠标离开完整面板后自动折叠：
 
 - `Start Alignment`：按当前所选模式启用 Quest 对齐模块。
 - `Pause`：暂停算法更新并保留当前对齐根位姿。

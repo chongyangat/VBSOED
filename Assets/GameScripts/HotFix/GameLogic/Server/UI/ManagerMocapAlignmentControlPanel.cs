@@ -4,6 +4,7 @@ using GameMain;
 using Mirror;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using UnityGameFramework.Runtime;
 
@@ -19,6 +20,12 @@ namespace GameLogic
         private const string PanelName = "MocapAlignmentRemotePanel";
         private const float StatusTimeout = 3f;
         private const float StatusRequestInterval = 1.5f;
+        private const float HoverCollapseDelay = 0.15f;
+
+        private static readonly Vector2 CollapsedPanelSize =
+            new Vector2(300f, 52f);
+        private static readonly Vector2 ExpandedPanelSize =
+            new Vector2(980f, 230f);
 
         private static readonly Color PanelColor =
             new Color(0.015f, 0.055f, 0.12f, 0.94f);
@@ -33,6 +40,9 @@ namespace GameLogic
 
         private TMP_FontAsset m_Font;
         private GameObject m_PanelRoot;
+        private GameObject m_ExpandedContentRoot;
+        private RectTransform m_PanelRect;
+        private TextMeshProUGUI m_TitleText;
         private TextMeshProUGUI m_StatusText;
         private TextMeshProUGUI m_ModeButtonText;
         private TextMeshProUGUI m_PcAvatarButtonText;
@@ -55,10 +65,13 @@ namespace GameLogic
         private bool m_QuestAvatarVisible = true;
         private bool m_PcAvatarEffectiveVisible;
         private bool m_QuestAvatarEffectiveVisible;
+        private bool m_IsExpanded;
+        private bool m_IsPointerOverPanel;
         private float m_LastStatusReceivedAt;
         private float m_LastAvatarStatusReceivedAt;
         private float m_NextStatusRequestAt;
         private float m_NextAvatarStatusRequestAt;
+        private float m_CollapseAt = -1f;
         private int m_CommandSequence;
         private int m_AvatarCommandSequence;
 
@@ -75,6 +88,8 @@ namespace GameLogic
             m_IsOpen = true;
             m_PanelRoot.SetActive(true);
             m_PanelRoot.transform.SetAsLastSibling();
+            m_IsPointerOverPanel = false;
+            SetExpanded(false);
             SubscribeEvents();
             SetWaitingStatus("Quest: requesting alignment status...");
             RefreshPcAvatarStatus();
@@ -88,6 +103,8 @@ namespace GameLogic
         {
 #if MANAGER_SERVER
             m_IsOpen = false;
+            m_IsPointerOverPanel = false;
+            m_CollapseAt = -1f;
             UnsubscribeEvents();
             if (m_PanelRoot != null)
             {
@@ -125,6 +142,14 @@ namespace GameLogic
             }
 
             float now = Time.unscaledTime;
+            if (m_IsExpanded
+                && !m_IsPointerOverPanel
+                && m_CollapseAt >= 0f
+                && now >= m_CollapseAt)
+            {
+                SetExpanded(false);
+            }
+
             if (m_HasFreshStatus
                 && now - m_LastStatusReceivedAt > StatusTimeout)
             {
@@ -410,6 +435,49 @@ namespace GameLogic
 #endif
         }
 
+        private void OnPanelHoverChanged(bool isPointerOver)
+        {
+#if MANAGER_SERVER
+            if (!m_IsOpen)
+            {
+                return;
+            }
+
+            m_IsPointerOverPanel = isPointerOver;
+            if (isPointerOver)
+            {
+                m_CollapseAt = -1f;
+                SetExpanded(true);
+            }
+            else
+            {
+                m_CollapseAt = Time.unscaledTime + HoverCollapseDelay;
+            }
+#endif
+        }
+
+        private void SetExpanded(bool expanded)
+        {
+#if MANAGER_SERVER
+            if (m_PanelRect == null || m_ExpandedContentRoot == null)
+            {
+                return;
+            }
+
+            m_IsExpanded = expanded;
+            m_PanelRect.sizeDelta = expanded
+                ? ExpandedPanelSize
+                : CollapsedPanelSize;
+            m_ExpandedContentRoot.SetActive(expanded);
+            if (m_TitleText != null)
+            {
+                m_TitleText.text = expanded
+                    ? "Mocap Controls  ▼"
+                    : "Mocap Controls  ▲";
+            }
+#endif
+        }
+
         private void CreatePanel()
         {
             int uiLayer = gameObject.layer;
@@ -421,32 +489,50 @@ namespace GameLogic
             m_PanelRoot.layer = uiLayer;
             m_PanelRoot.transform.SetParent(transform, false);
 
-            var panelRect = (RectTransform)m_PanelRoot.transform;
-            panelRect.anchorMin = Vector2.zero;
-            panelRect.anchorMax = Vector2.zero;
-            panelRect.pivot = Vector2.zero;
-            panelRect.anchoredPosition = new Vector2(34f, 28f);
-            panelRect.sizeDelta = new Vector2(980f, 190f);
+            m_PanelRect = (RectTransform)m_PanelRoot.transform;
+            m_PanelRect.anchorMin = Vector2.zero;
+            m_PanelRect.anchorMax = Vector2.zero;
+            m_PanelRect.pivot = Vector2.zero;
+            m_PanelRect.anchoredPosition = new Vector2(34f, 28f);
+            m_PanelRect.sizeDelta = CollapsedPanelSize;
 
             var panelImage = m_PanelRoot.GetComponent<Image>();
             panelImage.color = PanelColor;
             panelImage.raycastTarget = true;
 
-            CreateLabel(
+            var hoverArea = m_PanelRoot.AddComponent<MocapControlsHoverArea>();
+            hoverArea.Initialize(OnPanelHoverChanged);
+
+            m_TitleText = CreateLabel(
                 m_PanelRoot.transform,
                 "Title",
-                "Mocap Controls",
-                new Vector2(16f, 141f),
-                new Vector2(260f, 34f),
+                "Mocap Controls  ▲",
+                new Vector2(16f, 9f),
+                new Vector2(270f, 34f),
                 22f,
                 FontStyles.Bold,
                 TextAlignmentOptions.MidlineLeft);
-            m_StatusText = CreateLabel(
+
+            m_ExpandedContentRoot = new GameObject(
+                "ExpandedContent",
+                typeof(RectTransform));
+            m_ExpandedContentRoot.layer = uiLayer;
+            m_ExpandedContentRoot.transform.SetParent(
                 m_PanelRoot.transform,
+                false);
+            var contentRect =
+                (RectTransform)m_ExpandedContentRoot.transform;
+            contentRect.anchorMin = Vector2.zero;
+            contentRect.anchorMax = Vector2.one;
+            contentRect.offsetMin = Vector2.zero;
+            contentRect.offsetMax = Vector2.zero;
+
+            m_StatusText = CreateLabel(
+                m_ExpandedContentRoot.transform,
                 "Status",
                 "Quest: waiting for alignment status...",
-                new Vector2(275f, 134f),
-                new Vector2(685f, 48f),
+                new Vector2(16f, 180f),
+                new Vector2(944f, 42f),
                 18f,
                 FontStyles.Normal,
                 TextAlignmentOptions.MidlineLeft);
@@ -454,62 +540,62 @@ namespace GameLogic
             m_StatusText.overflowMode = TextOverflowModes.Ellipsis;
 
             m_StartButton = CreateButton(
-                m_PanelRoot.transform,
+                m_ExpandedContentRoot.transform,
                 "StartAlignment",
                 "Start Alignment",
-                new Vector2(16f, 76f),
+                new Vector2(16f, 124f),
                 new Vector2(180f, 46f),
                 StartColor,
                 OnStartAlignment);
             m_PauseButton = CreateButton(
-                m_PanelRoot.transform,
+                m_ExpandedContentRoot.transform,
                 "PauseAlignment",
                 "Pause",
-                new Vector2(208f, 76f),
+                new Vector2(208f, 124f),
                 new Vector2(135f, 46f),
                 PauseColor,
                 OnPauseAlignment);
             m_ApplyOnceButton = CreateButton(
-                m_PanelRoot.transform,
+                m_ExpandedContentRoot.transform,
                 "ApplySingleCorrection",
                 "Align Once",
-                new Vector2(355f, 76f),
+                new Vector2(355f, 124f),
                 new Vector2(165f, 46f),
                 ActionColor,
                 OnApplySingleCorrection);
             m_ModeButton = CreateButton(
-                m_PanelRoot.transform,
+                m_ExpandedContentRoot.transform,
                 "AlignmentMode",
                 string.Empty,
-                new Vector2(532f, 76f),
+                new Vector2(532f, 124f),
                 new Vector2(428f, 46f),
                 ModeColor,
                 OnCycleMode,
                 out m_ModeButtonText);
 
             m_PcAvatarButton = CreateButton(
-                m_PanelRoot.transform,
+                m_ExpandedContentRoot.transform,
                 "PcAvatarVisibility",
                 string.Empty,
-                new Vector2(16f, 16f),
+                new Vector2(16f, 66f),
                 new Vector2(218f, 46f),
                 ModeColor,
                 OnTogglePcAvatar,
                 out m_PcAvatarButtonText);
             m_QuestAvatarButton = CreateButton(
-                m_PanelRoot.transform,
+                m_ExpandedContentRoot.transform,
                 "QuestAvatarVisibility",
                 string.Empty,
-                new Vector2(246f, 16f),
+                new Vector2(246f, 66f),
                 new Vector2(230f, 46f),
                 ModeColor,
                 OnToggleQuestAvatar,
                 out m_QuestAvatarButtonText);
             m_AvatarStatusText = CreateLabel(
-                m_PanelRoot.transform,
+                m_ExpandedContentRoot.transform,
                 "AvatarVisibilityStatus",
                 "Avatar visibility: waiting for status...",
-                new Vector2(492f, 16f),
+                new Vector2(492f, 66f),
                 new Vector2(468f, 46f),
                 17f,
                 FontStyles.Normal,
@@ -519,6 +605,7 @@ namespace GameLogic
             UpdateModeButtonLabel();
             UpdateAvatarButtonLabels();
             UpdateButtons(false);
+            SetExpanded(false);
         }
 
         private TextMeshProUGUI CreateLabel(
@@ -854,6 +941,33 @@ namespace GameLogic
                 default:
                     return "status";
             }
+        }
+    }
+
+    internal sealed class MocapControlsHoverArea : MonoBehaviour,
+        IPointerEnterHandler,
+        IPointerExitHandler
+    {
+        private Action<bool> m_HoverChanged;
+
+        public void Initialize(Action<bool> hoverChanged)
+        {
+            m_HoverChanged = hoverChanged;
+        }
+
+        public void OnPointerEnter(PointerEventData eventData)
+        {
+            m_HoverChanged?.Invoke(true);
+        }
+
+        public void OnPointerExit(PointerEventData eventData)
+        {
+            m_HoverChanged?.Invoke(false);
+        }
+
+        private void OnDisable()
+        {
+            m_HoverChanged?.Invoke(false);
         }
     }
 }
