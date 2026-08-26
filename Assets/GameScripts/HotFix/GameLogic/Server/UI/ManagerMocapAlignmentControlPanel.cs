@@ -53,6 +53,8 @@ namespace GameLogic
         private bool m_HasFreshAvatarStatus;
         private bool m_PcAvatarVisible = true;
         private bool m_QuestAvatarVisible = true;
+        private bool m_PcAvatarEffectiveVisible;
+        private bool m_QuestAvatarEffectiveVisible;
         private float m_LastStatusReceivedAt;
         private float m_LastAvatarStatusReceivedAt;
         private float m_NextStatusRequestAt;
@@ -266,6 +268,7 @@ namespace GameLogic
             m_HasFreshAvatarStatus = true;
             m_LastAvatarStatusReceivedAt = Time.unscaledTime;
             m_QuestAvatarVisible = status.requestedVisible;
+            m_QuestAvatarEffectiveVisible = status.effectiveVisible;
             UpdateAvatarButtonLabels();
             UpdateAvatarStatusText(status);
 #endif
@@ -298,7 +301,10 @@ namespace GameLogic
         private void OnTogglePcAvatar()
         {
 #if MANAGER_SERVER
-            bool requestedVisible = !m_PcAvatarVisible;
+            bool requestedVisible = m_PcAvatarVisible
+                && !m_PcAvatarEffectiveVisible
+                ? true
+                : !m_PcAvatarVisible;
             if (!MocapAvatarVisualController.TrySetVisible(
                     requestedVisible,
                     out MocapAvatarVisibilityStatus status))
@@ -309,6 +315,7 @@ namespace GameLogic
             }
 
             m_PcAvatarVisible = status.requestedVisible;
+            m_PcAvatarEffectiveVisible = status.effectiveVisible;
             UpdateAvatarButtonLabels();
             UpdateAvatarStatusText(null);
 #endif
@@ -316,7 +323,11 @@ namespace GameLogic
 
         private void OnToggleQuestAvatar()
         {
-            SendAvatarCommand(!m_QuestAvatarVisible, false);
+            bool requestedVisible = m_QuestAvatarVisible
+                && !m_QuestAvatarEffectiveVisible
+                ? true
+                : !m_QuestAvatarVisible;
+            SendAvatarCommand(requestedVisible, false);
         }
 
         private void RequestStatus()
@@ -643,6 +654,7 @@ namespace GameLogic
             }
 
             m_PcAvatarVisible = status.requestedVisible;
+            m_PcAvatarEffectiveVisible = status.effectiveVisible;
             UpdateAvatarButtonLabels();
             UpdateAvatarStatusText(null);
 #endif
@@ -653,12 +665,16 @@ namespace GameLogic
             if (m_PcAvatarButtonText != null)
             {
                 m_PcAvatarButtonText.text =
-                    "PC Avatar: " + (m_PcAvatarVisible ? "ON" : "OFF");
+                    "PC Avatar: " + (m_PcAvatarVisible
+                        ? m_PcAvatarEffectiveVisible ? "ON" : "ON / RETRY"
+                        : "OFF");
             }
             if (m_QuestAvatarButtonText != null)
             {
                 m_QuestAvatarButtonText.text =
-                    "Quest Avatar: " + (m_QuestAvatarVisible ? "ON" : "OFF");
+                    "Quest Avatar: " + (m_QuestAvatarVisible
+                        ? m_QuestAvatarEffectiveVisible ? "ON" : "ON / RETRY"
+                        : "OFF");
             }
 
             SetVisibilityButtonColor(m_PcAvatarButton, m_PcAvatarVisible);
@@ -742,14 +758,22 @@ namespace GameLogic
             else
             {
                 questLabel = m_HasFreshAvatarStatus
-                    ? m_QuestAvatarVisible ? "ON" : "OFF"
+                    ? m_QuestAvatarVisible
+                        ? m_QuestAvatarEffectiveVisible
+                            ? "ON"
+                            : "ON (inactive)"
+                        : "OFF"
                     : "waiting";
             }
 
             m_AvatarStatusText.color = Color.white;
             m_AvatarStatusText.text =
                 "Display only | PC "
-                + (m_PcAvatarVisible ? "ON" : "OFF")
+                + (m_PcAvatarVisible
+                    ? m_PcAvatarEffectiveVisible
+                        ? "ON"
+                        : "ON (inactive)"
+                    : "OFF")
                 + " | Quest " + questLabel;
         }
 

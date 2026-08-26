@@ -68,7 +68,7 @@
 - `PC Avatar: ON/OFF`：仅切换电脑端数字人的 Renderer，不停止本地动捕骨骼和相机跟随目标。
 - `Quest Avatar: ON/OFF`：通过 Mirror 独立切换 Quest 端数字人的 Renderer，并等待 Quest 回传实际状态。
 
-数字人显示开关不会禁用 `avatar_001`、Animator、Hips、Center 或 Nokov 数据，只使用 `Renderer.forceRenderingOff` 控制画面。该面板通过 Mirror 双向确认 Quest 的实际状态，不采用仅修改电脑端按钮外观的乐观状态。预校正 Protocol 的 Begin、Confirm 和 Accept 仍是独立流程，不会由 `Start Alignment` 自动触发。
+OFF 不会禁用 `avatar_001`、Animator、Hips、Center 或 Nokov 数据，只使用 `Renderer.forceRenderingOff` 控制画面。明确点击 ON 时会恢复 `avatar_001` 和 `ddmo_*` 渲染层级的 Active 状态以及 Renderer；普通状态轮询不会在大厅场景中擅自激活数字人。该面板通过 Mirror 双向确认 Quest 的实际状态，不采用仅修改电脑端按钮外观的乐观状态。预校正 Protocol 的 Begin、Confirm 和 Accept 仍是独立流程，不会由 `Start Alignment` 自动触发。
 
 ## 6. 安全和失败处理
 

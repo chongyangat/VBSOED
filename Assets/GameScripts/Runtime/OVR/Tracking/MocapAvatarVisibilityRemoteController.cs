@@ -58,7 +58,10 @@ namespace GameMain
             out MocapAvatarVisibilityStatus status)
         {
             s_RequestedVisible = visible;
-            status = BuildStatus(0, true);
+            status = BuildStatus(
+                0,
+                true,
+                visible);
             if (!status.available)
             {
                 return false;
@@ -74,12 +77,16 @@ namespace GameMain
         public static MocapAvatarVisibilityStatus GetStatus(
             int acknowledgedSequence = 0)
         {
-            return BuildStatus(acknowledgedSequence, true);
+            return BuildStatus(
+                acknowledgedSequence,
+                true,
+                false);
         }
 
         private static MocapAvatarVisibilityStatus BuildStatus(
             int acknowledgedSequence,
-            bool applyRequestedState)
+            bool applyRequestedState,
+            bool activateAvatarRoot)
         {
             Transform avatar = FindAvatar();
             if (avatar == null)
@@ -99,10 +106,21 @@ namespace GameMain
                 bool forceOff = !s_RequestedVisible;
                 for (int i = 0; i < renderers.Length; i++)
                 {
-                    if (renderers[i] != null)
+                    Renderer renderer = renderers[i];
+                    if (renderer == null)
                     {
-                        renderers[i].forceRenderingOff = forceOff;
+                        continue;
                     }
+
+                    if (s_RequestedVisible)
+                    {
+                        ActivateRendererHierarchy(
+                            avatar,
+                            renderer.transform,
+                            activateAvatarRoot);
+                        renderer.enabled = true;
+                    }
+                    renderer.forceRenderingOff = forceOff;
                 }
             }
 
@@ -111,6 +129,7 @@ namespace GameMain
             {
                 Renderer renderer = renderers[i];
                 if (renderer != null
+                    && renderer.gameObject.activeInHierarchy
                     && renderer.enabled
                     && !renderer.forceRenderingOff)
                 {
@@ -128,6 +147,10 @@ namespace GameMain
             {
                 reason = "Avatar is inactive in the current room scene.";
             }
+            else if (s_RequestedVisible && visibleRendererCount == 0)
+            {
+                reason = "Avatar render objects are still inactive or disabled.";
+            }
 
             return new MocapAvatarVisibilityStatus
             {
@@ -142,6 +165,32 @@ namespace GameMain
                 visibleRendererCount = visibleRendererCount,
                 reason = reason
             };
+        }
+
+        private static void ActivateRendererHierarchy(
+            Transform avatarRoot,
+            Transform rendererTransform,
+            bool activateAvatarRoot)
+        {
+            Transform current = rendererTransform;
+            while (current != null)
+            {
+                if (current == avatarRoot && !activateAvatarRoot)
+                {
+                    break;
+                }
+
+                if (!current.gameObject.activeSelf)
+                {
+                    current.gameObject.SetActive(true);
+                }
+
+                if (current == avatarRoot)
+                {
+                    break;
+                }
+                current = current.parent;
+            }
         }
 
         private static Transform FindAvatar()
