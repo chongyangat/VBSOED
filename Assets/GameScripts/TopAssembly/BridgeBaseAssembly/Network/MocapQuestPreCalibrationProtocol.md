@@ -58,6 +58,16 @@
 - `ApplySingleCorrection()`：由实验人员明确请求一次强制校正，可处理初始大偏差或 Quest 重新定位。
 - `DisableAlignment()`：停止算法更新；是否恢复启用前根位姿由 `Restore Original Root Pose When Disabled` 决定。
 
+正式实验进入场景后，电脑管理端左下角会显示 `Mocap / Quest Alignment` 控制面板：
+
+- `Start Alignment`：按当前所选模式启用 Quest 对齐模块。
+- `Pause`：暂停算法更新并保留当前对齐根位姿。
+- `Align Once`：请求 Quest 明确执行一次校正。
+- `Mode`：依次切换 `Monitor Only`、`Snap Once` 和 `Continuous`。
+- 状态行：显示 Quest 实际启停状态、运行状态、位置残差、偏航残差和标定有效性。若 Mirror 链路中断，状态会在 3 秒后显示超时。
+
+该面板通过 Mirror 双向确认 Quest 的实际状态，不采用仅修改电脑端按钮外观的乐观状态。预校正 Protocol 的 Begin、Confirm 和 Accept 仍是独立流程，不会由 `Start Alignment` 自动触发。
+
 ## 6. 安全和失败处理
 
 - 标记簇丢失、样本过期或姿态无效时，模块冻结最后位姿，不外推。

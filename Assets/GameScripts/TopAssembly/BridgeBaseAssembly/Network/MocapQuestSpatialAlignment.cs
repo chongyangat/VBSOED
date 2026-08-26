@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using GameMain;
+using Mirror;
 using UnityEngine;
 
 namespace VBSOED
@@ -166,6 +167,7 @@ namespace VBSOED
         private const string CalibrationDirectoryName = "MocapQuestAlignment";
         private const string CalibrationFileName = "calibration.json";
         private const string RigidBodyIdPreference = "MocapQuestAlignment.RigidBodyId";
+        private const float RemoteStatusPublishInterval = 0.5f;
 
         public static MocapQuestSpatialAlignment Instance { get; private set; }
 
@@ -220,6 +222,8 @@ namespace VBSOED
         private bool m_ForceSingleCorrection;
         private float m_NextReferenceResolveTime;
         private float m_NextWarningTime;
+        private float m_NextRemoteStatusPublishTime;
+        private bool m_RemoteEventSubscribed;
 
         public bool AlignmentEnabled => m_AlignmentEnabled;
         public AlignmentMode Mode => m_Mode;
@@ -274,8 +278,19 @@ namespace VBSOED
             LoadCalibration();
         }
 
+        private void OnEnable()
+        {
+            SubscribeRemoteControl();
+        }
+
+        private void OnDisable()
+        {
+            UnsubscribeRemoteControl();
+        }
+
         private void OnDestroy()
         {
+            UnsubscribeRemoteControl();
             if (Instance == this)
             {
                 Instance = null;
@@ -292,6 +307,11 @@ namespace VBSOED
             m_MaxYawCorrectionSpeed = Mathf.Max(0.1f, m_MaxYawCorrectionSpeed);
             m_LargePositionCorrection = Mathf.Max(0.01f, m_LargePositionCorrection);
             m_LargeYawCorrection = Mathf.Max(1f, m_LargeYawCorrection);
+        }
+
+        private void Update()
+        {
+            PublishRemoteStatus(false, 0);
         }
 
         public void SetMode(AlignmentMode mode)
@@ -739,6 +759,178 @@ namespace VBSOED
         {
             m_Status = status;
             m_LastStatusReason = reason ?? string.Empty;
+        }
+
+        private void SubscribeRemoteControl()
+        {
+#if ENABLED_MOTION_CAP_AVATAR && !MANAGER_SERVER
+            if (m_RemoteEventSubscribed || Instance != this)
+            {
+                return;
+            }
+
+            GameModule.Event.Subscribe(
+                NetSyncStateChangedEventArgs.EventId,
+                OnRemoteControlCommand);
+            m_RemoteEventSubscribed = true;
+#endif
+        }
+
+        private void UnsubscribeRemoteControl()
+        {
+#if ENABLED_MOTION_CAP_AVATAR && !MANAGER_SERVER
+            if (!m_RemoteEventSubscribed)
+            {
+                return;
+            }
+
+            GameModule.Event.Unsubscribe(
+                NetSyncStateChangedEventArgs.EventId,
+                OnRemoteControlCommand);
+            m_RemoteEventSubscribed = false;
+#endif
+        }
+
+        private void OnRemoteControlCommand(
+            object sender,
+            GameFramework.Event.GameEventArgs eventArgs)
+        {
+#if ENABLED_MOTION_CAP_AVATAR && !MANAGER_SERVER
+            var changed = eventArgs as NetSyncStateChangedEventArgs;
+            if (changed == null
+                || changed.StateName
+                    != MocapQuestAlignmentRemoteProtocol.CommandStateName)
+            {
+                return;
+            }
+
+            MocapQuestAlignmentRemoteCommand command;
+            try
+            {
+                command = JsonUtility.FromJson<MocapQuestAlignmentRemoteCommand>(
+                    changed.State);
+            }
+            catch (Exception exception)
+            {
+                Debug.LogWarning(
+                    $"[MocapQuestAlignment] Invalid remote command JSON: "
+                    + exception.Message,
+                    this);
+                return;
+            }
+
+            if (command == null || !command.IsSupported)
+            {
+                Debug.LogWarning(
+                    "[MocapQuestAlignment] Unsupported remote command ignored.",
+                    this);
+                return;
+            }
+
+            AlignmentMode requestedMode = ToLocalMode(
+                (MocapQuestAlignmentRemoteMode)command.mode);
+            switch ((MocapQuestAlignmentRemoteCommandType)command.command)
+            {
+                case MocapQuestAlignmentRemoteCommandType.RequestStatus:
+                    break;
+
+                case MocapQuestAlignmentRemoteCommandType.Enable:
+                    SetMode(requestedMode);
+                    EnableAlignment();
+                    break;
+
+                case MocapQuestAlignmentRemoteCommandType.Disable:
+                    DisableAlignment();
+                    break;
+
+                case MocapQuestAlignmentRemoteCommandType.ApplySingleCorrection:
+                    SetMode(requestedMode);
+                    ApplySingleCorrection();
+                    break;
+
+                case MocapQuestAlignmentRemoteCommandType.SetMode:
+                    SetMode(requestedMode);
+                    break;
+            }
+
+            Debug.Log(
+                $"[MocapQuestAlignment] Remote command received: "
+                + $"{(MocapQuestAlignmentRemoteCommandType)command.command}, "
+                + $"mode={requestedMode}, sequence={command.sequence}.",
+                this);
+            PublishRemoteStatus(true, command.sequence);
+#endif
+        }
+
+        private void PublishRemoteStatus(bool force, int acknowledgedSequence)
+        {
+#if ENABLED_MOTION_CAP_AVATAR && !MANAGER_SERVER
+            if (!force && Time.unscaledTime < m_NextRemoteStatusPublishTime)
+            {
+                return;
+            }
+
+            m_NextRemoteStatusPublishTime =
+                Time.unscaledTime + RemoteStatusPublishInterval;
+            if (!NetworkClient.active
+                || !NetworkClient.ready
+                || NetworkClient.localPlayer == null)
+            {
+                return;
+            }
+
+            var snapshot = new MocapQuestAlignmentRemoteStatus
+            {
+                version = MocapQuestAlignmentRemoteProtocol.CurrentVersion,
+                acknowledgedSequence = acknowledgedSequence,
+                available = true,
+                alignmentEnabled = m_AlignmentEnabled,
+                mode = (int)ToRemoteMode(m_Mode),
+                status = (int)m_Status,
+                hasValidCalibration = HasValidCalibration,
+                rigidBodyId = m_RigidBodyId,
+                lastRigidBodyFrame = m_LastRigidBodyFrame,
+                positionResidualMeters = m_LastPositionResidual,
+                yawResidualDegrees = m_LastYawResidual,
+                reason = m_LastStatusReason
+            };
+
+            GameModule.Event.Fire(
+                NetSyncStateWillChangeEventArgs.EventId,
+                NetSyncStateWillChangeEventArgs.Create(
+                    MocapQuestAlignmentRemoteProtocol.StatusStateName,
+                    JsonUtility.ToJson(snapshot),
+                    ECallState.CMD,
+                    true));
+#endif
+        }
+
+        private static AlignmentMode ToLocalMode(
+            MocapQuestAlignmentRemoteMode remoteMode)
+        {
+            switch (remoteMode)
+            {
+                case MocapQuestAlignmentRemoteMode.SnapOnceOnEnable:
+                    return AlignmentMode.SnapOnceOnEnable;
+                case MocapQuestAlignmentRemoteMode.Continuous:
+                    return AlignmentMode.Continuous;
+                default:
+                    return AlignmentMode.MonitorOnly;
+            }
+        }
+
+        private static MocapQuestAlignmentRemoteMode ToRemoteMode(
+            AlignmentMode localMode)
+        {
+            switch (localMode)
+            {
+                case AlignmentMode.SnapOnceOnEnable:
+                    return MocapQuestAlignmentRemoteMode.SnapOnceOnEnable;
+                case AlignmentMode.Continuous:
+                    return MocapQuestAlignmentRemoteMode.Continuous;
+                default:
+                    return MocapQuestAlignmentRemoteMode.MonitorOnly;
+            }
         }
 
         private void WarnRateLimited(string warning)

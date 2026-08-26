@@ -26,6 +26,10 @@ namespace GameLogic
         [SerializeField]
         private TextMeshProUGUI m_UserName;
 
+#if MANAGER_SERVER
+        private ManagerMocapAlignmentControlPanel m_MocapAlignmentControlPanel;
+#endif
+
         private void OnReturnLastInSS()
         {
             // 停止试验
@@ -701,6 +705,18 @@ namespace GameLogic
 #if MANAGER_SERVER
             // 设置用户名
             m_UserName.text = AppData.UserName;
+            if (m_MocapAlignmentControlPanel == null)
+            {
+                m_MocapAlignmentControlPanel =
+                    GetComponent<ManagerMocapAlignmentControlPanel>();
+                if (m_MocapAlignmentControlPanel == null)
+                {
+                    m_MocapAlignmentControlPanel = gameObject.AddComponent<
+                        ManagerMocapAlignmentControlPanel>();
+                }
+            }
+            m_MocapAlignmentControlPanel.Open(
+                m_RecordTime != null ? m_RecordTime.font : m_UserName.font);
 #endif
             // 添加监听
             m_CollectButton.onClick.AddListener(OnEnterCollectMode);
@@ -719,6 +735,9 @@ namespace GameLogic
         public override void OnClose(bool isShutdown, object userData)
         {
             base.OnClose(isShutdown, userData);
+#if MANAGER_SERVER
+            m_MocapAlignmentControlPanel?.Close();
+#endif
             // 移除监听
             m_CollectButton.onClick.RemoveListener(OnEnterCollectMode);
             m_ReturnLastButton.onClick.RemoveListener(OnReturnLastInSS);
