@@ -10,9 +10,9 @@ using UnityGameFramework.Runtime;
 namespace GameLogic
 {
     /// <summary>
-    /// Runtime-created operator panel for controlling the Quest-side spatial
-    /// alignment module. Keeping it code-driven avoids coupling the network feature
-    /// to one prefab revision and makes it available in the current experiment UI.
+    /// Runtime-created operator panel for spatial alignment and independent PC/Quest
+    /// avatar visibility. Keeping it code-driven avoids coupling the controls to one
+    /// prefab revision and makes them available in the current experiment UI.
     /// </summary>
     public sealed class ManagerMocapAlignmentControlPanel : MonoBehaviour
     {
@@ -35,19 +35,30 @@ namespace GameLogic
         private GameObject m_PanelRoot;
         private TextMeshProUGUI m_StatusText;
         private TextMeshProUGUI m_ModeButtonText;
+        private TextMeshProUGUI m_PcAvatarButtonText;
+        private TextMeshProUGUI m_QuestAvatarButtonText;
+        private TextMeshProUGUI m_AvatarStatusText;
         private Button m_StartButton;
         private Button m_PauseButton;
         private Button m_ApplyOnceButton;
         private Button m_ModeButton;
+        private Button m_PcAvatarButton;
+        private Button m_QuestAvatarButton;
         private MocapQuestAlignmentRemoteMode m_SelectedMode =
             MocapQuestAlignmentRemoteMode.MonitorOnly;
         private bool m_Initialized;
         private bool m_IsOpen;
         private bool m_EventSubscribed;
         private bool m_HasFreshStatus;
+        private bool m_HasFreshAvatarStatus;
+        private bool m_PcAvatarVisible = true;
+        private bool m_QuestAvatarVisible = true;
         private float m_LastStatusReceivedAt;
+        private float m_LastAvatarStatusReceivedAt;
         private float m_NextStatusRequestAt;
+        private float m_NextAvatarStatusRequestAt;
         private int m_CommandSequence;
+        private int m_AvatarCommandSequence;
 
         public void Open(TMP_FontAsset font)
         {
@@ -64,7 +75,10 @@ namespace GameLogic
             m_PanelRoot.transform.SetAsLastSibling();
             SubscribeEvents();
             SetWaitingStatus("Quest: requesting alignment status...");
+            RefreshPcAvatarStatus();
+            SetAvatarWaitingStatus("Quest avatar: requesting status...");
             RequestStatus();
+            RequestAvatarStatus();
 #endif
         }
 
@@ -116,9 +130,22 @@ namespace GameLogic
                 SetWaitingStatus("Quest: alignment status timed out");
             }
 
+            if (m_HasFreshAvatarStatus
+                && now - m_LastAvatarStatusReceivedAt > StatusTimeout)
+            {
+                m_HasFreshAvatarStatus = false;
+                SetAvatarWaitingStatus("Quest avatar: status timed out");
+            }
+
             if (!m_HasFreshStatus && now >= m_NextStatusRequestAt)
             {
                 RequestStatus();
+            }
+
+            if (!m_HasFreshAvatarStatus
+                && now >= m_NextAvatarStatusRequestAt)
+            {
+                RequestAvatarStatus();
             }
 #endif
         }
@@ -157,18 +184,34 @@ namespace GameLogic
         {
 #if MANAGER_SERVER
             var changed = eventArgs as NetSyncStateChangedEventArgs;
-            if (changed == null
-                || changed.StateName
-                    != MocapQuestAlignmentRemoteProtocol.StatusStateName)
+            if (changed == null)
             {
                 return;
             }
 
+            if (changed.StateName
+                == MocapQuestAlignmentRemoteProtocol.StatusStateName)
+            {
+                ProcessAlignmentStatus(changed.State);
+                return;
+            }
+
+            if (changed.StateName
+                == MocapAvatarVisibilityRemoteProtocol.StatusStateName)
+            {
+                ProcessAvatarStatus(changed.State);
+            }
+#endif
+        }
+
+        private void ProcessAlignmentStatus(string json)
+        {
+#if MANAGER_SERVER
             MocapQuestAlignmentRemoteStatus status;
             try
             {
                 status = JsonUtility.FromJson<MocapQuestAlignmentRemoteStatus>(
-                    changed.State);
+                    json);
             }
             catch (Exception exception)
             {
@@ -192,6 +235,39 @@ namespace GameLogic
             UpdateModeButtonLabel();
             UpdateButtons(status.alignmentEnabled);
             UpdateStatusText(status);
+#endif
+        }
+
+        private void ProcessAvatarStatus(string json)
+        {
+#if MANAGER_SERVER
+            MocapAvatarVisibilityStatus status;
+            try
+            {
+                status = JsonUtility.FromJson<MocapAvatarVisibilityStatus>(json);
+            }
+            catch (Exception exception)
+            {
+                Log.Warning(
+                    "Unable to parse Quest avatar visibility status: "
+                    + exception.Message);
+                return;
+            }
+
+            if (status == null || !status.IsSupported || !status.available)
+            {
+                SetAvatarWaitingStatus(
+                    status != null && !string.IsNullOrEmpty(status.reason)
+                        ? "Quest avatar: " + status.reason
+                        : "Quest avatar: unavailable");
+                return;
+            }
+
+            m_HasFreshAvatarStatus = true;
+            m_LastAvatarStatusReceivedAt = Time.unscaledTime;
+            m_QuestAvatarVisible = status.requestedVisible;
+            UpdateAvatarButtonLabels();
+            UpdateAvatarStatusText(status);
 #endif
         }
 
@@ -219,11 +295,42 @@ namespace GameLogic
             SendCommand(MocapQuestAlignmentRemoteCommandType.SetMode);
         }
 
+        private void OnTogglePcAvatar()
+        {
+#if MANAGER_SERVER
+            bool requestedVisible = !m_PcAvatarVisible;
+            if (!MocapAvatarVisualController.TrySetVisible(
+                    requestedVisible,
+                    out MocapAvatarVisibilityStatus status))
+            {
+                SetAvatarWaitingStatus(
+                    "PC avatar: " + (status.reason ?? "unavailable"));
+                return;
+            }
+
+            m_PcAvatarVisible = status.requestedVisible;
+            UpdateAvatarButtonLabels();
+            UpdateAvatarStatusText(null);
+#endif
+        }
+
+        private void OnToggleQuestAvatar()
+        {
+            SendAvatarCommand(!m_QuestAvatarVisible, false);
+        }
+
         private void RequestStatus()
         {
             m_NextStatusRequestAt =
                 Time.unscaledTime + StatusRequestInterval;
             SendCommand(MocapQuestAlignmentRemoteCommandType.RequestStatus);
+        }
+
+        private void RequestAvatarStatus()
+        {
+            m_NextAvatarStatusRequestAt =
+                Time.unscaledTime + StatusRequestInterval;
+            SendAvatarCommand(m_QuestAvatarVisible, true);
         }
 
         private void SendCommand(MocapQuestAlignmentRemoteCommandType commandType)
@@ -259,6 +366,39 @@ namespace GameLogic
 #endif
         }
 
+        private void SendAvatarCommand(bool visible, bool requestStatusOnly)
+        {
+#if MANAGER_SERVER
+            if (!NetworkServer.active)
+            {
+                SetAvatarWaitingStatus("Quest avatar: Mirror server is not active");
+                return;
+            }
+
+            var command = new MocapAvatarVisibilityRemoteCommand
+            {
+                version = MocapAvatarVisibilityRemoteProtocol.CurrentVersion,
+                sequence = ++m_AvatarCommandSequence,
+                visible = visible,
+                requestStatusOnly = requestStatusOnly
+            };
+            GameModule.Event.Fire(
+                NetSyncStateWillChangeEventArgs.EventId,
+                NetSyncStateWillChangeEventArgs.Create(
+                    MocapAvatarVisibilityRemoteProtocol.CommandStateName,
+                    JsonUtility.ToJson(command),
+                    ECallState.CLIENT_RPC,
+                    true));
+
+            if (!requestStatusOnly)
+            {
+                SetAvatarWaitingStatus(
+                    "Quest avatar: command sent ("
+                    + (visible ? "ON" : "OFF") + ")...");
+            }
+#endif
+        }
+
         private void CreatePanel()
         {
             int uiLayer = gameObject.layer;
@@ -275,7 +415,7 @@ namespace GameLogic
             panelRect.anchorMax = Vector2.zero;
             panelRect.pivot = Vector2.zero;
             panelRect.anchoredPosition = new Vector2(34f, 28f);
-            panelRect.sizeDelta = new Vector2(980f, 126f);
+            panelRect.sizeDelta = new Vector2(980f, 190f);
 
             var panelImage = m_PanelRoot.GetComponent<Image>();
             panelImage.color = PanelColor;
@@ -284,8 +424,8 @@ namespace GameLogic
             CreateLabel(
                 m_PanelRoot.transform,
                 "Title",
-                "Mocap / Quest Alignment",
-                new Vector2(16f, 77f),
+                "Mocap Controls",
+                new Vector2(16f, 141f),
                 new Vector2(260f, 34f),
                 22f,
                 FontStyles.Bold,
@@ -294,7 +434,7 @@ namespace GameLogic
                 m_PanelRoot.transform,
                 "Status",
                 "Quest: waiting for alignment status...",
-                new Vector2(275f, 70f),
+                new Vector2(275f, 134f),
                 new Vector2(685f, 48f),
                 18f,
                 FontStyles.Normal,
@@ -306,7 +446,7 @@ namespace GameLogic
                 m_PanelRoot.transform,
                 "StartAlignment",
                 "Start Alignment",
-                new Vector2(16f, 14f),
+                new Vector2(16f, 76f),
                 new Vector2(180f, 46f),
                 StartColor,
                 OnStartAlignment);
@@ -314,7 +454,7 @@ namespace GameLogic
                 m_PanelRoot.transform,
                 "PauseAlignment",
                 "Pause",
-                new Vector2(208f, 14f),
+                new Vector2(208f, 76f),
                 new Vector2(135f, 46f),
                 PauseColor,
                 OnPauseAlignment);
@@ -322,7 +462,7 @@ namespace GameLogic
                 m_PanelRoot.transform,
                 "ApplySingleCorrection",
                 "Align Once",
-                new Vector2(355f, 14f),
+                new Vector2(355f, 76f),
                 new Vector2(165f, 46f),
                 ActionColor,
                 OnApplySingleCorrection);
@@ -330,12 +470,43 @@ namespace GameLogic
                 m_PanelRoot.transform,
                 "AlignmentMode",
                 string.Empty,
-                new Vector2(532f, 14f),
+                new Vector2(532f, 76f),
                 new Vector2(428f, 46f),
                 ModeColor,
                 OnCycleMode,
                 out m_ModeButtonText);
+
+            m_PcAvatarButton = CreateButton(
+                m_PanelRoot.transform,
+                "PcAvatarVisibility",
+                string.Empty,
+                new Vector2(16f, 16f),
+                new Vector2(218f, 46f),
+                ModeColor,
+                OnTogglePcAvatar,
+                out m_PcAvatarButtonText);
+            m_QuestAvatarButton = CreateButton(
+                m_PanelRoot.transform,
+                "QuestAvatarVisibility",
+                string.Empty,
+                new Vector2(246f, 16f),
+                new Vector2(230f, 46f),
+                ModeColor,
+                OnToggleQuestAvatar,
+                out m_QuestAvatarButtonText);
+            m_AvatarStatusText = CreateLabel(
+                m_PanelRoot.transform,
+                "AvatarVisibilityStatus",
+                "Avatar visibility: waiting for status...",
+                new Vector2(492f, 16f),
+                new Vector2(468f, 46f),
+                17f,
+                FontStyles.Normal,
+                TextAlignmentOptions.MidlineLeft);
+            m_AvatarStatusText.enableWordWrapping = false;
+            m_AvatarStatusText.overflowMode = TextOverflowModes.Ellipsis;
             UpdateModeButtonLabel();
+            UpdateAvatarButtonLabels();
             UpdateButtons(false);
         }
 
@@ -459,6 +630,51 @@ namespace GameLogic
             }
         }
 
+        private void RefreshPcAvatarStatus()
+        {
+#if MANAGER_SERVER
+            MocapAvatarVisibilityStatus status =
+                MocapAvatarVisualController.GetStatus();
+            if (!status.available)
+            {
+                SetAvatarWaitingStatus(
+                    "PC avatar: " + (status.reason ?? "unavailable"));
+                return;
+            }
+
+            m_PcAvatarVisible = status.requestedVisible;
+            UpdateAvatarButtonLabels();
+            UpdateAvatarStatusText(null);
+#endif
+        }
+
+        private void UpdateAvatarButtonLabels()
+        {
+            if (m_PcAvatarButtonText != null)
+            {
+                m_PcAvatarButtonText.text =
+                    "PC Avatar: " + (m_PcAvatarVisible ? "ON" : "OFF");
+            }
+            if (m_QuestAvatarButtonText != null)
+            {
+                m_QuestAvatarButtonText.text =
+                    "Quest Avatar: " + (m_QuestAvatarVisible ? "ON" : "OFF");
+            }
+
+            SetVisibilityButtonColor(m_PcAvatarButton, m_PcAvatarVisible);
+            SetVisibilityButtonColor(
+                m_QuestAvatarButton,
+                m_QuestAvatarVisible);
+        }
+
+        private static void SetVisibilityButtonColor(Button button, bool visible)
+        {
+            if (button != null && button.targetGraphic is Image image)
+            {
+                image.color = visible ? StartColor : PauseColor;
+            }
+        }
+
         private void UpdateButtons(bool enabled)
         {
             if (m_StartButton != null)
@@ -504,6 +720,49 @@ namespace GameLogic
             }
             m_StatusText.color = new Color(0.75f, 0.86f, 1f, 1f);
             m_StatusText.text = message;
+        }
+
+        private void UpdateAvatarStatusText(
+            MocapAvatarVisibilityStatus questStatus)
+        {
+            if (m_AvatarStatusText == null)
+            {
+                return;
+            }
+
+            string questLabel;
+            if (questStatus != null)
+            {
+                questLabel = questStatus.requestedVisible
+                    ? questStatus.effectiveVisible
+                        ? "ON"
+                        : "ON (inactive)"
+                    : "OFF";
+            }
+            else
+            {
+                questLabel = m_HasFreshAvatarStatus
+                    ? m_QuestAvatarVisible ? "ON" : "OFF"
+                    : "waiting";
+            }
+
+            m_AvatarStatusText.color = Color.white;
+            m_AvatarStatusText.text =
+                "Display only | PC "
+                + (m_PcAvatarVisible ? "ON" : "OFF")
+                + " | Quest " + questLabel;
+        }
+
+        private void SetAvatarWaitingStatus(string message)
+        {
+            if (m_AvatarStatusText == null)
+            {
+                return;
+            }
+
+            m_AvatarStatusText.color =
+                new Color(0.75f, 0.86f, 1f, 1f);
+            m_AvatarStatusText.text = message;
         }
 
         private static bool IsValidMode(int mode)
