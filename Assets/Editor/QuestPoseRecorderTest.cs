@@ -36,7 +36,9 @@ public class QuestPoseRecorderTest
                 new Vector3(1f, 2f, 3f),
                 new Vector3(4f, 5f, 6f),
                 new Vector3(7f, 8f, 9f),
-                new Vector3(10f, 11f, 12f)));
+                new Vector3(10f, 11f, 12f),
+                new Quaternion(0.1f, 0.2f, 0.3f, 0.9f),
+                new Quaternion(-0.4f, 0.5f, -0.6f, 0.7f)));
             Assert.IsFalse(recorder.RecordPose(
                 42u,
                 7u,
@@ -52,13 +54,17 @@ public class QuestPoseRecorderTest
             Assert.AreEqual(2, lines.Length);
             string[] header = lines[0].Split(',');
             string[] row = lines[1].Split(',');
-            Assert.AreEqual(29, header.Length);
+            Assert.AreEqual(37, header.Length);
             Assert.AreEqual(header.Length, row.Length);
             Assert.AreEqual("42", row[5]);
             Assert.AreEqual("7", row[6]);
             Assert.AreEqual("1.000000", row[10]);
             Assert.AreEqual("7.000000", row[16]);
             Assert.AreEqual("true", row[22]);
+            Assert.AreEqual("0.1", row[29]);
+            Assert.AreEqual("0.9", row[32]);
+            Assert.AreEqual("-0.4", row[33]);
+            Assert.AreEqual("0.7", row[36]);
         }
         finally
         {

@@ -24,7 +24,10 @@ namespace GameMain
             "TrackingSpace旋转Z,Unity世界位置X,Unity世界位置Y,Unity世界位置Z," +
             "Unity世界旋转X,Unity世界旋转Y,Unity世界旋转Z,时钟同步有效," +
             "时钟同步状态,时钟偏移(ms),同步RTT(ms),同步年龄(ms)," +
-            "偏移不确定度上界(ms),同步样本数";
+            "偏移不确定度上界(ms),同步样本数," +
+            "TrackingSpace四元数X,TrackingSpace四元数Y,TrackingSpace四元数Z," +
+            "TrackingSpace四元数W,Unity世界四元数X,Unity世界四元数Y," +
+            "Unity世界四元数Z,Unity世界四元数W";
 
         private readonly Dictionary<uint, uint> m_LastSequenceBySource =
             new Dictionary<uint, uint>();
@@ -106,7 +109,9 @@ namespace GameMain
                 eventArgs.TrackingSpacePosition,
                 eventArgs.TrackingSpaceRotation,
                 eventArgs.Position,
-                eventArgs.Rotation);
+                eventArgs.Rotation,
+                eventArgs.TrackingSpaceQuaternion,
+                eventArgs.WorldQuaternion);
         }
 
         public bool RecordPose(
@@ -116,7 +121,9 @@ namespace GameMain
             Vector3 trackingSpacePosition,
             Vector3 trackingSpaceRotation,
             Vector3 worldPosition,
-            Vector3 worldRotation)
+            Vector3 worldRotation,
+            Quaternion trackingSpaceQuaternion = default,
+            Quaternion worldQuaternion = default)
         {
             if (!IsRecording)
             {
@@ -173,6 +180,8 @@ namespace GameMain
                     trackingSpaceRotation,
                     worldPosition,
                     worldRotation,
+                    trackingSpaceQuaternion,
+                    worldQuaternion,
                     sync);
                 m_Writer.WriteLine(m_LineBuilder.ToString());
 
@@ -242,6 +251,8 @@ namespace GameMain
             Vector3 trackingSpaceRotation,
             Vector3 worldPosition,
             Vector3 worldRotation,
+            Quaternion trackingSpaceQuaternion,
+            Quaternion worldQuaternion,
             UDPClockSync.ClockSyncSnapshot sync)
         {
             m_LineBuilder.Clear();
@@ -282,7 +293,11 @@ namespace GameMain
                 m_LineBuilder,
                 sync.OffsetUncertaintyMs,
                 "F3").Append(',');
-            m_LineBuilder.Append(sync.SampleCount);
+            m_LineBuilder.Append(sync.SampleCount).Append(',');
+
+            AppendQuaternion(m_LineBuilder, trackingSpaceQuaternion);
+            m_LineBuilder.Append(',');
+            AppendQuaternion(m_LineBuilder, worldQuaternion);
         }
 
         private static StringBuilder AppendVector3(StringBuilder builder, Vector3 value)
@@ -290,6 +305,28 @@ namespace GameMain
             AppendDouble(builder, value.x, "F6").Append(',');
             AppendDouble(builder, value.y, "F6").Append(',');
             return AppendDouble(builder, value.z, "F6");
+        }
+
+        private static StringBuilder AppendQuaternion(
+            StringBuilder builder,
+            Quaternion value)
+        {
+            if (!IsValidQuaternion(value))
+            {
+                // Preserve all four CSV columns while clearly marking a sample from
+                // an older client that did not supply raw quaternion components.
+                return builder.Append(",,,");
+            }
+
+            AppendFloat(builder, value.x).Append(',');
+            AppendFloat(builder, value.y).Append(',');
+            AppendFloat(builder, value.z).Append(',');
+            return AppendFloat(builder, value.w);
+        }
+
+        private static StringBuilder AppendFloat(StringBuilder builder, float value)
+        {
+            return builder.Append(value.ToString("R", CultureInfo.InvariantCulture));
         }
 
         private static StringBuilder AppendDouble(
@@ -335,6 +372,28 @@ namespace GameMain
         private static bool IsFinite(Vector3 value)
         {
             return IsFinite(value.x) && IsFinite(value.y) && IsFinite(value.z);
+        }
+
+        private static bool IsFinite(Quaternion value)
+        {
+            return IsFinite(value.x)
+                && IsFinite(value.y)
+                && IsFinite(value.z)
+                && IsFinite(value.w);
+        }
+
+        private static bool IsValidQuaternion(Quaternion value)
+        {
+            if (!IsFinite(value))
+            {
+                return false;
+            }
+
+            float sqrMagnitude = value.x * value.x
+                + value.y * value.y
+                + value.z * value.z
+                + value.w * value.w;
+            return IsFinite(sqrMagnitude) && sqrMagnitude > 0.000001f;
         }
 
         private static bool IsFinite(float value)

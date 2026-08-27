@@ -71,6 +71,24 @@ namespace GameMain
         }
 
         /// <summary>
+        /// Quest TrackingSpace 下未经欧拉角转换的头显局部四元数。
+        /// </summary>
+        public Quaternion TrackingSpaceQuaternion
+        {
+            get;
+            private set;
+        }
+
+        /// <summary>
+        /// Unity 世界空间中未经欧拉角转换的头显四元数。
+        /// </summary>
+        public Quaternion WorldQuaternion
+        {
+            get;
+            private set;
+        }
+
+        /// <summary>
         /// Quest 采样时使用的高精度 Unix 时间戳（毫秒）。
         /// </summary>
         public double QuestTimestampMs
@@ -116,6 +134,8 @@ namespace GameMain
         /// <param name="questTimestampMs">Quest 采样 Unix 时间戳（毫秒）</param>
         /// <param name="sampleSequence">Quest 位姿采样序号</param>
         /// <param name="sourceNetId">Mirror 网络对象 ID</param>
+        /// <param name="worldQuaternion">Unity 世界空间头显原始四元数</param>
+        /// <param name="trackingSpaceQuaternion">TrackingSpace 局部头显原始四元数</param>
         /// <returns>创建的更新头显信息事件。</returns>
         public static UpdateHMDInfoEventArgs Create(
             Vector3 pos,
@@ -125,13 +145,17 @@ namespace GameMain
             double questTimestampMs = 0d,
             uint sampleSequence = 0,
             uint sourceNetId = 0,
-            object userData = null)
+            object userData = null,
+            Quaternion worldQuaternion = default,
+            Quaternion trackingSpaceQuaternion = default)
         {
             UpdateHMDInfoEventArgs loadPackageEventArgs = ReferencePool.Acquire<UpdateHMDInfoEventArgs>();
             loadPackageEventArgs.Position = pos;
             loadPackageEventArgs.Rotation = rot;
             loadPackageEventArgs.TrackingSpacePosition = trackingSpacePos;
             loadPackageEventArgs.TrackingSpaceRotation = trackingSpaceRot;
+            loadPackageEventArgs.TrackingSpaceQuaternion = trackingSpaceQuaternion;
+            loadPackageEventArgs.WorldQuaternion = worldQuaternion;
             loadPackageEventArgs.QuestTimestampMs = questTimestampMs;
             loadPackageEventArgs.SampleSequence = sampleSequence;
             loadPackageEventArgs.SourceNetId = sourceNetId;
@@ -148,6 +172,8 @@ namespace GameMain
             Rotation = default;
             TrackingSpacePosition = default;
             TrackingSpaceRotation = default;
+            TrackingSpaceQuaternion = default;
+            WorldQuaternion = default;
             QuestTimestampMs = 0d;
             SampleSequence = 0;
             SourceNetId = 0;

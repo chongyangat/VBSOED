@@ -232,7 +232,13 @@ namespace GameMain
         private Vector3 m_QuestTrackingSpaceRotation;
 
         [SyncVar]
+        private Quaternion m_QuestTrackingSpaceQuaternion;
+
+        [SyncVar]
         private Vector3 m_QuestWorldPosition;
+
+        [SyncVar]
+        private Quaternion m_QuestWorldQuaternion;
 
         [SyncVar]
         private double m_QuestPoseTimestampMs;
@@ -262,7 +268,9 @@ namespace GameMain
                     m_QuestTrackingSpaceRotation,
                     m_QuestPoseTimestampMs,
                     m_QuestPoseSequence,
-                    netId));
+                    netId,
+                    worldQuaternion: m_QuestWorldQuaternion,
+                    trackingSpaceQuaternion: m_QuestTrackingSpaceQuaternion));
         }
 #else
         /// <summary>
@@ -330,7 +338,9 @@ namespace GameMain
             m_PlayerDir = playerDirection;
             m_QuestTrackingSpacePosition = trackingSpacePosition;
             m_QuestTrackingSpaceRotation = trackingSpaceDirection;
+            m_QuestTrackingSpaceQuaternion = trackingSpaceRotation;
             m_QuestWorldPosition = playerPosition;
+            m_QuestWorldQuaternion = playerRotation;
             m_QuestPoseTimestampMs = questPoseTimestampMs;
             unchecked
             {
