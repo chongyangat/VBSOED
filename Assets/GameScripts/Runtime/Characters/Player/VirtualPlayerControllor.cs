@@ -222,6 +222,25 @@ namespace GameMain
         private Vector3 m_PlayerDir;
 
         /// <summary>
+        /// Quest 原始 TrackingSpace 位姿和采样时间。该 NetworkBehaviour 使用
+        /// ClientToServer 同步方向，因此这些字段与玩家世界位姿按 Mirror 节拍上送。
+        /// </summary>
+        [SyncVar]
+        private Vector3 m_QuestTrackingSpacePosition;
+
+        [SyncVar]
+        private Vector3 m_QuestTrackingSpaceRotation;
+
+        [SyncVar]
+        private Vector3 m_QuestWorldPosition;
+
+        [SyncVar]
+        private double m_QuestPoseTimestampMs;
+
+        [SyncVar]
+        private uint m_QuestPoseSequence;
+
+        /// <summary>
         /// 头显的朝向（欧拉角）
         /// </summary>
         public Vector3 PlayerDir => m_PlayerDir;
@@ -234,7 +253,16 @@ namespace GameMain
         {
             GameModule.Event.Fire(UpdateHMDInfoEventArgs.EventId, 
                 // 自身的位置就是用户端HMD同步过来的数据
-                UpdateHMDInfoEventArgs.Create(transform.position, m_PlayerDir));
+                UpdateHMDInfoEventArgs.Create(
+                    m_QuestPoseSequence != 0
+                        ? m_QuestWorldPosition
+                        : transform.position,
+                    m_PlayerDir,
+                    m_QuestTrackingSpacePosition,
+                    m_QuestTrackingSpaceRotation,
+                    m_QuestPoseTimestampMs,
+                    m_QuestPoseSequence,
+                    netId));
         }
 #else
         /// <summary>
@@ -264,8 +292,15 @@ namespace GameMain
 
             Vector3 playerPosition = m_PlayerTransform.position;
             Quaternion playerRotation = m_PlayerTransform.rotation;
+            Vector3 trackingSpacePosition = m_PlayerTransform.localPosition;
+            Quaternion trackingSpaceRotation = m_PlayerTransform.localRotation;
+            double questPoseTimestampMs = UDPClockSync.GetLocalUnixTimeMsD();
             if (!TryNormalize(playerRotation, out Quaternion normalizedPlayerRotation)
-                || !IsFinite(playerPosition))
+                || !TryNormalize(trackingSpaceRotation, out Quaternion normalizedTrackingRotation)
+                || !IsFinite(playerPosition)
+                || !IsFinite(trackingSpacePosition)
+                || double.IsNaN(questPoseTimestampMs)
+                || double.IsInfinity(questPoseTimestampMs))
             {
                 RestoreLastValidPoseIfNeeded();
                 WarnInvalidPlayerPose(playerPosition, playerRotation);
@@ -273,7 +308,8 @@ namespace GameMain
             }
 
             Vector3 playerDirection = normalizedPlayerRotation.eulerAngles;
-            if (!IsFinite(playerDirection))
+            Vector3 trackingSpaceDirection = normalizedTrackingRotation.eulerAngles;
+            if (!IsFinite(playerDirection) || !IsFinite(trackingSpaceDirection))
             {
                 RestoreLastValidPoseIfNeeded();
                 WarnInvalidPlayerPose(playerPosition, playerRotation);
@@ -292,6 +328,18 @@ namespace GameMain
 
             transform.SetPositionAndRotation(playerPosition, normalizedYawRotation);
             m_PlayerDir = playerDirection;
+            m_QuestTrackingSpacePosition = trackingSpacePosition;
+            m_QuestTrackingSpaceRotation = trackingSpaceDirection;
+            m_QuestWorldPosition = playerPosition;
+            m_QuestPoseTimestampMs = questPoseTimestampMs;
+            unchecked
+            {
+                m_QuestPoseSequence++;
+                if (m_QuestPoseSequence == 0)
+                {
+                    m_QuestPoseSequence = 1;
+                }
+            }
             CacheValidPose(playerPosition, normalizedYawRotation);
         }
 

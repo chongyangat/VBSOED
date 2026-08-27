@@ -7,6 +7,7 @@ using System.IO;
 using GameMain;
 using Crosstales.FB;
 using Mirror;
+using GameFramework.Event;
 
 namespace GameLogic
 {
@@ -171,6 +172,9 @@ namespace GameLogic
         [Tooltip("是否已初始化商品运动数据录制器")]
         private bool m_ProductMovementRecorderInitialized = false;
 
+        [Tooltip("Quest 头显位姿录制器")]
+        private QuestPoseRecorder m_QuestPoseRecorder;
+
         private void OnStartStopRecord(bool isOn)
         {
             string savePath = string.Empty;
@@ -215,6 +219,8 @@ namespace GameLogic
                 
                 // 启动商品运动数据录制
                 StartProductMovementRecorder();
+                // 初始化 Quest 位姿录制器；实际文件在方案文件夹创建后打开。
+                InitializeQuestPoseRecorder();
             }
             else
             {
@@ -222,6 +228,8 @@ namespace GameLogic
                 StopPerformanceMonitorAndExport();
                 // 停止商品运动数据录制
                 StopProductMovementRecorderAndExport();
+                // 停止 Quest 头显位姿录制
+                StopQuestPoseRecorderAndExport();
             }
 
             //
@@ -437,6 +445,29 @@ namespace GameLogic
             }
         }
 
+        private void InitializeQuestPoseRecorder()
+        {
+            if (m_QuestPoseRecorder == null)
+            {
+                m_QuestPoseRecorder = new QuestPoseRecorder();
+                Log.Info("Quest pose recorder initialized.");
+            }
+        }
+
+        private void OnUpdateQuestPose(object sender, GameEventArgs eventArgs)
+        {
+            if (m_QuestPoseRecorder == null || !m_QuestPoseRecorder.IsRecording)
+            {
+                return;
+            }
+
+            var hmdInfo = eventArgs as UpdateHMDInfoEventArgs;
+            if (hmdInfo != null)
+            {
+                m_QuestPoseRecorder.Record(hmdInfo);
+            }
+        }
+
         /// <summary>
         /// 停止性能监控并结束录制
         /// </summary>
@@ -496,6 +527,17 @@ namespace GameLogic
             }
         }
 
+        private void StopQuestPoseRecorderAndExport()
+        {
+            if (m_QuestPoseRecorder == null || !m_QuestPoseRecorder.IsRecording)
+            {
+                return;
+            }
+
+            string filePath = m_QuestPoseRecorder.StopRecording();
+            Log.Info($"Quest pose recorder stopped, recording saved to: {filePath}");
+        }
+
         /// <summary>
         /// 处理方案文件夹创建事件
         /// </summary>
@@ -527,6 +569,22 @@ namespace GameLogic
                     $"ProductMovement_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
                 m_ProductMovementRecorder.StartRecording(csvPath);
                 Log.Info($"ManagerMainForm: 开始商品运动数据录制: {csvPath}");
+            }
+
+            InitializeQuestPoseRecorder();
+            if (m_QuestPoseRecorder != null && !m_QuestPoseRecorder.IsRecording)
+            {
+                string questPoseCsvPath = Path.Combine(
+                    folderPath,
+                    $"QuestPose_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
+                if (m_QuestPoseRecorder.StartRecording(questPoseCsvPath))
+                {
+                    Log.Info($"ManagerMainForm: 开始 Quest 位姿录制: {questPoseCsvPath}");
+                }
+                else
+                {
+                    Log.Error($"ManagerMainForm: Quest 位姿录制启动失败: {questPoseCsvPath}");
+                }
             }
         }
 
@@ -725,6 +783,7 @@ namespace GameLogic
             m_SelectSavePathButton.onClick.AddListener(OnSelectSavePath);
             GameEvent.AddEventListener(IActorLogicEvent_Event.OnStopTrial, OnStopTrial);
             GameEvent.AddEventListener<string>(IActorLogicEvent_Scheme_Event.OnSchemeFolderCreated, OnSchemeFolderCreated);
+            GameModule.Event.Subscribe(UpdateHMDInfoEventArgs.EventId, OnUpdateQuestPose);
 
             // 加载上一次保存的路径
             LoadLastSavedPath();
@@ -745,6 +804,8 @@ namespace GameLogic
             m_SelectSavePathButton.onClick.RemoveListener(OnSelectSavePath);
             GameEvent.RemoveEventListener(IActorLogicEvent_Event.OnStopTrial, OnStopTrial);
             GameEvent.RemoveEventListener<string>(IActorLogicEvent_Scheme_Event.OnSchemeFolderCreated, OnSchemeFolderCreated);
+            GameModule.Event.Unsubscribe(UpdateHMDInfoEventArgs.EventId, OnUpdateQuestPose);
+            StopQuestPoseRecorderAndExport();
         }
 
         public override void OnUpdate(float elapseSeconds, float realElapseSeconds)
