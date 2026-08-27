@@ -17,7 +17,10 @@ namespace GameMain.NetworkRoom
 
         public override void OnClientEnterRoom()
         {
-            if (m_IsServerPlayerAutoReady && isServer)
+            // In host mode every room-player clone also exists on the server. Only the
+            // host-owned local player may invoke this Command; invoking it on the
+            // Quest player's server clone is rejected by Mirror for lack of authority.
+            if (m_IsServerPlayerAutoReady && isServer && isLocalPlayer && isOwned)
             {
                 // 此时客户端已经进入房间，但未就绪
                 if (!NetworkClient.ready)

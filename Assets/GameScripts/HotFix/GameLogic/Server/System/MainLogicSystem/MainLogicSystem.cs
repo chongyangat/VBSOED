@@ -530,16 +530,22 @@ namespace GameLogic
         /// <param name="isReady"></param>
         private void OnUserReadyChange(bool isReady)
         {
-            // 设置客户端准备就绪状态
-            var roomPlayersList = GameObject.FindObjectsByType<NetworkRoomPlayer>(FindObjectsSortMode.None);
-            foreach (var roomPlayer in roomPlayersList)
+            // Commands must be sent through the room player owned by this client.
+            // Searching the scene can select a stale/remote clone after reconnecting.
+            var localIdentity = NetworkClient.localPlayer;
+            var roomPlayer = localIdentity != null
+                ? localIdentity.GetComponent<NetworkRoomPlayer>()
+                : null;
+            if (roomPlayer == null || !roomPlayer.isLocalPlayer || !roomPlayer.isOwned)
             {
-                if (roomPlayer.isLocalPlayer)
-                {
-                    roomPlayer.CmdChangeReadyState(isReady);
-                    break;
-                }
+                Log.Warning(
+                    $"OnUserReadyChange ignored: no owned local room player is available "
+                    + $"(connected={NetworkClient.isConnected}, ready={NetworkClient.ready}).");
+                return;
             }
+
+            roomPlayer.CmdChangeReadyState(isReady);
+            Log.Info($"Quest room ready state requested: {isReady}.");
         }
 
         /// <summary>

@@ -18,7 +18,31 @@ namespace Codex.Editor
     /// </summary>
     public static class CodexQuestBuildTools
     {
+        private static readonly string[] RequiredHotUpdateAssemblies =
+        {
+            "GameBase",
+            "GameProto",
+            "GameLogic"
+        };
+
         internal static bool BoundarylessBuildRequested { get; private set; }
+
+        private static void ValidateHybridClrConfiguration()
+        {
+            string[] configuredAssemblies = HybridCLR.Editor.SettingsUtil
+                .HotUpdateAssemblyNamesExcludePreserved
+                .ToArray();
+            string[] missingAssemblies = RequiredHotUpdateAssemblies
+                .Except(configuredAssemblies, StringComparer.Ordinal)
+                .ToArray();
+            if (missingAssemblies.Length > 0)
+            {
+                throw new BuildFailedException(
+                    "HybridCLR hot-update assembly configuration is incomplete. Missing: "
+                    + string.Join(", ", missingAssemblies)
+                    + ". Refusing to build an APK with stale DLL bundles or duplicate AOT types.");
+            }
+        }
 
         public static void InstallHybridClr()
         {
@@ -80,6 +104,7 @@ namespace Codex.Editor
 
             try
             {
+                ValidateHybridClrConfiguration();
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
                 HybridCLR.Editor.Commands.PrebuildCommand.GenerateAll();
                 Debug.Log("[CodexQuestBuild] HybridCLR Generate/All completed successfully.");
@@ -119,6 +144,7 @@ namespace Codex.Editor
             }
 
             Debug.Log("[CodexQuestBuild] Regenerating HybridCLR artifacts from existing Android AOT DLLs...");
+            ValidateHybridClrConfiguration();
             HybridCLR.Editor.Commands.CompileDllCommand.CompileDll(BuildTarget.Android);
             HybridCLR.Editor.Commands.Il2CppDefGeneratorCommand.GenerateIl2CppDef();
             HybridCLR.Editor.Commands.LinkGeneratorCommand.GenerateLinkXml(BuildTarget.Android);
@@ -154,6 +180,7 @@ namespace Codex.Editor
             }
 
             Debug.Log("[CodexQuestBuild] Refreshing HybridCLR DLL assets before rebuilding YooAsset bundles...");
+            ValidateHybridClrConfiguration();
             BuildDLLCommand.BuildAndCopyDlls(BuildTarget.Android);
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
@@ -205,6 +232,7 @@ namespace Codex.Editor
             }
 
             Debug.Log("[CodexQuestBuild] Refreshing HybridCLR DLL assets before rebuilding YooAsset bundles...");
+            ValidateHybridClrConfiguration();
             BuildDLLCommand.BuildAndCopyDlls(BuildTarget.Android);
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
@@ -232,6 +260,7 @@ namespace Codex.Editor
             }
 
             Debug.Log("[CodexQuestBuild] Refreshing HybridCLR DLL assets before rebuilding YooAsset bundles...");
+            ValidateHybridClrConfiguration();
             BuildDLLCommand.BuildAndCopyDlls(BuildTarget.Android);
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
@@ -284,6 +313,7 @@ namespace Codex.Editor
             if (refreshHybridClrArtifacts)
             {
                 Debug.Log("[CodexQuestBuild] Compiling and copying HybridCLR hot-update/AOT DLL assets...");
+                ValidateHybridClrConfiguration();
                 BuildDLLCommand.BuildAndCopyDlls(BuildTarget.Android);
             }
 
