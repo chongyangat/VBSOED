@@ -187,6 +187,20 @@ namespace Codex.Editor
         /// </summary>
         public static void BuildAndroidPlayerWithFreshBundles()
         {
+            BuildAndroidPlayerWithFreshBundlesInternal("VBSOED-Quest-Pro.apk");
+        }
+
+        /// <summary>
+        /// Produces a separately named Quest APK for the second Wi-Fi configuration,
+        /// preserving the previously built VBSOED-Quest-Pro.apk artifact.
+        /// </summary>
+        public static void BuildAndroidPlayerV2WithFreshBundles()
+        {
+            BuildAndroidPlayerWithFreshBundlesInternal("VBSOED-Quest-Pro-V2.apk");
+        }
+
+        private static void BuildAndroidPlayerWithFreshBundlesInternal(string outputFileName)
+        {
             RequireAndroidBuildContext();
 
             Debug.Log("[CodexQuestBuild] Refreshing HybridCLR DLL assets before rebuilding YooAsset bundles...");
@@ -198,7 +212,7 @@ namespace Codex.Editor
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
             BuildAndroidPlayerInternal(
-                "VBSOED-Quest-Pro.apk",
+                outputFileName,
                 null,
                 null,
                 BuildOptions.None,
