@@ -11991,7 +11991,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 5594265447350934541, guid: 93f2e7b798d431547aec5a4b1bd61237, type: 3}
       propertyPath: minPlayers
-      value: 1
+      value: 2
       objectReference: {fileID: 0}
     - target: {fileID: 8279802660397402289, guid: 93f2e7b798d431547aec5a4b1bd61237, type: 3}
       propertyPath: m_Name
