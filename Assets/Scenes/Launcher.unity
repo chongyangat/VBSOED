@@ -5687,7 +5687,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   m_NokovClient: {fileID: 1911401007}
   m_Aavatar: {fileID: 5062048440951968341}
-  m_DefaultIP: 192.168.51.6
+  m_DefaultIP: 192.168.51.7
 --- !u!1 &2130122066
 GameObject:
   m_ObjectHideFlags: 0
@@ -11991,7 +11991,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 5594265447350934541, guid: 93f2e7b798d431547aec5a4b1bd61237, type: 3}
       propertyPath: minPlayers
-      value: 2
+      value: 1
       objectReference: {fileID: 0}
     - target: {fileID: 8279802660397402289, guid: 93f2e7b798d431547aec5a4b1bd61237, type: 3}
       propertyPath: m_Name

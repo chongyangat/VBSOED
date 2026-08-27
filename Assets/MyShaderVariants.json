@@ -1,68 +1,11 @@
 {
-    "ShaderTotalCount": 47,
-    "VariantTotalCount": 91,
+    "ShaderTotalCount": 49,
+    "VariantTotalCount": 176,
     "ShaderVariantInfos": [
         {
             "AssetPath": "Assets/Arts/Scenes/ModernSupermarket/Shaders/Glass.shader",
             "ShaderName": "Custom/Glass",
-            "ShaderVariantCount": 2,
-            "ShaderVariantElements": [
-                {
-                    "PassType": 8,
-                    "Keywords": [
-                        ""
-                    ]
-                },
-                {
-                    "PassType": 8,
-                    "Keywords": [
-                        "INSTANCING_ON"
-                    ]
-                }
-            ]
-        },
-        {
-            "AssetPath": "Assets/Arts/Scenes/ModernSupermarket/Shaders/Label.shader",
-            "ShaderName": "Custom/Label",
-            "ShaderVariantCount": 2,
-            "ShaderVariantElements": [
-                {
-                    "PassType": 8,
-                    "Keywords": [
-                        ""
-                    ]
-                },
-                {
-                    "PassType": 8,
-                    "Keywords": [
-                        "INSTANCING_ON"
-                    ]
-                }
-            ]
-        },
-        {
-            "AssetPath": "Assets/Arts/Scenes/ModernSupermarket/Shaders/Liquid.shader",
-            "ShaderName": "Custom/Liquid",
-            "ShaderVariantCount": 2,
-            "ShaderVariantElements": [
-                {
-                    "PassType": 8,
-                    "Keywords": [
-                        ""
-                    ]
-                },
-                {
-                    "PassType": 8,
-                    "Keywords": [
-                        "INSTANCING_ON"
-                    ]
-                }
-            ]
-        },
-        {
-            "AssetPath": "Assets/Arts/Scenes/ModernSupermarket/Shaders/MaskedColor.shader",
-            "ShaderName": "Standard (Masked color)",
-            "ShaderVariantCount": 3,
+            "ShaderVariantCount": 4,
             "ShaderVariantElements": [
                 {
                     "PassType": 8,
@@ -79,26 +22,8 @@
                 {
                     "PassType": 13,
                     "Keywords": [
-                        ""
-                    ]
-                }
-            ]
-        },
-        {
-            "AssetPath": "Assets/Arts/Scenes/ModernSupermarket/Shaders/Tesselation.shader",
-            "ShaderName": "Standard (Tesselation)",
-            "ShaderVariantCount": 3,
-            "ShaderVariantElements": [
-                {
-                    "PassType": 8,
-                    "Keywords": [
-                        ""
-                    ]
-                },
-                {
-                    "PassType": 13,
-                    "Keywords": [
-                        ""
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS"
                     ]
                 },
                 {
@@ -112,9 +37,117 @@
             ]
         },
         {
-            "AssetPath": "Assets/MRTemplateAssets/Shaders/InteractablePrimitive.shadergraph",
-            "ShaderName": "Shader Graphs/InteractablePrimitive",
-            "ShaderVariantCount": 2,
+            "AssetPath": "Assets/Arts/Scenes/ModernSupermarket/Shaders/Label.shader",
+            "ShaderName": "Custom/Label",
+            "ShaderVariantCount": 4,
+            "ShaderVariantElements": [
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        "INSTANCING_ON"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_SHADOWS_SOFT"
+                    ]
+                }
+            ]
+        },
+        {
+            "AssetPath": "Assets/Arts/Scenes/ModernSupermarket/Shaders/Liquid.shader",
+            "ShaderName": "Custom/Liquid",
+            "ShaderVariantCount": 4,
+            "ShaderVariantElements": [
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        "INSTANCING_ON"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_SHADOWS_SOFT"
+                    ]
+                }
+            ]
+        },
+        {
+            "AssetPath": "Assets/Arts/Scenes/ModernSupermarket/Shaders/MaskedColor.shader",
+            "ShaderName": "Standard (Masked color)",
+            "ShaderVariantCount": 5,
+            "ShaderVariantElements": [
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        "INSTANCING_ON"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_SHADOWS_SOFT"
+                    ]
+                }
+            ]
+        },
+        {
+            "AssetPath": "Assets/Arts/Scenes/ModernSupermarket/Shaders/Tesselation.shader",
+            "ShaderName": "Standard (Tesselation)",
+            "ShaderVariantCount": 4,
             "ShaderVariantElements": [
                 {
                     "PassType": 8,
@@ -125,9 +158,98 @@
                 {
                     "PassType": 13,
                     "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_SHADOWS_SOFT"
+                    ]
+                }
+            ]
+        },
+        {
+            "AssetPath": "Assets/Ciconia Studio/Shaders/PolyBrush Shaders/URP/URP - CS_Polybrush Rainy Puddles Lite_Android.shader",
+            "ShaderName": "Ciconia Studio/CS_Polybrush/URP/Lite/Rainy Puddles Android",
+            "ShaderVariantCount": 3,
+            "ShaderVariantElements": [
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_ADDITIONAL_LIGHTS",
+                        "_DETAILWAVE_ON",
+                        "_MAINWAVE_ON",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_SHADOWS_SOFT",
+                        "_WETBASECOLOR_WETMAP"
+                    ]
+                }
+            ]
+        },
+        {
+            "AssetPath": "Assets/MRTemplateAssets/Shaders/InteractablePrimitive.shadergraph",
+            "ShaderName": "Shader Graphs/InteractablePrimitive",
+            "ShaderVariantCount": 5,
+            "ShaderVariantElements": [
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
                         "EVALUATE_SH_VERTEX",
                         "_ADDITIONAL_LIGHTS",
                         "_MAIN_LIGHT_SHADOWS"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT"
                     ]
                 }
             ]
@@ -154,7 +276,7 @@
         {
             "AssetPath": "Assets/MRTemplateAssets/Shaders/UnlitWithShadows.shadergraph",
             "ShaderName": "Shader Graphs/UnlitWithShadows",
-            "ShaderVariantCount": 2,
+            "ShaderVariantCount": 3,
             "ShaderVariantElements": [
                 {
                     "PassType": 0,
@@ -164,6 +286,12 @@
                 },
                 {
                     "PassType": 8,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
                     "Keywords": [
                         ""
                     ]
@@ -186,8 +314,20 @@
         {
             "AssetPath": "Assets/Samples/XR Interaction Toolkit/3.0.3/Hands Interaction Demo/Shaders/Unity_Hand_Noise.shadergraph",
             "ShaderName": "Shader Graphs/Unity_Hand_Noise",
-            "ShaderVariantCount": 1,
+            "ShaderVariantCount": 3,
             "ShaderVariantElements": [
+                {
+                    "PassType": 0,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 0,
+                    "Keywords": [
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
                 {
                     "PassType": 8,
                     "Keywords": [
@@ -199,7 +339,7 @@
         {
             "AssetPath": "Assets/Samples/XR Interaction Toolkit/3.0.3/Starter Assets/Shaders/Interactable.shadergraph",
             "ShaderName": "Shader Graphs/Interactable",
-            "ShaderVariantCount": 2,
+            "ShaderVariantCount": 5,
             "ShaderVariantElements": [
                 {
                     "PassType": 8,
@@ -210,9 +350,34 @@
                 {
                     "PassType": 13,
                     "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
                         "EVALUATE_SH_VERTEX",
                         "_ADDITIONAL_LIGHTS",
                         "_MAIN_LIGHT_SHADOWS"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT"
                     ]
                 }
             ]
@@ -233,10 +398,22 @@
         {
             "AssetPath": "Assets/Samples/XR Interaction Toolkit/3.0.3/Starter Assets/Shaders/Unlit_Fresnel.shadergraph",
             "ShaderName": "Shader Graphs/Unlit_Fresnel",
-            "ShaderVariantCount": 1,
+            "ShaderVariantCount": 3,
             "ShaderVariantElements": [
                 {
+                    "PassType": 0,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
                     "PassType": 8,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
                     "Keywords": [
                         ""
                     ]
@@ -246,23 +423,16 @@
         {
             "AssetPath": "Packages/com.didimo.sdk.core/Runtime/Pipeline/URP/Shaders/cloth.shadergraph",
             "ShaderName": "Didimo/URP/cloth",
-            "ShaderVariantCount": 1,
+            "ShaderVariantCount": 5,
             "ShaderVariantElements": [
                 {
                     "PassType": 8,
                     "Keywords": [
                         ""
                     ]
-                }
-            ]
-        },
-        {
-            "AssetPath": "Packages/com.didimo.sdk.core/Runtime/Pipeline/URP/Shaders/eye.shadergraph",
-            "ShaderName": "Didimo/URP/eye",
-            "ShaderVariantCount": 2,
-            "ShaderVariantElements": [
+                },
                 {
-                    "PassType": 8,
+                    "PassType": 13,
                     "Keywords": [
                         ""
                     ]
@@ -274,14 +444,82 @@
                         "_ADDITIONAL_LIGHTS",
                         "_MAIN_LIGHT_SHADOWS"
                     ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT"
+                    ]
+                }
+            ]
+        },
+        {
+            "AssetPath": "Packages/com.didimo.sdk.core/Runtime/Pipeline/URP/Shaders/eye.shadergraph",
+            "ShaderName": "Didimo/URP/eye",
+            "ShaderVariantCount": 4,
+            "ShaderVariantElements": [
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
                 }
             ]
         },
         {
             "AssetPath": "Packages/com.didimo.sdk.core/Runtime/Pipeline/URP/Shaders/hair.shadergraph",
             "ShaderName": "Didimo/URP/hair",
-            "ShaderVariantCount": 2,
+            "ShaderVariantCount": 4,
             "ShaderVariantElements": [
+                {
+                    "PassType": 0,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 0,
+                    "Keywords": [
+                        "_ALPHATEST_ON",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
                 {
                     "PassType": 8,
                     "Keywords": [
@@ -299,8 +537,20 @@
         {
             "AssetPath": "Packages/com.didimo.sdk.core/Runtime/Pipeline/URP/Shaders/hair_opaque.shadergraph",
             "ShaderName": "Didimo/URP/hair_opaque",
-            "ShaderVariantCount": 2,
+            "ShaderVariantCount": 6,
             "ShaderVariantElements": [
+                {
+                    "PassType": 0,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 0,
+                    "Keywords": [
+                        "_ALPHATEST_ON"
+                    ]
+                },
                 {
                     "PassType": 8,
                     "Keywords": [
@@ -312,12 +562,106 @@
                     "Keywords": [
                         "_ALPHATEST_ON"
                     ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_ALPHATEST_ON"
+                    ]
                 }
             ]
         },
         {
             "AssetPath": "Packages/com.didimo.sdk.core/Runtime/Pipeline/URP/Shaders/mouth.shadergraph",
             "ShaderName": "Didimo/URP/mouth",
+            "ShaderVariantCount": 5,
+            "ShaderVariantElements": [
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT"
+                    ]
+                }
+            ]
+        },
+        {
+            "AssetPath": "Packages/com.didimo.sdk.core/Runtime/Pipeline/URP/Shaders/skin.shadergraph",
+            "ShaderName": "Didimo/URP/skin",
+            "ShaderVariantCount": 4,
+            "ShaderVariantElements": [
+                {
+                    "PassType": 8,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                }
+            ]
+        },
+        {
+            "AssetPath": "Packages/com.didimo.sdk.core/Runtime/submodules/glTFast/Runtime/Shader/glTF-pbrMetallicRoughness.shadergraph",
+            "ShaderName": "Shader Graphs/glTF-pbrMetallicRoughness",
             "ShaderVariantCount": 3,
             "ShaderVariantElements": [
                 {
@@ -341,33 +685,7 @@
                         "_ADDITIONAL_LIGHTS",
                         "_MAIN_LIGHT_SHADOWS",
                         "_REFLECTION_PROBE_BOX_PROJECTION",
-                        "_SHADOWS_SOFT"
-                    ]
-                }
-            ]
-        },
-        {
-            "AssetPath": "Packages/com.didimo.sdk.core/Runtime/Pipeline/URP/Shaders/skin.shadergraph",
-            "ShaderName": "Didimo/URP/skin",
-            "ShaderVariantCount": 1,
-            "ShaderVariantElements": [
-                {
-                    "PassType": 8,
-                    "Keywords": [
-                        ""
-                    ]
-                }
-            ]
-        },
-        {
-            "AssetPath": "Packages/com.didimo.sdk.core/Runtime/submodules/glTFast/Runtime/Shader/glTF-pbrMetallicRoughness.shadergraph",
-            "ShaderName": "Shader Graphs/glTF-pbrMetallicRoughness",
-            "ShaderVariantCount": 1,
-            "ShaderVariantElements": [
-                {
-                    "PassType": 8,
-                    "Keywords": [
-                        ""
+                        "_SURFACE_TYPE_TRANSPARENT"
                     ]
                 }
             ]
@@ -388,7 +706,7 @@
         {
             "AssetPath": "Packages/com.unity.render-pipelines.universal/Shaders/Lit.shader",
             "ShaderName": "Universal Render Pipeline/Lit",
-            "ShaderVariantCount": 22,
+            "ShaderVariantCount": 63,
             "ShaderVariantElements": [
                 {
                     "PassType": 8,
@@ -419,8 +737,170 @@
                     "Keywords": [
                         "EVALUATE_SH_VERTEX",
                         "_ADDITIONAL_LIGHTS",
+                        "_ALPHAPREMULTIPLY_ON",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_OCCLUSIONMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_ALPHAPREMULTIPLY_ON",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_OCCLUSIONMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_ALPHAPREMULTIPLY_ON",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_ALPHAPREMULTIPLY_ON",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_ALPHAPREMULTIPLY_ON",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_OCCLUSIONMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_ALPHAPREMULTIPLY_ON",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_NORMALMAP",
+                        "_OCCLUSIONMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_ALPHAPREMULTIPLY_ON",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_NORMALMAP",
+                        "_OCCLUSIONMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_ALPHAPREMULTIPLY_ON",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_NORMALMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_ALPHAPREMULTIPLY_ON",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_NORMALMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_ALPHAPREMULTIPLY_ON",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_ALPHAPREMULTIPLY_ON",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
                         "_DETAIL_MULX2",
-                        "_MAIN_LIGHT_SHADOWS"
+                        "_ENVIRONMENTREFLECTIONS_OFF",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_DETAIL_MULX2",
+                        "_ENVIRONMENTREFLECTIONS_OFF",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT"
                     ]
                 },
                 {
@@ -434,6 +914,17 @@
                         "_NORMALMAP",
                         "_REFLECTION_PROBE_BOX_PROJECTION",
                         "_SHADOWS_SOFT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_DETAIL_MULX2",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
                     ]
                 },
                 {
@@ -475,6 +966,86 @@
                     "Keywords": [
                         "EVALUATE_SH_VERTEX",
                         "_ADDITIONAL_LIGHTS",
+                        "_DETAIL_MULX2",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_NORMALMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_EMISSION",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_OCCLUSIONMAP",
+                        "_PARALLAXMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_EMISSION",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_OCCLUSIONMAP",
+                        "_PARALLAXMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_EMISSION",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_OCCLUSIONMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_EMISSION",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_OCCLUSIONMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_EMISSION",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
                         "_EMISSION",
                         "_MAIN_LIGHT_SHADOWS",
                         "_METALLICSPECGLOSSMAP",
@@ -491,8 +1062,82 @@
                         "_EMISSION",
                         "_MAIN_LIGHT_SHADOWS",
                         "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT",
+                        "_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_EMISSION",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_EMISSION",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_OCCLUSIONMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_EMISSION",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_OCCLUSIONMAP",
                         "_REFLECTION_PROBE_BOX_PROJECTION",
                         "_SHADOWS_SOFT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_EMISSION",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_EMISSION",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_EMISSION",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_NORMALMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
                     ]
                 },
                 {
@@ -513,6 +1158,50 @@
                         "EVALUATE_SH_VERTEX",
                         "_ADDITIONAL_LIGHTS",
                         "_EMISSION",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_EMISSION",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_EMISSION",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_ENVIRONMENTREFLECTIONS_OFF",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_ENVIRONMENTREFLECTIONS_OFF",
                         "_MAIN_LIGHT_SHADOWS",
                         "_REFLECTION_PROBE_BOX_PROJECTION",
                         "_SHADOWS_SOFT"
@@ -524,6 +1213,19 @@
                         "EVALUATE_SH_VERTEX",
                         "_ADDITIONAL_LIGHTS",
                         "_MAIN_LIGHT_SHADOWS"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_OCCLUSIONMAP",
+                        "_PARALLAXMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
                     ]
                 },
                 {
@@ -548,8 +1250,67 @@
                         "_MAIN_LIGHT_SHADOWS",
                         "_METALLICSPECGLOSSMAP",
                         "_NORMALMAP",
+                        "_OCCLUSIONMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_OCCLUSIONMAP",
                         "_REFLECTION_PROBE_BOX_PROJECTION",
                         "_SHADOWS_SOFT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_PARALLAXMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_NORMALMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_METALLICSPECGLOSSMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
                     ]
                 },
                 {
@@ -580,6 +1341,17 @@
                         "_MAIN_LIGHT_SHADOWS",
                         "_NORMALMAP",
                         "_OCCLUSIONMAP",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_NORMALMAP",
+                        "_OCCLUSIONMAP",
                         "_REFLECTION_PROBE_BOX_PROJECTION",
                         "_SHADOWS_SOFT"
                     ]
@@ -591,7 +1363,7 @@
                         "_ADDITIONAL_LIGHTS",
                         "_MAIN_LIGHT_SHADOWS",
                         "_NORMALMAP",
-                        "_PARALLAXMAP"
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
                     ]
                 },
                 {
@@ -611,8 +1383,55 @@
                         "EVALUATE_SH_VERTEX",
                         "_ADDITIONAL_LIGHTS",
                         "_MAIN_LIGHT_SHADOWS",
+                        "_OCCLUSIONMAP",
                         "_REFLECTION_PROBE_BOX_PROJECTION",
                         "_SHADOWS_SOFT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SHADOWS_SOFT",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "EVALUATE_SH_VERTEX",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
+                        "_REFLECTION_PROBE_BOX_PROJECTION",
+                        "_SURFACE_TYPE_TRANSPARENT"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A"
                     ]
                 }
             ]
@@ -620,12 +1439,13 @@
         {
             "AssetPath": "Packages/com.unity.render-pipelines.universal/Shaders/Nature/SpeedTree8_PBRLit.shadergraph",
             "ShaderName": "Universal Render Pipeline/Nature/SpeedTree8_PBRLit",
-            "ShaderVariantCount": 3,
+            "ShaderVariantCount": 4,
             "ShaderVariantElements": [
                 {
                     "PassType": 8,
                     "Keywords": [
                         "BACKFACE_NORMAL_MODE_MIRROR",
+                        "INSTANCING_ON",
                         "_WINDQUALITY_NONE"
                     ]
                 },
@@ -634,10 +1454,10 @@
                     "Keywords": [
                         "BACKFACE_NORMAL_MODE_MIRROR",
                         "EVALUATE_SH_VERTEX",
+                        "INSTANCING_ON",
                         "_ADDITIONAL_LIGHTS",
                         "_MAIN_LIGHT_SHADOWS",
                         "_REFLECTION_PROBE_BOX_PROJECTION",
-                        "_SHADOWS_SOFT",
                         "_WINDQUALITY_NONE"
                     ]
                 },
@@ -645,7 +1465,39 @@
                     "PassType": 13,
                     "Keywords": [
                         "BACKFACE_NORMAL_MODE_MIRROR",
+                        "EVALUATE_SH_VERTEX",
+                        "INSTANCING_ON",
+                        "_ADDITIONAL_LIGHTS",
+                        "_MAIN_LIGHT_SHADOWS",
                         "_WINDQUALITY_NONE"
+                    ]
+                },
+                {
+                    "PassType": 13,
+                    "Keywords": [
+                        "BACKFACE_NORMAL_MODE_MIRROR",
+                        "INSTANCING_ON",
+                        "_WINDQUALITY_NONE"
+                    ]
+                }
+            ]
+        },
+        {
+            "AssetPath": "Packages/com.unity.render-pipelines.universal/Shaders/Particles/ParticlesUnlit.shader",
+            "ShaderName": "Universal Render Pipeline/Particles/Unlit",
+            "ShaderVariantCount": 2,
+            "ShaderVariantElements": [
+                {
+                    "PassType": 0,
+                    "Keywords": [
+                        ""
+                    ]
+                },
+                {
+                    "PassType": 0,
+                    "Keywords": [
+                        "_COLOROVERLAY_ON",
+                        "_SURFACE_TYPE_TRANSPARENT"
                     ]
                 }
             ]
@@ -679,7 +1531,7 @@
         {
             "AssetPath": "Packages/com.unity.render-pipelines.universal/Shaders/SimpleLit.shader",
             "ShaderName": "Universal Render Pipeline/Simple Lit",
-            "ShaderVariantCount": 5,
+            "ShaderVariantCount": 4,
             "ShaderVariantElements": [
                 {
                     "PassType": 8,
@@ -697,14 +1549,6 @@
                     "PassType": 13,
                     "Keywords": [
                         ""
-                    ]
-                },
-                {
-                    "PassType": 13,
-                    "Keywords": [
-                        "EVALUATE_SH_VERTEX",
-                        "_ADDITIONAL_LIGHTS",
-                        "_MAIN_LIGHT_SHADOWS"
                     ]
                 },
                 {
@@ -914,7 +1758,7 @@
                 {
                     "PassType": 8,
                     "Keywords": [
-                        ""
+                        "SHADOWS_DEPTH"
                     ]
                 }
             ]
