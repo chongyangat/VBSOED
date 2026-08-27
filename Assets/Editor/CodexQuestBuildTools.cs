@@ -27,6 +27,24 @@ namespace Codex.Editor
 
         internal static bool BoundarylessBuildRequested { get; private set; }
 
+        private static void RequireAndroidBuildContext()
+        {
+            if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
+            {
+                throw new BuildFailedException(
+                    "Quest builds require Unity to start with Android as the active build target. "
+                    + "Use the command-line argument '-buildTarget Android' or switch to Android "
+                    + "and wait for the script reload before invoking the build again. Refusing to "
+                    + "build because Meta's Android manifest callbacks would otherwise be omitted.");
+            }
+
+#if !UNITY_ANDROID
+            throw new BuildFailedException(
+                "The active target reports Android, but the editor scripts were not compiled with "
+                + "UNITY_ANDROID. Restart Unity with '-buildTarget Android' before building Quest.");
+#endif
+        }
+
         private static void ValidateHybridClrConfiguration()
         {
             string[] configuredAssemblies = HybridCLR.Editor.SettingsUtil
@@ -128,11 +146,7 @@ namespace Codex.Editor
 
         public static void RegenerateHybridClrArtifactsFromExistingAot()
         {
-            if (!EditorUserBuildSettings.SwitchActiveBuildTarget(
-                    BuildTargetGroup.Android, BuildTarget.Android))
-            {
-                throw new BuildFailedException("Could not switch the active build target to Android.");
-            }
+            RequireAndroidBuildContext();
 
             string strippedAotDirectory = HybridCLR.Editor.SettingsUtil
                 .GetAssembliesPostIl2CppStripDir(BuildTarget.Android);
@@ -173,11 +187,7 @@ namespace Codex.Editor
         /// </summary>
         public static void BuildAndroidPlayerWithFreshBundles()
         {
-            if (!EditorUserBuildSettings.SwitchActiveBuildTarget(
-                    BuildTargetGroup.Android, BuildTarget.Android))
-            {
-                throw new BuildFailedException("Could not switch the active build target to Android.");
-            }
+            RequireAndroidBuildContext();
 
             Debug.Log("[CodexQuestBuild] Refreshing HybridCLR DLL assets before rebuilding YooAsset bundles...");
             ValidateHybridClrConfiguration();
@@ -225,11 +235,7 @@ namespace Codex.Editor
         /// </summary>
         public static void BuildAndroidSideBySideTestPlayerWithFreshBundles()
         {
-            if (!EditorUserBuildSettings.SwitchActiveBuildTarget(
-                    BuildTargetGroup.Android, BuildTarget.Android))
-            {
-                throw new BuildFailedException("Could not switch the active build target to Android.");
-            }
+            RequireAndroidBuildContext();
 
             Debug.Log("[CodexQuestBuild] Refreshing HybridCLR DLL assets before rebuilding YooAsset bundles...");
             ValidateHybridClrConfiguration();
@@ -253,11 +259,7 @@ namespace Codex.Editor
         /// </summary>
         public static void BuildAndroidPerformanceOptimizedSideBySidePlayerWithFreshBundles()
         {
-            if (!EditorUserBuildSettings.SwitchActiveBuildTarget(
-                    BuildTargetGroup.Android, BuildTarget.Android))
-            {
-                throw new BuildFailedException("Could not switch the active build target to Android.");
-            }
+            RequireAndroidBuildContext();
 
             Debug.Log("[CodexQuestBuild] Refreshing HybridCLR DLL assets before rebuilding YooAsset bundles...");
             ValidateHybridClrConfiguration();
@@ -305,10 +307,7 @@ namespace Codex.Editor
             bool refreshHybridClrArtifacts = true,
             bool enableBoundaryless = false)
         {
-            if (!EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Android, BuildTarget.Android))
-            {
-                throw new BuildFailedException("Could not switch the active build target to Android.");
-            }
+            RequireAndroidBuildContext();
 
             if (refreshHybridClrArtifacts)
             {
@@ -396,6 +395,9 @@ namespace Codex.Editor
     {
         private const string AndroidNamespace = "http://schemas.android.com/apk/res/android";
         private const string BoundarylessFeature = "com.oculus.feature.BOUNDARYLESS_APP";
+        private const string HeadTrackingFeature = "android.hardware.vr.headtracking";
+        private const string QuestVrCategory = "com.oculus.intent.category.VR";
+        private const string VrApplicationModeMetadata = "com.samsung.android.vr.application.mode";
         private const string FocusAwareMetadata = "com.oculus.vr.focusaware";
         private const string UnityPlayerActivity = "com.unity3d.player.UnityPlayerActivity";
         private const string QuestFocusResumeMarker = "CODEX_QUEST_INITIAL_FOCUS_WORKAROUND";
@@ -442,6 +444,8 @@ namespace Codex.Editor
                         $"[CodexQuestBuild] Removed stale boundaryless launch configuration "
                         + $"from standard Quest build: {applicationIdentifier}");
                 }
+
+                ValidateQuestImmersiveManifest(document, namespaceManager, manifestPath);
 
                 return;
             }
@@ -499,6 +503,8 @@ namespace Codex.Editor
                 document.Save(manifestPath);
             }
 
+            ValidateQuestImmersiveManifest(document, namespaceManager, manifestPath);
+
             EnsureInitialQuestFocusOnResume(path);
             DisableBrokenReleaseLint(path);
 
@@ -506,6 +512,51 @@ namespace Codex.Editor
                 $"[CodexQuestBuild] Enabled Meta boundaryless mode, retained focus-aware "
                 + $"startup, and added the initial Quest focus workaround for test package: "
                 + applicationIdentifier);
+        }
+
+        private static void ValidateQuestImmersiveManifest(
+            XmlDocument document,
+            XmlNamespaceManager namespaceManager,
+            string manifestPath)
+        {
+            XmlElement headTracking = document.SelectSingleNode(
+                $"/manifest/uses-feature[@android:name='{HeadTrackingFeature}']",
+                namespaceManager) as XmlElement;
+            XmlNode vrCategory = document.SelectSingleNode(
+                $"/manifest/application/activity[@android:name='{UnityPlayerActivity}']"
+                + $"/intent-filter/category[@android:name='{QuestVrCategory}']",
+                namespaceManager);
+            XmlElement applicationMode = document.SelectSingleNode(
+                $"/manifest/application/meta-data[@android:name='{VrApplicationModeMetadata}']",
+                namespaceManager) as XmlElement;
+            XmlElement focusAware = document.SelectSingleNode(
+                $"/manifest/application/activity[@android:name='{UnityPlayerActivity}']"
+                + $"/meta-data[@android:name='{FocusAwareMetadata}']",
+                namespaceManager) as XmlElement;
+
+            bool hasRequiredHeadTracking = headTracking != null
+                && headTracking.GetAttribute("required", AndroidNamespace) == "true";
+            bool hasVrOnlyApplicationMode = applicationMode != null
+                && applicationMode.GetAttribute("value", AndroidNamespace) == "vr_only";
+            bool hasFocusAwareActivity = focusAware != null
+                && focusAware.GetAttribute("value", AndroidNamespace) == "true";
+
+            if (!hasRequiredHeadTracking
+                || vrCategory == null
+                || !hasVrOnlyApplicationMode
+                || !hasFocusAwareActivity)
+            {
+                throw new BuildFailedException(
+                    "Generated Android manifest is not a Quest immersive application. "
+                    + $"HeadTracking={hasRequiredHeadTracking}, VrCategory={vrCategory != null}, "
+                    + $"VrOnly={hasVrOnlyApplicationMode}, FocusAware={hasFocusAwareActivity}. "
+                    + "Meta's Android build callbacks may not have been compiled; start Unity with "
+                    + $"'-buildTarget Android'. Manifest: {manifestPath}");
+            }
+
+            Debug.Log(
+                "[CodexQuestBuild] Verified Quest immersive manifest: VR category, required "
+                + "head tracking, vr_only mode, and focus-aware activity are present.");
         }
 
         private static void EnsureInitialQuestFocusOnResume(string unityLibraryPath)
