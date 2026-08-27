@@ -40,6 +40,103 @@ namespace GameMain
             version == MocapAvatarVisibilityRemoteProtocol.CurrentVersion;
     }
 
+    public struct MocapAvatarVisibilityCommandMessage : NetworkMessage
+    {
+        public string payload;
+    }
+
+    public struct MocapAvatarVisibilityStatusMessage : NetworkMessage
+    {
+        public string payload;
+    }
+
+    /// <summary>
+    /// Dedicated Mirror transport for avatar visibility. Unlike the generic
+    /// NetSyncState RPC path, this does not depend on a local player object being
+    /// spawned in the current room scene.
+    /// </summary>
+    public static class MocapAvatarVisibilityMirrorTransport
+    {
+        public static bool TrySendCommand(
+            MocapAvatarVisibilityRemoteCommand command,
+            out string failureReason)
+        {
+#if MANAGER_SERVER
+            if (command == null)
+            {
+                failureReason = "Invalid avatar visibility command.";
+                return false;
+            }
+
+            if (!NetworkServer.active)
+            {
+                failureReason = "Mirror server is not active.";
+                return false;
+            }
+
+            // Mirror clears custom handlers whenever a server session stops.
+            // Replacing it before every send makes reconnects deterministic.
+            NetworkServer.ReplaceHandler<MocapAvatarVisibilityStatusMessage>(
+                OnServerStatusReceived);
+
+            var message = new MocapAvatarVisibilityCommandMessage
+            {
+                payload = JsonUtility.ToJson(command)
+            };
+            int recipientCount = 0;
+            foreach (NetworkConnectionToClient connection
+                     in NetworkServer.connections.Values)
+            {
+                if (connection == null
+                    || !connection.isReady
+                    || connection is LocalConnectionToClient)
+                {
+                    continue;
+                }
+
+                connection.Send(message);
+                recipientCount++;
+            }
+
+            if (recipientCount == 0)
+            {
+                failureReason = "No ready Quest connection.";
+                return false;
+            }
+
+            failureReason = string.Empty;
+            Debug.Log(
+                "[MocapAvatarVisibility] Command sent directly to "
+                + $"{recipientCount} Quest client(s); sequence={command.sequence}.");
+            return true;
+#else
+            failureReason = "Avatar visibility commands are manager-only.";
+            return false;
+#endif
+        }
+
+#if MANAGER_SERVER
+        private static void OnServerStatusReceived(
+            NetworkConnectionToClient connection,
+            MocapAvatarVisibilityStatusMessage message)
+        {
+            if (string.IsNullOrEmpty(message.payload))
+            {
+                Debug.LogWarning(
+                    "[MocapAvatarVisibility] Empty Quest status ignored.");
+                return;
+            }
+
+            GameModule.Event.Fire(
+                NetSyncStateChangedEventArgs.EventId,
+                NetSyncStateChangedEventArgs.Create(
+                    MocapAvatarVisibilityRemoteProtocol.StatusStateName,
+                    message.payload,
+                    connection));
+        }
+#endif
+    }
+
     /// <summary>
     /// Controls only avatar renderers. Animator, bones, Hips/Center transforms,
     /// mocap streaming and calibration references remain active while hidden.
@@ -229,11 +326,10 @@ namespace GameMain
     public sealed class MocapAvatarVisibilityRemoteController : MonoBehaviour
     {
         private const string ObjectName = "[MocapQuest] Avatar Visibility";
-        private const float StatusPublishInterval = 0.5f;
 
         private static MocapAvatarVisibilityRemoteController s_Instance;
         private bool m_EventSubscribed;
-        private float m_NextStatusPublishTime;
+        private NetworkConnectionToServer m_RegisteredConnection;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void BootstrapOnQuest()
@@ -264,16 +360,19 @@ namespace GameMain
         private void OnEnable()
         {
             SubscribeEvents();
+            EnsureNetworkHandler();
         }
 
         private void OnDisable()
         {
             UnsubscribeEvents();
+            UnregisterNetworkHandler();
         }
 
         private void OnDestroy()
         {
             UnsubscribeEvents();
+            UnregisterNetworkHandler();
             if (s_Instance == this)
             {
                 s_Instance = null;
@@ -283,12 +382,51 @@ namespace GameMain
         private void Update()
         {
 #if ENABLED_MOTION_CAP_AVATAR && !MANAGER_SERVER
-            if (Time.unscaledTime < m_NextStatusPublishTime)
+            EnsureNetworkHandler();
+#endif
+        }
+
+        private void EnsureNetworkHandler()
+        {
+#if ENABLED_MOTION_CAP_AVATAR && !MANAGER_SERVER
+            NetworkConnectionToServer connection = NetworkClient.connection;
+            if (!NetworkClient.active || connection == null)
+            {
+                m_RegisteredConnection = null;
+                return;
+            }
+
+            if (ReferenceEquals(m_RegisteredConnection, connection))
             {
                 return;
             }
 
-            PublishStatus(0);
+            NetworkClient.ReplaceHandler<MocapAvatarVisibilityCommandMessage>(
+                OnNetworkCommand);
+            m_RegisteredConnection = connection;
+            Debug.Log(
+                "[MocapAvatarVisibility] Direct Quest command handler registered.",
+                this);
+#endif
+        }
+
+        private void UnregisterNetworkHandler()
+        {
+#if ENABLED_MOTION_CAP_AVATAR && !MANAGER_SERVER
+            if (m_RegisteredConnection != null && NetworkClient.active)
+            {
+                NetworkClient.UnregisterHandler<
+                    MocapAvatarVisibilityCommandMessage>();
+            }
+            m_RegisteredConnection = null;
+#endif
+        }
+
+        private void OnNetworkCommand(
+            MocapAvatarVisibilityCommandMessage message)
+        {
+#if ENABLED_MOTION_CAP_AVATAR && !MANAGER_SERVER
+            HandleCommand(message.payload, "direct Mirror");
 #endif
         }
 
@@ -335,11 +473,19 @@ namespace GameMain
                 return;
             }
 
+            HandleCommand(changed.State, "legacy NetSync");
+#endif
+        }
+
+        private void HandleCommand(string json, string transportName)
+        {
+#if ENABLED_MOTION_CAP_AVATAR && !MANAGER_SERVER
+
             MocapAvatarVisibilityRemoteCommand command;
             try
             {
                 command = JsonUtility.FromJson<MocapAvatarVisibilityRemoteCommand>(
-                    changed.State);
+                    json);
             }
             catch (Exception exception)
             {
@@ -364,6 +510,12 @@ namespace GameMain
                     command.visible,
                     out _);
             }
+            Debug.Log(
+                "[MocapAvatarVisibility] Command received through "
+                + $"{transportName}; visible={command.visible}, "
+                + $"statusOnly={command.requestStatusOnly}, "
+                + $"sequence={command.sequence}.",
+                this);
             PublishStatus(command.sequence);
 #endif
         }
@@ -371,24 +523,19 @@ namespace GameMain
         private void PublishStatus(int acknowledgedSequence)
         {
 #if ENABLED_MOTION_CAP_AVATAR && !MANAGER_SERVER
-            m_NextStatusPublishTime =
-                Time.unscaledTime + StatusPublishInterval;
             if (!NetworkClient.active
                 || !NetworkClient.ready
-                || NetworkClient.localPlayer == null)
+                || NetworkClient.connection == null)
             {
                 return;
             }
 
             MocapAvatarVisibilityStatus status =
                 MocapAvatarVisualController.GetStatus(acknowledgedSequence);
-            GameModule.Event.Fire(
-                NetSyncStateWillChangeEventArgs.EventId,
-                NetSyncStateWillChangeEventArgs.Create(
-                    MocapAvatarVisibilityRemoteProtocol.StatusStateName,
-                    JsonUtility.ToJson(status),
-                    ECallState.CMD,
-                    true));
+            NetworkClient.Send(new MocapAvatarVisibilityStatusMessage
+            {
+                payload = JsonUtility.ToJson(status)
+            });
 #endif
         }
     }

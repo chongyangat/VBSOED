@@ -418,13 +418,14 @@ namespace GameLogic
                 visible = visible,
                 requestStatusOnly = requestStatusOnly
             };
-            GameModule.Event.Fire(
-                NetSyncStateWillChangeEventArgs.EventId,
-                NetSyncStateWillChangeEventArgs.Create(
-                    MocapAvatarVisibilityRemoteProtocol.CommandStateName,
-                    JsonUtility.ToJson(command),
-                    ECallState.CLIENT_RPC,
-                    true));
+            if (!MocapAvatarVisibilityMirrorTransport.TrySendCommand(
+                    command,
+                    out string failureReason))
+            {
+                m_HasFreshAvatarStatus = false;
+                SetAvatarWaitingStatus("Quest avatar: " + failureReason);
+                return;
+            }
 
             if (!requestStatusOnly)
             {

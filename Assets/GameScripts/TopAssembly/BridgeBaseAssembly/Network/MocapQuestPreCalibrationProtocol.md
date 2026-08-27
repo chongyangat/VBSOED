@@ -66,7 +66,7 @@
 - `Mode`：依次切换 `Monitor Only`、`Snap Once` 和 `Continuous`。
 - 状态行：显示 Quest 实际启停状态、运行状态、位置残差、偏航残差和标定有效性。若 Mirror 链路中断，状态会在 3 秒后显示超时。
 - `PC Avatar: ON/OFF`：仅切换电脑端数字人的 Renderer，不停止本地动捕骨骼和相机跟随目标。
-- `Quest Avatar: ON/OFF`：通过 Mirror 独立切换 Quest 端数字人的 Renderer，并等待 Quest 回传实际状态。
+- `Quest Avatar: ON/OFF`：通过专用 Mirror 消息直接切换已就绪 Quest 端数字人的 Renderer，并等待 Quest 回传实际状态；该链路不依赖场景中的本地玩家对象，重连后也会重新注册。
 
 OFF 不会禁用 `avatar_001`、Animator、Hips、Center 或 Nokov 数据，只使用 `Renderer.forceRenderingOff` 控制画面。明确点击 ON 时会恢复 `avatar_001` 和 `ddmo_*` 渲染层级的 Active 状态以及 Renderer；普通状态轮询不会在大厅场景中擅自激活数字人。该面板通过 Mirror 双向确认 Quest 的实际状态，不采用仅修改电脑端按钮外观的乐观状态。预校正 Protocol 的 Begin、Confirm 和 Accept 仍是独立流程，不会由 `Start Alignment` 自动触发。
 
