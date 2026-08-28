@@ -199,6 +199,15 @@ namespace Codex.Editor
             BuildAndroidPlayerWithFreshBundlesInternal("VBSOED-Quest-Pro-V2.apk");
         }
 
+        /// <summary>
+        /// Produces the Quest avatar-control transport fix as a separately named
+        /// artifact, preserving both the standard APK and the Wi-Fi V2 APK.
+        /// </summary>
+        public static void BuildAndroidPlayerV3WithFreshBundles()
+        {
+            BuildAndroidPlayerWithFreshBundlesInternal("VBSOED-Quest-Pro-V3.apk");
+        }
+
         private static void BuildAndroidPlayerWithFreshBundlesInternal(string outputFileName)
         {
             RequireAndroidBuildContext();
