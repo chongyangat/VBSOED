@@ -394,5 +394,41 @@ namespace MetaQuestProEyeGazeUDP
         public string rightEyeGazePos;
         public bool isDoubleEyesValid;
         public string doubleEyesGazePos;
+
+        /// <summary>
+        /// Quest-local Unix time captured immediately after the managed
+        /// GetEyeGazesState call. This is a read timestamp, not a physical sensor
+        /// capture timestamp.
+        /// </summary>
+        public double eyePoseReadTimeQuestUnixMs;
+
+        /// <summary>
+        /// OVR monotonic time read immediately after GetEyeGazesState.
+        /// </summary>
+        public double eyePoseReadTimeOvrSeconds;
+
+        /// <summary>
+        /// EyeGazesState.Time returned for Step.Render. Under the OpenXR eye-gaze
+        /// contract this is when the returned gaze pose is expressed (tracked,
+        /// interpolated, or extrapolated), not necessarily the physical eye-camera
+        /// capture time or the requested render time.
+        /// </summary>
+        public double eyePoseTimeOvrSeconds;
+
+        /// <summary>
+        /// Eye pose expression time mapped locally from OVR monotonic time to the
+        /// Quest Unix clock at eyePoseReadTimeQuestUnixMs.
+        /// </summary>
+        public double eyePoseTimeQuestUnixMs;
+
+        /// <summary>
+        /// Eye pose expression time minus API read time in milliseconds. A positive
+        /// value means extrapolation into the future; a negative value means the
+        /// returned gaze is older than the API read.
+        /// </summary>
+        public double eyePoseTimeOffsetFromReadMs;
+
+        public int eyePoseUnityFrame;
+        public bool eyePoseTimingValid;
     }
 }

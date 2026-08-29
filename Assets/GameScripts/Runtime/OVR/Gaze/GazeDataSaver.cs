@@ -7,6 +7,8 @@ using System.Text;
 using MetaQuestProEyeGazePointDraw;
 using MetaQuestProEyeGazeUDP;
 using System.Threading;
+using System;
+using System.Globalization;
 
 namespace GameLogic
 {
@@ -191,6 +193,57 @@ namespace GameLogic
             // 头显朝向
             message.Append(',');
             message.Append(Vec3ToString(m_HMDRotation));
+
+            // eyePoseReadTimeQuestUnixMs is captured on Quest immediately after
+            // GetEyeGazesState. It is the closest observable managed-code read
+            // instant in SDK v72, not the physical eye-camera capture instant.
+            UDPClockSync.ClockSyncSnapshot sync = UDPClockSync.GetSnapshot();
+            bool readTimeValid = gazePoint.eyePoseTimingValid
+                && IsPositiveFinite(gazePoint.eyePoseReadTimeQuestUnixMs);
+            double readTimePcUnixMs = readTimeValid && sync.IsReady
+                ? gazePoint.eyePoseReadTimeQuestUnixMs - sync.ClockDiff
+                : double.NaN;
+            bool eyePoseTimeValid = gazePoint.eyePoseTimingValid
+                && IsPositiveFinite(gazePoint.eyePoseTimeQuestUnixMs);
+            double eyePoseTimePcUnixMs = eyePoseTimeValid && sync.IsReady
+                ? gazePoint.eyePoseTimeQuestUnixMs - sync.ClockDiff
+                : double.NaN;
+            bool udpSendTimeValid = gazePoint.timeStamp > 0;
+            double udpSendTimePcUnixMs = udpSendTimeValid && sync.IsReady
+                ? gazePoint.timeStamp - sync.ClockDiff
+                : double.NaN;
+
+            message.Append(',');
+            AppendOptionalDouble(message, gazePoint.eyePoseReadTimeQuestUnixMs, readTimeValid, "F3");
+            message.Append(',');
+            AppendOptionalDouble(message, readTimePcUnixMs, readTimeValid && sync.IsReady, "F3");
+            message.Append(',');
+            AppendOptionalDouble(message, gazePoint.eyePoseReadTimeOvrSeconds, gazePoint.eyePoseTimingValid, "F9");
+            message.Append(',');
+            AppendOptionalDouble(message, gazePoint.eyePoseTimeOvrSeconds, gazePoint.eyePoseTimingValid, "F9");
+            message.Append(',');
+            AppendOptionalDouble(message, gazePoint.eyePoseTimeQuestUnixMs, eyePoseTimeValid, "F3");
+            message.Append(',');
+            AppendOptionalDouble(message, eyePoseTimePcUnixMs, eyePoseTimeValid && sync.IsReady, "F3");
+            message.Append(',');
+            AppendOptionalDouble(message, gazePoint.eyePoseTimeOffsetFromReadMs, gazePoint.eyePoseTimingValid, "F3");
+            message.Append(',').Append(gazePoint.eyePoseUnityFrame);
+            message.Append(',').Append(gazePoint.eyePoseTimingValid ? "true" : "false");
+            message.Append(',');
+            AppendOptionalDouble(message, gazePoint.timeStamp, udpSendTimeValid, "F3");
+            message.Append(',');
+            AppendOptionalDouble(message, udpSendTimePcUnixMs, udpSendTimeValid && sync.IsReady, "F3");
+            message.Append(',').Append(sync.IsReady ? "true" : "false");
+            message.Append(',').Append(sync.State ?? string.Empty);
+            message.Append(',');
+            AppendOptionalDouble(message, sync.ClockDiff, IsFinite(sync.ClockDiff), "F3");
+            message.Append(',');
+            AppendOptionalDouble(message, sync.RoundTripTimeMs, sync.RoundTripTimeMs >= 0d, "F3");
+            message.Append(',');
+            AppendOptionalDouble(message, sync.AgeMs, sync.AgeMs >= 0d, "F1");
+            message.Append(',');
+            AppendOptionalDouble(message, sync.OffsetUncertaintyMs, sync.OffsetUncertaintyMs >= 0d, "F3");
+            message.Append(',').Append(sync.SampleCount);
             
             // 将数据放入队列，由单独线程写入文件
             string lineToWrite = message.ToString();
@@ -217,6 +270,28 @@ namespace GameLogic
             {
                 return $"{pos.Value.x},{pos.Value.y},{pos.Value.z}";
             }
+        }
+
+        private static void AppendOptionalDouble(
+            StringBuilder builder,
+            double value,
+            bool isValid,
+            string format)
+        {
+            if (isValid && IsFinite(value))
+            {
+                builder.Append(value.ToString(format, CultureInfo.InvariantCulture));
+            }
+        }
+
+        private static bool IsPositiveFinite(double value)
+        {
+            return value > 0d && IsFinite(value);
+        }
+
+        private static bool IsFinite(double value)
+        {
+            return !double.IsNaN(value) && !double.IsInfinity(value);
         }
 
         #endregion
@@ -311,7 +386,15 @@ namespace GameLogic
 
         public static void WriteLastLine(string filePath, string content)
         {
-            string headerLine = "编号,日期,时间,额中x,y,z,左眼x,y,z,右眼x,y,z,头显位置x,y,z,头显朝向x,y,z";
+            string headerLine =
+                "编号,日期,时间,额中x,y,z,左眼x,y,z,右眼x,y,z,头显位置x,y,z,头显朝向x,y,z," +
+                "眼动API读取时刻-Quest本地Unix(ms),眼动API读取时刻-PC时钟域(ms)," +
+                "眼动API读取时刻-OVR单调时钟(s),眼动姿态表达时刻-OVR单调时钟(s)," +
+                "眼动姿态表达时刻-Quest本地估算(ms),眼动姿态表达时刻-PC时钟域估算(ms)," +
+                "眼动姿态表达相对API读取(ms),QuestUnity帧,眼动时间有效," +
+                "UDP发送时刻-Quest本地Unix(ms),UDP发送时刻-PC时钟域(ms)," +
+                "时钟同步有效,时钟同步状态,时钟偏移VR减PC(ms),同步RTT(ms)," +
+                "同步年龄(ms),偏移不确定度上界(ms),同步样本数";
 
             if (!File.Exists(filePath))
             {

@@ -2,6 +2,7 @@ using System;
 using System.Text;
 using System.Threading;
 using System.Diagnostics;
+using System.Globalization;
 using UnityEngine;
 using MetaQuestProEyeGazeUDP;
 using GameMain;
@@ -28,6 +29,23 @@ namespace GameLogic
         /// 双眼凝视点数据
         /// </summary>
         private Vector3? m_DoubleEyesGazePosition;
+
+        // Meta XR Core SDK v72 exposes EyeGazesState.Time for Step.Render, but
+        // does not expose the physical eye-camera capture timestamp through this
+        // managed API. EyeGazesState.Time is when the returned pose is expressed
+        // (tracked, interpolated, or extrapolated). Keep it separate from the
+        // closest observable API read time so their semantics cannot be confused.
+        private OVRPlugin.EyeGazesState m_EyeGazesState = new OVRPlugin.EyeGazesState
+        {
+            EyeGazes = new OVRPlugin.EyeGazeState[(int)OVRPlugin.Eye.Count]
+        };
+        private double m_EyePoseReadTimeQuestUnixMs;
+        private double m_EyePoseReadTimeOvrSeconds;
+        private double m_EyePoseTimeOvrSeconds;
+        private double m_EyePoseTimeQuestUnixMs;
+        private double m_EyePoseTimeOffsetFromReadMs;
+        private int m_EyePoseUnityFrame;
+        private bool m_EyePoseTimingValid;
 
         [Header("发送间隔")]
         [Tooltip("UDP数据发送间隔（秒），眼动追踪建议使用0.016-0.033秒（30-60Hz）")]
@@ -128,11 +146,43 @@ namespace GameLogic
 
         public void UpdateGazePosition(Vector3? leftEyeGazePos, Vector3? rightEyeGazePos, Vector3? doubleEyesGazePos)
         {
+            // OVREyeGaze has execution order -80 while GetGazePoint (which invokes
+            // this method) uses the default order. Query the same Step.Render state
+            // here, immediately after the gaze point was calculated, and timestamp
+            // the API read before the data crosses to the UDP worker thread.
+            bool stateRead = OVRPlugin.GetEyeGazesState(
+                OVRPlugin.Step.Render,
+                -1,
+                ref m_EyeGazesState);
+            double readTimeOvrSeconds = OVRPlugin.GetTimeInSeconds();
+            double readTimeQuestUnixMs = UDPClockSync.GetLocalUnixTimeMsD();
+            double eyePoseTimeOvrSeconds = stateRead
+                ? m_EyeGazesState.Time
+                : 0d;
+            bool timingValid = IsPositiveFinite(readTimeOvrSeconds)
+                && IsPositiveFinite(readTimeQuestUnixMs)
+                && IsPositiveFinite(eyePoseTimeOvrSeconds);
+            double eyePoseTimeQuestUnixMs = timingValid
+                ? readTimeQuestUnixMs
+                    + (eyePoseTimeOvrSeconds - readTimeOvrSeconds) * 1000d
+                : 0d;
+            double eyePoseTimeOffsetFromReadMs = timingValid
+                ? (eyePoseTimeOvrSeconds - readTimeOvrSeconds) * 1000d
+                : 0d;
+            int unityFrame = Time.frameCount;
+
             lock (m_LockObj)
             {
                 m_LeftEyeGazePosition = leftEyeGazePos;
                 m_RightEyeGazePosition = rightEyeGazePos;
                 m_DoubleEyesGazePosition = doubleEyesGazePos;
+                m_EyePoseReadTimeQuestUnixMs = readTimeQuestUnixMs;
+                m_EyePoseReadTimeOvrSeconds = readTimeOvrSeconds;
+                m_EyePoseTimeOvrSeconds = eyePoseTimeOvrSeconds;
+                m_EyePoseTimeQuestUnixMs = eyePoseTimeQuestUnixMs;
+                m_EyePoseTimeOffsetFromReadMs = eyePoseTimeOffsetFromReadMs;
+                m_EyePoseUnityFrame = unityFrame;
+                m_EyePoseTimingValid = timingValid;
             }
         }
 
@@ -215,11 +265,25 @@ namespace GameLogic
                         m_JsonBuilder.Append("{");
                         m_JsonBuilder.Append($"\"sequence\":{m_SendSequence},");
                         Vector3? leftEye, rightEye, doubleEye;
+                        double eyePoseReadTimeQuestUnixMs;
+                        double eyePoseReadTimeOvrSeconds;
+                        double eyePoseTimeOvrSeconds;
+                        double eyePoseTimeQuestUnixMs;
+                        double eyePoseTimeOffsetFromReadMs;
+                        int eyePoseUnityFrame;
+                        bool eyePoseTimingValid;
                         lock (m_LockObj)
                         {
                             leftEye = m_LeftEyeGazePosition;
                             rightEye = m_RightEyeGazePosition;
                             doubleEye = m_DoubleEyesGazePosition;
+                            eyePoseReadTimeQuestUnixMs = m_EyePoseReadTimeQuestUnixMs;
+                            eyePoseReadTimeOvrSeconds = m_EyePoseReadTimeOvrSeconds;
+                            eyePoseTimeOvrSeconds = m_EyePoseTimeOvrSeconds;
+                            eyePoseTimeQuestUnixMs = m_EyePoseTimeQuestUnixMs;
+                            eyePoseTimeOffsetFromReadMs = m_EyePoseTimeOffsetFromReadMs;
+                            eyePoseUnityFrame = m_EyePoseUnityFrame;
+                            eyePoseTimingValid = m_EyePoseTimingValid;
                         }
 
                         bool isLeftValid = leftEye != null;
@@ -262,7 +326,18 @@ namespace GameLogic
                         // TimestampProvider may use a separately initialized time
                         // base, which would introduce a small constant bias.
                         long ticks = (long)UDPClockSync.GetLocalUnixTimeMsD();
-                        m_JsonBuilder.Append($"\"timeStamp\":{ticks}");
+                        m_JsonBuilder.Append($"\"timeStamp\":{ticks},");
+                        AppendJsonDouble("eyePoseReadTimeQuestUnixMs", eyePoseReadTimeQuestUnixMs);
+                        m_JsonBuilder.Append(',');
+                        AppendJsonDouble("eyePoseReadTimeOvrSeconds", eyePoseReadTimeOvrSeconds);
+                        m_JsonBuilder.Append(',');
+                        AppendJsonDouble("eyePoseTimeOvrSeconds", eyePoseTimeOvrSeconds);
+                        m_JsonBuilder.Append(',');
+                        AppendJsonDouble("eyePoseTimeQuestUnixMs", eyePoseTimeQuestUnixMs);
+                        m_JsonBuilder.Append(',');
+                        AppendJsonDouble("eyePoseTimeOffsetFromReadMs", eyePoseTimeOffsetFromReadMs);
+                        m_JsonBuilder.Append($",\"eyePoseUnityFrame\":{eyePoseUnityFrame},");
+                        m_JsonBuilder.Append($"\"eyePoseTimingValid\":{(eyePoseTimingValid ? trueStr : falseStr)}");
 
                         m_JsonBuilder.Append("}");
 
@@ -300,6 +375,24 @@ namespace GameLogic
             System.Buffer.BlockCopy(BitConverter.GetBytes(vector.y), 0, bytes, 4, 4);
             System.Buffer.BlockCopy(BitConverter.GetBytes(vector.z), 0, bytes, 8, 4);
             return bytes;
+        }
+
+        private void AppendJsonDouble(string fieldName, double value)
+        {
+            m_JsonBuilder.Append('\"').Append(fieldName).Append("\":");
+            m_JsonBuilder.Append(IsFinite(value)
+                ? value.ToString("R", CultureInfo.InvariantCulture)
+                : "0");
+        }
+
+        private static bool IsPositiveFinite(double value)
+        {
+            return value > 0d && IsFinite(value);
+        }
+
+        private static bool IsFinite(double value)
+        {
+            return !double.IsNaN(value) && !double.IsInfinity(value);
         }
 
     }
