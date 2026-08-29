@@ -222,8 +222,9 @@ namespace GameMain
         private Vector3 m_PlayerDir;
 
         /// <summary>
-        /// Quest 原始 TrackingSpace 位姿和采样时间。该 NetworkBehaviour 使用
-        /// ClientToServer 同步方向，因此这些字段与玩家世界位姿按 Mirror 节拍上送。
+        /// Quest CenterEyeAnchor 的 Step.Render 预测位姿和读取时间。该
+        /// NetworkBehaviour 使用 ClientToServer 同步方向，因此这些字段与新增的
+        /// Immediate raw 位姿按既有 Mirror 节拍一起上送。
         /// </summary>
         [SyncVar]
         private Vector3 m_QuestTrackingSpacePosition;
@@ -245,6 +246,45 @@ namespace GameMain
 
         [SyncVar]
         private uint m_QuestPoseSequence;
+
+        [SyncVar]
+        private Vector3 m_QuestRawTrackingSpacePosition;
+
+        [SyncVar]
+        private Quaternion m_QuestRawTrackingSpaceQuaternion;
+
+        [SyncVar]
+        private Vector3 m_QuestRawWorldPosition;
+
+        [SyncVar]
+        private Quaternion m_QuestRawWorldQuaternion;
+
+        [SyncVar]
+        private double m_QuestPoseReadTimeOvrSeconds;
+
+        [SyncVar]
+        private double m_QuestRawPoseSampleTimeOvrSeconds;
+
+        [SyncVar]
+        private double m_QuestPredictedDisplayTimeOvrSeconds;
+
+        [SyncVar]
+        private float m_QuestPredictionHorizonMs;
+
+        [SyncVar]
+        private float m_QuestRawSampleAgeMs;
+
+        [SyncVar]
+        private int m_QuestUnityFrame;
+
+        [SyncVar]
+        private byte m_QuestPoseSamplePhase;
+
+        [SyncVar]
+        private bool m_QuestRawPoseValid;
+
+        [SyncVar]
+        private bool m_QuestRenderPoseTimeValid;
 
         /// <summary>
         /// 头显的朝向（欧拉角）
@@ -270,13 +310,27 @@ namespace GameMain
                     m_QuestPoseSequence,
                     netId,
                     worldQuaternion: m_QuestWorldQuaternion,
-                    trackingSpaceQuaternion: m_QuestTrackingSpaceQuaternion));
+                    trackingSpaceQuaternion: m_QuestTrackingSpaceQuaternion,
+                    rawTrackingSpacePosition: m_QuestRawTrackingSpacePosition,
+                    rawTrackingSpaceQuaternion: m_QuestRawTrackingSpaceQuaternion,
+                    rawWorldPosition: m_QuestRawWorldPosition,
+                    rawWorldQuaternion: m_QuestRawWorldQuaternion,
+                    poseReadTimeOvrSeconds: m_QuestPoseReadTimeOvrSeconds,
+                    rawPoseSampleTimeOvrSeconds: m_QuestRawPoseSampleTimeOvrSeconds,
+                    predictedDisplayTimeOvrSeconds: m_QuestPredictedDisplayTimeOvrSeconds,
+                    predictionHorizonMs: m_QuestPredictionHorizonMs,
+                    rawSampleAgeMs: m_QuestRawSampleAgeMs,
+                    questUnityFrame: m_QuestUnityFrame,
+                    samplePhase: (QuestPoseSamplePhase)m_QuestPoseSamplePhase,
+                    rawPoseValid: m_QuestRawPoseValid,
+                    renderPoseTimeValid: m_QuestRenderPoseTimeValid));
         }
 #else
         /// <summary>
         /// 角色对象（头显两眼中间的位置）
         /// </summary>
         private Transform m_PlayerTransform;
+        private OVRCameraRig m_CameraRig;
 
         private const string PlayerTransformPath =
             "UserClient/[BuildingBlock] Camera Rig/TrackingSpace/CenterEyeAnchor";
@@ -287,11 +341,13 @@ namespace GameMain
         private Quaternion m_LastValidRotation = Quaternion.identity;
         private bool m_HasLastValidPose;
         private float m_NextInvalidPoseWarningTime;
+        private int m_LastAnchorSampleFrame = -1;
+        private bool m_LoggedImmediatePoseUnavailable;
 
         /// <summary>
         /// 同步位置
         /// </summary>
-        private void UpdateByPlayer()
+        private void UpdateByPlayer(QuestPoseSamplePhase samplePhase)
         {
             if (m_PlayerTransform == null)
             {
@@ -302,13 +358,62 @@ namespace GameMain
             Quaternion playerRotation = m_PlayerTransform.rotation;
             Vector3 trackingSpacePosition = m_PlayerTransform.localPosition;
             Quaternion trackingSpaceRotation = m_PlayerTransform.localRotation;
+
+            // QuestTimestampMs/PoseReadTime 是调用位姿 API 时的“读取时刻”。保留
+            // Unix 时间用于原有四时间戳同步，同时记录 OVR 单调时钟；两者都不
+            // 冒充传感器采样时刻。
             double questPoseTimestampMs = UDPClockSync.GetLocalUnixTimeMsD();
+            double poseReadTimeOvrSeconds = OVRPlugin.GetTimeInSeconds();
+            OVRPlugin.PoseStatef rawPoseState =
+                OVRPlugin.GetNodePoseStateImmediate(OVRPlugin.Node.EyeCenter);
+            OVRPlugin.PoseStatef renderPoseState =
+                OVRPlugin.GetNodePoseStateRaw(
+                    OVRPlugin.Node.EyeCenter,
+                    OVRPlugin.Step.Render);
+
+            bool rawPoseValid = TryGetRawPose(
+                rawPoseState,
+                out Vector3 rawTrackingSpacePosition,
+                out Quaternion rawTrackingSpaceRotation);
+            Transform trackingSpace = m_CameraRig != null
+                ? m_CameraRig.trackingSpace
+                : m_PlayerTransform.parent;
+            Vector3 rawWorldPosition = default;
+            Quaternion rawWorldRotation = default;
+            if (rawPoseValid && trackingSpace != null)
+            {
+                rawWorldPosition = trackingSpace.TransformPoint(rawTrackingSpacePosition);
+                rawWorldRotation = trackingSpace.rotation * rawTrackingSpaceRotation;
+                rawPoseValid = IsFinite(rawWorldPosition)
+                    && TryNormalize(rawWorldRotation, out rawWorldRotation);
+            }
+            else
+            {
+                rawPoseValid = false;
+            }
+
+            double rawPoseSampleTimeOvrSeconds = rawPoseValid
+                && IsPositiveFinite(rawPoseState.Time)
+                    ? rawPoseState.Time
+                    : 0d;
+            double predictedDisplayTimeOvrSeconds =
+                IsPositiveFinite(renderPoseState.Time)
+                    ? renderPoseState.Time
+                    : 0d;
+            bool renderPoseTimeValid = IsPositiveFinite(poseReadTimeOvrSeconds)
+                && IsPositiveFinite(predictedDisplayTimeOvrSeconds);
+            float predictionHorizonMs = renderPoseTimeValid
+                ? (float)((predictedDisplayTimeOvrSeconds - poseReadTimeOvrSeconds) * 1000d)
+                : 0f;
+            float rawSampleAgeMs = rawPoseSampleTimeOvrSeconds > 0d
+                && IsPositiveFinite(poseReadTimeOvrSeconds)
+                    ? (float)((poseReadTimeOvrSeconds - rawPoseSampleTimeOvrSeconds) * 1000d)
+                    : 0f;
             if (!TryNormalize(playerRotation, out Quaternion normalizedPlayerRotation)
                 || !TryNormalize(trackingSpaceRotation, out Quaternion normalizedTrackingRotation)
                 || !IsFinite(playerPosition)
                 || !IsFinite(trackingSpacePosition)
-                || double.IsNaN(questPoseTimestampMs)
-                || double.IsInfinity(questPoseTimestampMs))
+                || !IsPositiveFinite(questPoseTimestampMs))
             {
                 RestoreLastValidPoseIfNeeded();
                 WarnInvalidPlayerPose(playerPosition, playerRotation);
@@ -342,6 +447,19 @@ namespace GameMain
             m_QuestWorldPosition = playerPosition;
             m_QuestWorldQuaternion = playerRotation;
             m_QuestPoseTimestampMs = questPoseTimestampMs;
+            m_QuestRawTrackingSpacePosition = rawTrackingSpacePosition;
+            m_QuestRawTrackingSpaceQuaternion = rawTrackingSpaceRotation;
+            m_QuestRawWorldPosition = rawWorldPosition;
+            m_QuestRawWorldQuaternion = rawWorldRotation;
+            m_QuestPoseReadTimeOvrSeconds = poseReadTimeOvrSeconds;
+            m_QuestRawPoseSampleTimeOvrSeconds = rawPoseSampleTimeOvrSeconds;
+            m_QuestPredictedDisplayTimeOvrSeconds = predictedDisplayTimeOvrSeconds;
+            m_QuestPredictionHorizonMs = predictionHorizonMs;
+            m_QuestRawSampleAgeMs = rawSampleAgeMs;
+            m_QuestUnityFrame = Time.frameCount;
+            m_QuestPoseSamplePhase = (byte)samplePhase;
+            m_QuestRawPoseValid = rawPoseValid;
+            m_QuestRenderPoseTimeValid = renderPoseTimeValid;
             unchecked
             {
                 m_QuestPoseSequence++;
@@ -351,6 +469,96 @@ namespace GameMain
                 }
             }
             CacheValidPose(playerPosition, normalizedYawRotation);
+
+            if (!rawPoseValid && !m_LoggedImmediatePoseUnavailable)
+            {
+                m_LoggedImmediatePoseUnavailable = true;
+                Log.Warning(
+                    "[VirtualPlayer] OVRPlugin Immediate EyeCenter pose is unavailable; "
+                    + "render-predicted pose continues to sync and raw CSV fields remain empty.");
+            }
+        }
+
+        private bool TryGetRawPose(
+            OVRPlugin.PoseStatef poseState,
+            out Vector3 position,
+            out Quaternion rotation)
+        {
+            OVRPose rawPose = poseState.Pose.ToOVRPose();
+            position = rawPose.position;
+            rotation = rawPose.orientation;
+            // v72 在 native 调用失败时返回 PoseStatef.identity；它的 Time 为 0。
+            // 必须同时检查 Time，避免把 identity 错记成有效 raw HMD 位姿。
+            return IsPositiveFinite(poseState.Time)
+                && OVRPlugin.GetNodePositionValid(OVRPlugin.Node.EyeCenter)
+                && OVRPlugin.GetNodeOrientationValid(OVRPlugin.Node.EyeCenter)
+                && IsFinite(position)
+                && TryNormalize(rotation, out rotation);
+        }
+
+        private void OnCameraRigUpdatedAnchors(OVRCameraRig cameraRig)
+        {
+            if (!isActiveAndEnabled || !isLocalPlayer || !isOwned)
+            {
+                return;
+            }
+
+            QuestPoseSamplePhase samplePhase;
+            if (Time.inFixedTimeStep)
+            {
+                samplePhase = QuestPoseSamplePhase.FixedUpdate;
+            }
+            else if (m_LastAnchorSampleFrame == Time.frameCount)
+            {
+                // 标准 OVRCameraRig 每帧先在 Update 更新一次，再在
+                // Application.onBeforeRender 更新一次。第二次回调就是 BeforeRender。
+                samplePhase = QuestPoseSamplePhase.BeforeRender;
+            }
+            else
+            {
+                samplePhase = QuestPoseSamplePhase.Update;
+            }
+
+            m_LastAnchorSampleFrame = Time.frameCount;
+            UpdateByPlayer(samplePhase);
+        }
+
+        private bool TryBindCameraRig()
+        {
+            if (m_CameraRig != null)
+            {
+                return true;
+            }
+
+            if (m_PlayerTransform == null)
+            {
+                GameObject playerTransformObject = GameObject.Find(PlayerTransformPath);
+                if (playerTransformObject == null)
+                {
+                    return false;
+                }
+                m_PlayerTransform = playerTransformObject.transform;
+            }
+
+            m_CameraRig = m_PlayerTransform.GetComponentInParent<OVRCameraRig>();
+            if (m_CameraRig == null)
+            {
+                return false;
+            }
+
+            m_CameraRig.UpdatedAnchors += OnCameraRigUpdatedAnchors;
+            return true;
+        }
+
+        private void UnbindCameraRig()
+        {
+            if (m_CameraRig == null)
+            {
+                return;
+            }
+
+            m_CameraRig.UpdatedAnchors -= OnCameraRigUpdatedAnchors;
+            m_CameraRig = null;
         }
 
         private void CacheValidPose(Vector3 position, Quaternion rotation)
@@ -400,6 +608,11 @@ namespace GameMain
         private static bool IsFinite(float value)
         {
             return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
+        private static bool IsPositiveFinite(double value)
+        {
+            return value > 0d && !double.IsNaN(value) && !double.IsInfinity(value);
         }
 
         private static bool TryNormalize(Quaternion value, out Quaternion normalized)
@@ -456,14 +669,12 @@ namespace GameMain
         private void Start()
         {
 #if !MANAGER_SERVER
-            GameObject playerTransformObject = GameObject.Find(PlayerTransformPath);
-            if (playerTransformObject == null)
+            if (!TryBindCameraRig())
             {
-                Log.Error($"[VirtualPlayer] HMD transform was not found: {PlayerTransformPath}");
-                return;
+                Log.Warning(
+                    $"[VirtualPlayer] OVRCameraRig/HMD transform is not ready: {PlayerTransformPath}. "
+                    + "Update fallback will retry without changing the Mirror pose flow.");
             }
-
-            m_PlayerTransform = playerTransformObject.transform;
             CacheValidPose(transform.position, transform.rotation);
 #endif
         }
@@ -498,6 +709,9 @@ namespace GameMain
             GameModule.Event.Unsubscribe(ClientReadyChangedEventArgs.EventId, OnClientReadyChanged);
             GameModule.Event.Unsubscribe(CreateNetObjEventArgs.EventId, OnCreateNetObj);
             GameModule.Event.Unsubscribe(NetSyncStateWillChangeEventArgs.EventId, OnNetSyncStateWillChange);
+#if !MANAGER_SERVER
+            UnbindCameraRig();
+#endif
         }
 
         private void Update()
@@ -516,7 +730,15 @@ namespace GameMain
                 return;
             }
 
-            UpdateByPlayer();
+            if (TryBindCameraRig())
+            {
+                // 正常路径由 OVRCameraRig.UpdatedAnchors 回调采样，保证 Anchor 已完成
+                // Step.Render 更新，避免脚本 Update 执行顺序造成一帧错配。
+                return;
+            }
+
+            // 非 Oculus/测试场景兼容路径：找不到 OVRCameraRig 时保留旧的 Update 采样。
+            UpdateByPlayer(QuestPoseSamplePhase.Update);
 #endif
         }
 

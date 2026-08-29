@@ -18,16 +18,30 @@ namespace GameMain
 
         private const string CsvHeader =
             "序号,PC采集时间,PC时间戳(ms),录制相对时间(ms),Unity帧,网络对象ID," +
-            "Quest位姿序号,Quest采样时间戳(ms),Quest采样时间戳-PC时钟域(ms)," +
-            "Quest至PC观测延迟(ms),TrackingSpace位置X,TrackingSpace位置Y," +
-            "TrackingSpace位置Z,TrackingSpace旋转X,TrackingSpace旋转Y," +
-            "TrackingSpace旋转Z,Unity世界位置X,Unity世界位置Y,Unity世界位置Z," +
-            "Unity世界旋转X,Unity世界旋转Y,Unity世界旋转Z,时钟同步有效," +
+            "Quest位姿序号,PoseReadTime-QuestUnix(ms),PoseReadTime-PC时钟域(ms)," +
+            "PoseReadTime至PC观测延迟(ms),RenderPredicted-TrackingSpace位置X," +
+            "RenderPredicted-TrackingSpace位置Y,RenderPredicted-TrackingSpace位置Z," +
+            "RenderPredicted-TrackingSpace旋转X,RenderPredicted-TrackingSpace旋转Y," +
+            "RenderPredicted-TrackingSpace旋转Z,RenderPredicted-Unity世界位置X," +
+            "RenderPredicted-Unity世界位置Y,RenderPredicted-Unity世界位置Z," +
+            "RenderPredicted-Unity世界旋转X,RenderPredicted-Unity世界旋转Y," +
+            "RenderPredicted-Unity世界旋转Z,时钟同步有效," +
             "时钟同步状态,时钟偏移(ms),同步RTT(ms),同步年龄(ms)," +
             "偏移不确定度上界(ms),同步样本数," +
-            "TrackingSpace四元数X,TrackingSpace四元数Y,TrackingSpace四元数Z," +
-            "TrackingSpace四元数W,Unity世界四元数X,Unity世界四元数Y," +
-            "Unity世界四元数Z,Unity世界四元数W";
+            "RenderPredicted-TrackingSpace四元数X,RenderPredicted-TrackingSpace四元数Y," +
+            "RenderPredicted-TrackingSpace四元数Z,RenderPredicted-TrackingSpace四元数W," +
+            "RenderPredicted-Unity世界四元数X,RenderPredicted-Unity世界四元数Y," +
+            "RenderPredicted-Unity世界四元数Z,RenderPredicted-Unity世界四元数W," +
+            "PoseReadTime-OVR单调时钟(s),RawPoseSampleTime-OVR单调时钟(s)," +
+            "RawPoseSampleTime-QuestUnix估算(ms),PredictedDisplayTime代理-OVR单调时钟(s)," +
+            "PredictedDisplayTime代理-QuestUnix估算(ms),PredictionHorizon(ms)," +
+            "RawSampleAge(ms),QuestUnity帧,Quest采样阶段,RawPose有效," +
+            "RenderPoseTime有效,Raw-TrackingSpace位置X,Raw-TrackingSpace位置Y," +
+            "Raw-TrackingSpace位置Z,Raw-TrackingSpace四元数X," +
+            "Raw-TrackingSpace四元数Y,Raw-TrackingSpace四元数Z," +
+            "Raw-TrackingSpace四元数W,Raw-Unity世界位置X,Raw-Unity世界位置Y," +
+            "Raw-Unity世界位置Z,Raw-Unity世界四元数X,Raw-Unity世界四元数Y," +
+            "Raw-Unity世界四元数Z,Raw-Unity世界四元数W";
 
         private readonly Dictionary<uint, uint> m_LastSequenceBySource =
             new Dictionary<uint, uint>();
@@ -111,7 +125,20 @@ namespace GameMain
                 eventArgs.Position,
                 eventArgs.Rotation,
                 eventArgs.TrackingSpaceQuaternion,
-                eventArgs.WorldQuaternion);
+                eventArgs.WorldQuaternion,
+                eventArgs.RawTrackingSpacePosition,
+                eventArgs.RawTrackingSpaceQuaternion,
+                eventArgs.RawWorldPosition,
+                eventArgs.RawWorldQuaternion,
+                eventArgs.PoseReadTimeOvrSeconds,
+                eventArgs.RawPoseSampleTimeOvrSeconds,
+                eventArgs.PredictedDisplayTimeOvrSeconds,
+                eventArgs.PredictionHorizonMs,
+                eventArgs.RawSampleAgeMs,
+                eventArgs.QuestUnityFrame,
+                eventArgs.SamplePhase,
+                eventArgs.RawPoseValid,
+                eventArgs.RenderPoseTimeValid);
         }
 
         public bool RecordPose(
@@ -123,7 +150,20 @@ namespace GameMain
             Vector3 worldPosition,
             Vector3 worldRotation,
             Quaternion trackingSpaceQuaternion = default,
-            Quaternion worldQuaternion = default)
+            Quaternion worldQuaternion = default,
+            Vector3 rawTrackingSpacePosition = default,
+            Quaternion rawTrackingSpaceQuaternion = default,
+            Vector3 rawWorldPosition = default,
+            Quaternion rawWorldQuaternion = default,
+            double poseReadTimeOvrSeconds = 0d,
+            double rawPoseSampleTimeOvrSeconds = 0d,
+            double predictedDisplayTimeOvrSeconds = 0d,
+            float predictionHorizonMs = 0f,
+            float rawSampleAgeMs = 0f,
+            int questUnityFrame = 0,
+            QuestPoseSamplePhase samplePhase = QuestPoseSamplePhase.Unknown,
+            bool rawPoseValid = false,
+            bool renderPoseTimeValid = false)
         {
             if (!IsRecording)
             {
@@ -182,6 +222,19 @@ namespace GameMain
                     worldRotation,
                     trackingSpaceQuaternion,
                     worldQuaternion,
+                    rawTrackingSpacePosition,
+                    rawTrackingSpaceQuaternion,
+                    rawWorldPosition,
+                    rawWorldQuaternion,
+                    poseReadTimeOvrSeconds,
+                    rawPoseSampleTimeOvrSeconds,
+                    predictedDisplayTimeOvrSeconds,
+                    predictionHorizonMs,
+                    rawSampleAgeMs,
+                    questUnityFrame,
+                    samplePhase,
+                    rawPoseValid,
+                    renderPoseTimeValid,
                     sync);
                 m_Writer.WriteLine(m_LineBuilder.ToString());
 
@@ -253,6 +306,19 @@ namespace GameMain
             Vector3 worldRotation,
             Quaternion trackingSpaceQuaternion,
             Quaternion worldQuaternion,
+            Vector3 rawTrackingSpacePosition,
+            Quaternion rawTrackingSpaceQuaternion,
+            Vector3 rawWorldPosition,
+            Quaternion rawWorldQuaternion,
+            double poseReadTimeOvrSeconds,
+            double rawPoseSampleTimeOvrSeconds,
+            double predictedDisplayTimeOvrSeconds,
+            float predictionHorizonMs,
+            float rawSampleAgeMs,
+            int questUnityFrame,
+            QuestPoseSamplePhase samplePhase,
+            bool rawPoseValid,
+            bool renderPoseTimeValid,
             UDPClockSync.ClockSyncSnapshot sync)
         {
             m_LineBuilder.Clear();
@@ -298,6 +364,60 @@ namespace GameMain
             AppendQuaternion(m_LineBuilder, trackingSpaceQuaternion);
             m_LineBuilder.Append(',');
             AppendQuaternion(m_LineBuilder, worldQuaternion);
+            m_LineBuilder.Append(',');
+
+            // OVR 单调时钟与 Quest Unix 时钟在 PoseReadTime 处建立一次局部映射。
+            // 这不会改动 UDPClockSync 的四时间戳估计算法，只让 raw sample 和
+            // render prediction target 可以与现有 Quest Unix 时间列一起分析。
+            double rawSampleQuestUnixMs = rawPoseValid
+                && IsPositiveFinite(questTimestampMs)
+                && IsPositiveFinite(poseReadTimeOvrSeconds)
+                && IsPositiveFinite(rawPoseSampleTimeOvrSeconds)
+                    ? questTimestampMs
+                        + (rawPoseSampleTimeOvrSeconds - poseReadTimeOvrSeconds) * 1000d
+                    : double.NaN;
+            double predictedDisplayQuestUnixMs = renderPoseTimeValid
+                && IsPositiveFinite(questTimestampMs)
+                && IsPositiveFinite(poseReadTimeOvrSeconds)
+                && IsPositiveFinite(predictedDisplayTimeOvrSeconds)
+                    ? questTimestampMs
+                        + (predictedDisplayTimeOvrSeconds - poseReadTimeOvrSeconds) * 1000d
+                    : double.NaN;
+
+            AppendPositiveDouble(m_LineBuilder, poseReadTimeOvrSeconds, "F9").Append(',');
+            AppendPositiveDouble(m_LineBuilder, rawPoseSampleTimeOvrSeconds, "F9").Append(',');
+            AppendPositiveDouble(m_LineBuilder, rawSampleQuestUnixMs, "F3").Append(',');
+            AppendPositiveDouble(m_LineBuilder, predictedDisplayTimeOvrSeconds, "F9").Append(',');
+            AppendPositiveDouble(m_LineBuilder, predictedDisplayQuestUnixMs, "F3").Append(',');
+            if (renderPoseTimeValid)
+            {
+                AppendFiniteDouble(m_LineBuilder, predictionHorizonMs, "F3");
+            }
+            m_LineBuilder.Append(',');
+            if (rawPoseValid && IsPositiveFinite(rawPoseSampleTimeOvrSeconds))
+            {
+                AppendFiniteDouble(m_LineBuilder, rawSampleAgeMs, "F3");
+            }
+            m_LineBuilder.Append(',');
+            if (questUnityFrame > 0)
+            {
+                m_LineBuilder.Append(questUnityFrame);
+            }
+            m_LineBuilder.Append(',');
+            m_LineBuilder.Append(GetSamplePhaseName(samplePhase)).Append(',');
+            m_LineBuilder.Append(rawPoseValid ? "true" : "false").Append(',');
+            m_LineBuilder.Append(renderPoseTimeValid ? "true" : "false").Append(',');
+
+            AppendOptionalVector3(m_LineBuilder, rawTrackingSpacePosition, rawPoseValid);
+            m_LineBuilder.Append(',');
+            AppendOptionalQuaternion(
+                m_LineBuilder,
+                rawTrackingSpaceQuaternion,
+                rawPoseValid);
+            m_LineBuilder.Append(',');
+            AppendOptionalVector3(m_LineBuilder, rawWorldPosition, rawPoseValid);
+            m_LineBuilder.Append(',');
+            AppendOptionalQuaternion(m_LineBuilder, rawWorldQuaternion, rawPoseValid);
         }
 
         private static StringBuilder AppendVector3(StringBuilder builder, Vector3 value)
@@ -322,6 +442,41 @@ namespace GameMain
             AppendFloat(builder, value.y).Append(',');
             AppendFloat(builder, value.z).Append(',');
             return AppendFloat(builder, value.w);
+        }
+
+        private static StringBuilder AppendOptionalVector3(
+            StringBuilder builder,
+            Vector3 value,
+            bool isValid)
+        {
+            return isValid && IsFinite(value)
+                ? AppendVector3(builder, value)
+                : builder.Append(",,");
+        }
+
+        private static StringBuilder AppendOptionalQuaternion(
+            StringBuilder builder,
+            Quaternion value,
+            bool isValid)
+        {
+            return isValid
+                ? AppendQuaternion(builder, value)
+                : builder.Append(",,,");
+        }
+
+        private static string GetSamplePhaseName(QuestPoseSamplePhase samplePhase)
+        {
+            switch (samplePhase)
+            {
+                case QuestPoseSamplePhase.Update:
+                    return "Update";
+                case QuestPoseSamplePhase.BeforeRender:
+                    return "BeforeRender";
+                case QuestPoseSamplePhase.FixedUpdate:
+                    return "FixedUpdate";
+                default:
+                    return "Unknown";
+            }
         }
 
         private static StringBuilder AppendFloat(StringBuilder builder, float value)
@@ -404,6 +559,11 @@ namespace GameMain
         private static bool IsFinite(double value)
         {
             return !double.IsNaN(value) && !double.IsInfinity(value);
+        }
+
+        private static bool IsPositiveFinite(double value)
+        {
+            return value > 0d && IsFinite(value);
         }
 
         private void CloseWriterAfterFailure()
