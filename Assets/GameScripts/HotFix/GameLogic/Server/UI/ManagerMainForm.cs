@@ -163,6 +163,16 @@ namespace GameLogic
         /// </summary>
         private DateTime m_UnityLogRecordingStartedAt;
 
+        /// <summary>
+        /// Unity 日志在本次实验开始时的实际文件路径。
+        /// </summary>
+        private string m_UnityLogSourcePath = string.Empty;
+
+        /// <summary>
+        /// Unity 日志在本次实验开始时的字节长度。结束时仅归档该位置之后的内容。
+        /// </summary>
+        private long m_UnityLogStartOffset;
+
         [Tooltip("是否已初始化性能监控")]
         private bool m_PerformanceMonitorInitialized = false;
         
@@ -197,12 +207,17 @@ namespace GameLogic
                 // 重置时间
                 ResetRecordData();
 
+                // 尽可能靠近 Record 点击时刻保存日志起点，确保后续启动各录制器、
+                // 时钟同步和方案创建产生的日志都属于本次实验。
+                PrepareUnityLogArchive();
+
                 // 如果性能监控Toggle勾选，则启动性能监控
                 bool shouldRecordPerformance =
                     m_PerformanceMonitorToggle != null && m_PerformanceMonitorToggle.isOn;
                 if (shouldRecordPerformance && !StartPerformanceMonitor())
                 {
                     Log.Error("Performance recording could not start because the network monitor is unavailable.");
+                    CancelUnityLogArchive();
                     m_RecordToggle.SetIsOnWithoutNotify(false);
                     return;
                 }
@@ -215,8 +230,6 @@ namespace GameLogic
                     Log.Info("Clock synchronization started; VR-to-PC delay remains invalid until sync state is Ready.");
                 }
 
-                PrepareUnityLogArchive();
-                
                 // 启动商品运动数据录制
                 StartProductMovementRecorder();
                 // 初始化 Quest 位姿录制器；实际文件在方案文件夹创建后打开。
@@ -263,18 +276,55 @@ namespace GameLogic
         }
 
         /// <summary>
-        /// 为本次实验准备 Unity 日志归档，并在原日志中写入清晰的开始标记。
+        /// 为本次实验准备 Unity 日志区间归档，并记录原日志当前的字节位置。
         /// </summary>
         private void PrepareUnityLogArchive()
         {
             m_UnityLogRecordingStartedAt = DateTime.Now;
-            m_UnityLogArchivePending = true;
-            Log.Info($"[ExperimentRecording] Unity log capture started at " +
-                     $"{m_UnityLogRecordingStartedAt:yyyy-MM-dd HH:mm:ss.fff}.");
+            m_UnityLogArchivePending = false;
+            m_UnityLogSourcePath = ResolveUnityLogPath();
+            m_UnityLogStartOffset = 0L;
+
+            if (string.IsNullOrEmpty(m_UnityLogSourcePath) || !File.Exists(m_UnityLogSourcePath))
+            {
+                Log.Warning($"Unity log capture could not start: source log was not found at " +
+                            $"'{m_UnityLogSourcePath}'.");
+                return;
+            }
+
+            try
+            {
+                using (var sourceStream = new FileStream(
+                           m_UnityLogSourcePath,
+                           FileMode.Open,
+                           FileAccess.Read,
+                           FileShare.ReadWrite | FileShare.Delete))
+                {
+                    m_UnityLogStartOffset = sourceStream.Length;
+                }
+
+                m_UnityLogArchivePending = true;
+                Log.Info($"[ExperimentRecording] Unity log capture started at " +
+                         $"{m_UnityLogRecordingStartedAt:yyyy-MM-dd HH:mm:ss.fff}; " +
+                         $"source offset={m_UnityLogStartOffset} bytes.");
+            }
+            catch (Exception exception)
+            {
+                m_UnityLogSourcePath = string.Empty;
+                m_UnityLogStartOffset = 0L;
+                Log.Error($"Unable to mark Unity log capture start: {exception.Message}");
+            }
+        }
+
+        private void CancelUnityLogArchive()
+        {
+            m_UnityLogArchivePending = false;
+            m_UnityLogSourcePath = string.Empty;
+            m_UnityLogStartOffset = 0L;
         }
 
         /// <summary>
-        /// 将当前 Unity Editor/Player 日志快照复制到当前实验文件夹。
+        /// 将本次 Record 开始位置之后的 Unity Editor/Player 日志复制到实验文件夹。
         /// 日志文件在 Unity 运行时会被占用，因此使用共享读方式复制。
         /// </summary>
         private void ArchiveUnityLog()
@@ -288,7 +338,10 @@ namespace GameLogic
             Log.Info($"[ExperimentRecording] Recording stopped at " +
                      $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}; archiving Unity log.");
 
-            string sourcePath = ResolveUnityLogPath();
+            string sourcePath = m_UnityLogSourcePath;
+            long startOffset = m_UnityLogStartOffset;
+            m_UnityLogSourcePath = string.Empty;
+            m_UnityLogStartOffset = 0L;
             if (string.IsNullOrEmpty(sourcePath) || !File.Exists(sourcePath))
             {
                 Log.Warning($"Unity log archive skipped: source log was not found at '{sourcePath}'.");
@@ -317,11 +370,22 @@ namespace GameLogic
                            FileAccess.Write,
                            FileShare.Read))
                 {
+                    if (sourceStream.Length < startOffset)
+                    {
+                        // Unity/操作系统可能在实验期间轮转或截断日志。新文件不包含
+                        // 实验前的历史内容，因此从文件开头归档是最安全的退化行为。
+                        Log.Warning($"Unity log was truncated or rotated during recording; " +
+                                    $"capturing the current file from byte 0 instead of {startOffset}.");
+                        startOffset = 0L;
+                    }
+
+                    sourceStream.Seek(startOffset, SeekOrigin.Begin);
                     sourceStream.CopyTo(destinationStream);
                     destinationStream.Flush();
                 }
 
-                Log.Info($"Unity log archived to: {destinationPath}");
+                Log.Info($"Unity log segment archived to: {destinationPath} " +
+                         $"(started at source byte {startOffset}).");
             }
             catch (Exception exception)
             {
@@ -727,7 +791,7 @@ namespace GameLogic
         private void ResetRecordUI()
         {
             ResetRecordData();
-            m_UnityLogArchivePending = false;
+            CancelUnityLogArchive();
             // Keep recording available. TryResolveSavePath chooses a safe default
             // when the user starts without first browsing for a folder.
             m_RecordFunRoot.SetActive(true);
