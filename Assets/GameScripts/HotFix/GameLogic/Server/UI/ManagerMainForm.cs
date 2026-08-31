@@ -3,6 +3,7 @@ using UnityEngine.UI;
 using UnityEngine;
 using TMPro;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using GameMain;
 using Crosstales.FB;
@@ -185,6 +186,28 @@ namespace GameLogic
         [Tooltip("Quest 头显位姿录制器")]
         private QuestPoseRecorder m_QuestPoseRecorder;
 
+        [Header("Quest Palm/Wrist Recording")]
+        [Tooltip("记录 Quest 左手 Palm/Wrist。没有安装动捕 marker 时可在 Inspector 关闭以减少一次原生查询。")]
+        [SerializeField]
+        private bool m_RecordLeftHandPalmWrist = true;
+
+        [Tooltip("记录 Quest 右手 Palm/Wrist。没有安装动捕 marker 时可在 Inspector 关闭以减少一次原生查询。")]
+        [SerializeField]
+        private bool m_RecordRightHandPalmWrist = true;
+
+        private HandRigidPoseCsvWriter m_HandRigidPoseWriter;
+        private readonly HashSet<int> m_HandStartAcknowledgements =
+            new HashSet<int>();
+        private readonly HashSet<int> m_HandStopAcknowledgements =
+            new HashSet<int>();
+        private uint m_HandRigidPoseSessionId;
+        private int m_ExpectedHandStartAcknowledgements;
+        private int m_ExpectedHandStopAcknowledgements;
+        private bool m_HandStopPending;
+        private bool m_HandStartWarningLogged;
+        private float m_NextHandStartRetryTime;
+        private float m_HandStopFinalizeTime;
+
         private void OnStartStopRecord(bool isOn)
         {
             string savePath = string.Empty;
@@ -222,13 +245,12 @@ namespace GameLogic
                     return;
                 }
 
-                if (shouldRecordPerformance)
-                {
-                    // Start a fresh low-RTT synchronization burst. Directional
-                    // recording is deferred until UDPClockSync reports Ready.
-                    UDPClockSync.RequestImmediateSyncBurst();
-                    Log.Info("Clock synchronization started; VR-to-PC delay remains invalid until sync state is Ready.");
-                }
+                // Quest HMD, eyes and Palm/Wrist all use this same time mapping,
+                // so a fresh burst must not depend on the performance Toggle.
+                // Recording starts immediately, but mapped PC columns stay empty
+                // until the four-timestamp estimate reports Ready.
+                UDPClockSync.RequestImmediateSyncBurst();
+                Log.Info("Clock synchronization started; Quest-to-PC timestamps remain invalid until sync state is Ready.");
 
                 // 启动商品运动数据录制
                 StartProductMovementRecorder();
@@ -243,6 +265,9 @@ namespace GameLogic
                 StopProductMovementRecorderAndExport();
                 // 停止 Quest 头显位姿录制
                 StopQuestPoseRecorderAndExport();
+                // Quest 先停止采样并返回最终计数；PC writer 在收到确认
+                // （或安全超时）后排空队列并关闭，避免截断尾样本。
+                RequestStopHandRigidPoseRecording();
             }
 
             //
@@ -602,6 +627,321 @@ namespace GameLogic
             Log.Info($"Quest pose recorder stopped, recording saved to: {filePath}");
         }
 
+        private void StartHandRigidPoseRecording(string folderPath)
+        {
+            FinalizeHandRigidPoseRecording(false);
+
+            m_HandRigidPoseWriter ??= new HandRigidPoseCsvWriter();
+            if (m_HandRigidPoseWriter.IsRecording)
+            {
+                Log.Error(
+                    "ManagerMainForm: previous Palm/Wrist writer is still " +
+                    "stopping; new recording was not started.");
+                return;
+            }
+
+            m_HandRigidPoseSessionId = CreateHandRigidPoseSessionId();
+            string csvPath = Path.Combine(
+                folderPath,
+                $"HandPalmWrist_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
+            if (!m_HandRigidPoseWriter.StartRecording(
+                    csvPath,
+                    m_HandRigidPoseSessionId))
+            {
+                Log.Error($"ManagerMainForm: Palm/Wrist 录制启动失败: {csvPath}");
+                return;
+            }
+
+            m_HandStartAcknowledgements.Clear();
+            m_HandStopAcknowledgements.Clear();
+            m_ExpectedHandStartAcknowledgements = 0;
+            m_ExpectedHandStopAcknowledgements = 0;
+            m_HandStopPending = false;
+            m_HandStartWarningLogged = false;
+            m_NextHandStartRetryTime = 0f;
+            HandRigidPoseMirrorTransport.BeginServerReception(
+                OnHandRigidPoseBatch,
+                OnHandRigidPoseStatus);
+            SendHandRigidPoseStartControl();
+            Log.Info($"ManagerMainForm: 开始 Quest Palm/Wrist 录制: {csvPath}");
+        }
+
+        private void SendHandRigidPoseStartControl()
+        {
+            if (m_HandRigidPoseWriter == null ||
+                !m_HandRigidPoseWriter.IsRecording ||
+                m_HandStopPending)
+            {
+                return;
+            }
+
+            bool sent = HandRigidPoseMirrorTransport.TrySendControl(
+                m_HandRigidPoseSessionId,
+                true,
+                m_RecordLeftHandPalmWrist,
+                m_RecordRightHandPalmWrist,
+                out int recipientCount,
+                out string failureReason);
+            m_ExpectedHandStartAcknowledgements = Math.Max(
+                m_ExpectedHandStartAcknowledgements,
+                recipientCount);
+            m_NextHandStartRetryTime = Time.realtimeSinceStartup + 1f;
+            if (sent)
+            {
+                m_HandStartWarningLogged = false;
+            }
+            else if (!m_HandStartWarningLogged)
+            {
+                Log.Warning(
+                    "Quest Palm/Wrist start command is waiting: " +
+                    failureReason);
+                m_HandStartWarningLogged = true;
+            }
+        }
+
+        private void RequestStopHandRigidPoseRecording()
+        {
+            if (m_HandRigidPoseWriter == null ||
+                !m_HandRigidPoseWriter.IsRecording ||
+                m_HandStopPending)
+            {
+                return;
+            }
+
+            m_HandStopPending = true;
+            m_HandStopAcknowledgements.Clear();
+            bool sent = HandRigidPoseMirrorTransport.TrySendControl(
+                m_HandRigidPoseSessionId,
+                false,
+                m_RecordLeftHandPalmWrist,
+                m_RecordRightHandPalmWrist,
+                out int recipientCount,
+                out string failureReason);
+            m_ExpectedHandStopAcknowledgements = Math.Max(
+                Math.Max(
+                    recipientCount,
+                    m_ExpectedHandStartAcknowledgements),
+                m_HandStartAcknowledgements.Count);
+            m_HandStopFinalizeTime = Time.realtimeSinceStartup + 1f;
+            if (!sent)
+            {
+                Log.Warning(
+                    "Quest Palm/Wrist stop acknowledgement unavailable: " +
+                    failureReason);
+                FinalizeHandRigidPoseRecording(false);
+            }
+        }
+
+        private void OnHandRigidPoseBatch(
+            int connectionId,
+            HandRigidPoseBatchMessage message)
+        {
+            if (m_HandRigidPoseWriter == null ||
+                !m_HandRigidPoseWriter.IsRecording ||
+                message.SessionId != m_HandRigidPoseSessionId)
+            {
+                return;
+            }
+
+            int count = Math.Min(message.Count, (byte)4);
+            if (count > 0)
+            {
+                // A valid sample is also proof that this connection accepted
+                // the start command, even if its reliable StartAck was lost.
+                m_HandStartAcknowledgements.Add(connectionId);
+                m_HandRigidPoseWriter.TryEnqueue(
+                    connectionId,
+                    message.Sample0);
+            }
+            if (count > 1)
+            {
+                m_HandRigidPoseWriter.TryEnqueue(
+                    connectionId,
+                    message.Sample1);
+            }
+            if (count > 2)
+            {
+                m_HandRigidPoseWriter.TryEnqueue(
+                    connectionId,
+                    message.Sample2);
+            }
+            if (count > 3)
+            {
+                m_HandRigidPoseWriter.TryEnqueue(
+                    connectionId,
+                    message.Sample3);
+            }
+        }
+
+        private void OnHandRigidPoseStatus(
+            int connectionId,
+            HandRigidPoseStatusMessage status)
+        {
+            if (m_HandRigidPoseWriter == null ||
+                !m_HandRigidPoseWriter.IsRecording ||
+                status.SessionId != m_HandRigidPoseSessionId)
+            {
+                return;
+            }
+
+            m_HandRigidPoseWriter.ReportQuestStatus(connectionId, status);
+            bool isStartAcknowledgement = status.Available &&
+                status.Recording &&
+                (status.Kind == HandRigidPoseStatusKind.Started ||
+                 status.Kind == HandRigidPoseStatusKind.Active ||
+                 status.Kind == HandRigidPoseStatusKind.Resumed);
+            if (isStartAcknowledgement && !m_HandStopPending)
+            {
+                if (status.Kind == HandRigidPoseStatusKind.Resumed)
+                {
+                    // One Quest is used for an experiment. A Mirror reconnect
+                    // may assign it a new connection id; replace the stale id.
+                    m_HandStartAcknowledgements.Clear();
+                }
+                m_HandStartAcknowledgements.Add(connectionId);
+                m_HandStartWarningLogged = false;
+                // Periodic idempotent health command also recovers a Quest that
+                // reconnects with a new Mirror connection id mid-session.
+                m_NextHandStartRetryTime = Time.realtimeSinceStartup + 5f;
+                return;
+            }
+
+            if (!status.Available ||
+                status.Kind == HandRigidPoseStatusKind.Unavailable ||
+                status.Kind == HandRigidPoseStatusKind.Rejected)
+            {
+                Log.Error("Quest Palm/Wrist recorder unavailable: " + status.Reason);
+                m_NextHandStartRetryTime = Time.realtimeSinceStartup + 2f;
+                return;
+            }
+
+            if (!m_HandStopPending &&
+                (status.Kind == HandRigidPoseStatusKind.Interrupted ||
+                 status.Kind == HandRigidPoseStatusKind.StoppedByManager ||
+                 !status.Recording))
+            {
+                m_HandStartAcknowledgements.Remove(connectionId);
+                m_NextHandStartRetryTime = 0f;
+                Log.Warning(
+                    "Quest Palm/Wrist capture stopped while PC recording is " +
+                    "still active; start will be retried. Reason: " +
+                    status.Reason);
+                return;
+            }
+
+            if (m_HandStopPending &&
+                status.Kind == HandRigidPoseStatusKind.StoppedByManager &&
+                !status.Recording)
+            {
+                m_HandStopAcknowledgements.Add(connectionId);
+                if (m_ExpectedHandStopAcknowledgements <= 0 ||
+                    m_HandStopAcknowledgements.Count >=
+                    m_ExpectedHandStopAcknowledgements)
+                {
+                    // Reliable final batch precedes this status. Keep a short
+                    // grace period for earlier unreliable batches already in
+                    // the transport receive queue.
+                    m_HandStopFinalizeTime = Math.Min(
+                        m_HandStopFinalizeTime,
+                        Time.realtimeSinceStartup + 0.2f);
+                }
+            }
+        }
+
+        private void UpdateHandRigidPoseRecording()
+        {
+            if (m_HandRigidPoseWriter == null ||
+                !m_HandRigidPoseWriter.IsRecording)
+            {
+                return;
+            }
+
+            if (m_HandRigidPoseWriter.TryConsumeFault(out Exception fault))
+            {
+                Log.Error("Palm/Wrist CSV writer failed: " + fault.Message);
+                HandRigidPoseMirrorTransport.TrySendControl(
+                    m_HandRigidPoseSessionId,
+                    false,
+                    m_RecordLeftHandPalmWrist,
+                    m_RecordRightHandPalmWrist,
+                    out _,
+                    out _);
+                FinalizeHandRigidPoseRecording(false);
+                return;
+            }
+
+            if (m_HandStopPending)
+            {
+                if (Time.realtimeSinceStartup >= m_HandStopFinalizeTime)
+                {
+                    bool acknowledged =
+                        m_ExpectedHandStopAcknowledgements > 0 &&
+                        m_HandStopAcknowledgements.Count >=
+                            m_ExpectedHandStopAcknowledgements &&
+                        m_HandStartAcknowledgements.IsSubsetOf(
+                            m_HandStopAcknowledgements);
+                    FinalizeHandRigidPoseRecording(acknowledged);
+                }
+                return;
+            }
+
+            if (Time.realtimeSinceStartup >= m_NextHandStartRetryTime)
+            {
+                SendHandRigidPoseStartControl();
+            }
+        }
+
+        private void FinalizeHandRigidPoseRecording(bool normalStop)
+        {
+            if (m_HandRigidPoseWriter == null ||
+                !m_HandRigidPoseWriter.IsRecording)
+            {
+                HandRigidPoseMirrorTransport.EndServerReception();
+                m_HandStopPending = false;
+                return;
+            }
+
+            HandRigidPoseRecordingResult result =
+                m_HandRigidPoseWriter.StopRecording(normalStop);
+            if (m_HandRigidPoseWriter.IsRecording)
+            {
+                // Join timed out: the worker still owns the stream. Keep the
+                // stop state and retry later instead of disposing underneath
+                // the writer or accidentally starting another session.
+                m_HandStopPending = true;
+                m_HandStopFinalizeTime = Time.realtimeSinceStartup + 1f;
+                Log.Warning(
+                    "Palm/Wrist CSV writer is still draining; finalization " +
+                    "will be retried.");
+                return;
+            }
+            HandRigidPoseMirrorTransport.EndServerReception();
+            m_HandStopPending = false;
+            if (result.Complete)
+            {
+                Log.Info(
+                    $"Quest Palm/Wrist recording saved: {result.CsvPath}; " +
+                    $"summary: {result.SummaryPath}; rows={result.Written}.");
+            }
+            else
+            {
+                Log.Warning(
+                    $"Quest Palm/Wrist recording is incomplete or contains " +
+                    $"drops: {result.CsvPath}; summary: {result.SummaryPath}; " +
+                    $"written={result.Written}, queuedDrops={result.QueueDropped}.");
+            }
+        }
+
+        private static uint CreateHandRigidPoseSessionId()
+        {
+            unchecked
+            {
+                uint sessionId = (uint)DateTime.UtcNow.Ticks ^
+                    (uint)Environment.TickCount;
+                return sessionId == 0 ? 1u : sessionId;
+            }
+        }
+
         /// <summary>
         /// 处理方案文件夹创建事件
         /// </summary>
@@ -650,6 +990,8 @@ namespace GameLogic
                     Log.Error($"ManagerMainForm: Quest 位姿录制启动失败: {questPoseCsvPath}");
                 }
             }
+
+            StartHandRigidPoseRecording(folderPath);
         }
 
         private void ResetRecordData()
@@ -870,10 +1212,24 @@ namespace GameLogic
             GameEvent.RemoveEventListener<string>(IActorLogicEvent_Scheme_Event.OnSchemeFolderCreated, OnSchemeFolderCreated);
             GameModule.Event.Unsubscribe(UpdateHMDInfoEventArgs.EventId, OnUpdateQuestPose);
             StopQuestPoseRecorderAndExport();
+            if (m_HandRigidPoseWriter != null &&
+                m_HandRigidPoseWriter.IsRecording)
+            {
+                HandRigidPoseMirrorTransport.TrySendControl(
+                    m_HandRigidPoseSessionId,
+                    false,
+                    m_RecordLeftHandPalmWrist,
+                    m_RecordRightHandPalmWrist,
+                    out _,
+                    out _);
+            }
+            FinalizeHandRigidPoseRecording(false);
         }
 
         public override void OnUpdate(float elapseSeconds, float realElapseSeconds)
         {
+            UpdateHandRigidPoseRecording();
+
             if (m_PerformanceRecordingPending && m_RecordToggle.isOn)
             {
                 TryStartPendingPerformanceRecording("clock synchronization became ready");
