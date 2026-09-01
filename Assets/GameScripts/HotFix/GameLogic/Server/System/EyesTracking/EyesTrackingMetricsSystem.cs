@@ -107,7 +107,7 @@ namespace GameLogic
         /// </summary>
         private void UpdateFixationMetrics()
         {
-            if (!m_IsEnabled)
+            if (!m_IsEnabled || !m_HasCurrentRecordingGaze)
             {
                 return;
             }
@@ -179,6 +179,7 @@ namespace GameLogic
             if (m_IsEnabled && doubleEyesGazePos.HasValue)
             {
                 HandleDoubleEyesGazePos(doubleEyesGazePos.Value);
+                m_HasCurrentRecordingGaze = true;
             }
         }
 
@@ -191,32 +192,64 @@ namespace GameLogic
         /// </summary>
         private bool m_IsEnabled = false;
 
+        /// <summary>
+        /// 本次录制是否已收到新的有效双眼注视样本，避免把上一轮末帧重复送入算法。
+        /// </summary>
+        private bool m_HasCurrentRecordingGaze = false;
+
         private void OnSaveStart(string filePath)
         {
+            // 防止重复 Start 在旧会话仍写入时改路径或清空其指标状态。
+            if (m_IsEnabled || (m_SaveThread != null && m_SaveThread.IsAlive))
+            {
+                Log.Warning("EyesTrackingMetricsSystem: 当前录制尚未结束，忽略重复的开始请求。");
+                return;
+            }
+
+            m_SaveFilePath = filePath;
+
+            // 方案文件会声明 GazeTracking 路径；即使本次没有形成 fixation，也应生成表头文件。
+            try
+            {
+                EnsureSaveFileExists(m_SaveFilePath);
+            }
+            catch (System.Exception ex)
+            {
+                Log.Error("EyesTrackingMetricsSystem: 创建保存文件失败 - {0}", ex);
+                return;
+            }
+
             // 检查ValidGazeDataReceiver是否为空
             if (ValidGazeDataReceiver == null)
             {
                 Log.Error("ValidGazeDataReceiver为空，无法配置眼动数据。");
                 return;
             }
-            // 
-            m_IsEnabled = true;
-            // 每次启用前清理所有模块数据
-            ETDataModuleManager.Instance.Clear();
+
+            // 每次启用前仅重置累计数据，不能销毁 NativeFixationDataModule 的句柄和回调。
+            ETDataModuleManager.Instance.ClearDataFromAllModules();
             // 输出日志
             Debug.Log("清理指标所有模块数据");
-            // 
-            m_SaveFilePath = filePath;
+
+            m_HasCurrentRecordingGaze = false;
+
+            // 先准备好保存线程，再允许主线程采集，避免录制边界丢行。
+            if (!StartSaveThread())
+            {
+                Log.Error("EyesTrackingMetricsSystem: 写入线程启动失败，已取消本次 GazeTracking 采集。");
+                return;
+            }
+
+            m_IsEnabled = true;
             // 输出日志
             Debug.Log($"EyesTrackingMetricsSystem: {m_IsEnabled}, {m_SaveFilePath}");
-            // 启动写入线程
-            StartSaveThread();
         }
 
         private void OnSaveComplete(string filePath)
         {
             // 禁用眼动数据接收
             m_IsEnabled = false;
+            m_HasCurrentRecordingGaze = false;
             // 停止写入线程
             StopSaveThread();
             // 输出日志
@@ -231,6 +264,11 @@ namespace GameLogic
         /// 保存文件的路径
         /// </summary>
         private string m_SaveFilePath;
+
+        /// <summary>
+        /// GazeTracking CSV 表头。
+        /// </summary>
+        private const string CsvHeader = "日期,时间,额中X,额中Y,额中Z,注视点X,注视点Y,停留时间(ms),扫视时间(ms),平均注视时间(ms),平均扫视时间(ms),平均扫视速度(像素/毫秒),最大扫视速度(像素/毫秒),平均扫视幅度(像素),回视次数";
 
         /// <summary>
         /// 写入线程
@@ -312,6 +350,12 @@ namespace GameLogic
             string lineToWrite = message.ToString();
             lock (m_QueueLock)
             {
+                // StopSaveThread 与这里共用同一把锁，停止后不再接受迟到数据。
+                if (!m_IsRunning)
+                {
+                    return;
+                }
+
                 m_DataQueue.Enqueue(lineToWrite);
             }
             m_DataEvent.Set();
@@ -320,18 +364,36 @@ namespace GameLogic
         /// <summary>
         /// 启动写入线程
         /// </summary>
-        private void StartSaveThread()
+        private bool StartSaveThread()
         {
-            if (m_SaveThread != null && m_SaveThread.IsAlive) return;
+            if (m_SaveThread != null && m_SaveThread.IsAlive)
+            {
+                Debug.LogError("EyesTrackingMetricsSystem: 上一次写入线程仍在运行，无法启动新的录制。");
+                return false;
+            }
 
-            m_IsRunning = true;
-            m_SaveThread = new Thread(SaveThreadLoop)
+            m_DataEvent.Reset();
+            lock (m_QueueLock)
+            {
+                // 正常停止会排空队列；异常遗留的数据不得进入下一次录制文件。
+                if (m_DataQueue.Count > 0)
+                {
+                    Debug.LogWarning($"EyesTrackingMetricsSystem: 丢弃 {m_DataQueue.Count} 条上次录制遗留数据。");
+                    m_DataQueue.Clear();
+                }
+
+                m_IsRunning = true;
+            }
+
+            string sessionFilePath = m_SaveFilePath;
+            m_SaveThread = new Thread(() => SaveThreadLoop(sessionFilePath))
             {
                 IsBackground = true,
                 Name = "EyesTrackingSaveThread"
             };
             m_SaveThread.Start();
             Debug.Log("EyesTrackingMetricsSystem: 写入线程已启动");
+            return true;
         }
 
         /// <summary>
@@ -339,26 +401,41 @@ namespace GameLogic
         /// </summary>
         private void StopSaveThread()
         {
-            if (m_SaveThread == null || !m_SaveThread.IsAlive) return;
+            Thread saveThread = m_SaveThread;
+            if (saveThread == null)
+            {
+                return;
+            }
 
-            m_IsRunning = false;
+            lock (m_QueueLock)
+            {
+                m_IsRunning = false;
+            }
             m_DataEvent.Set();
-            m_SaveThread.Join(1000);
+
+            if (saveThread.IsAlive)
+            {
+                // fixation 行数低且写入线程不持队列锁做 I/O；等待真实排空，确保 Stop 返回时数据已落盘。
+                saveThread.Join();
+            }
+
+            m_SaveThread = null;
             Debug.Log("EyesTrackingMetricsSystem: 写入线程已停止");
         }
 
         /// <summary>
         /// 写入线程循环
         /// </summary>
-        private void SaveThreadLoop()
+        private void SaveThreadLoop(string sessionFilePath)
         {
-            while (m_IsRunning)
+            while (true)
             {
                 m_DataEvent.WaitOne();
 
-                while (m_IsRunning)
+                while (true)
                 {
                     string lineToWrite = null;
+                    bool shouldExit;
 
                     lock (m_QueueLock)
                     {
@@ -366,16 +443,23 @@ namespace GameLogic
                         {
                             lineToWrite = m_DataQueue.Dequeue();
                         }
+
+                        shouldExit = lineToWrite == null && !m_IsRunning;
                     }
 
                     if (lineToWrite == null)
                     {
+                        if (shouldExit)
+                        {
+                            return;
+                        }
+
                         break;
                     }
 
                     try
                     {
-                        WriteLastLine(m_SaveFilePath, lineToWrite);
+                        WriteLastLine(sessionFilePath, lineToWrite);
                     }
                     catch (System.Exception ex)
                     {
@@ -392,14 +476,31 @@ namespace GameLogic
         /// <param name="content">要写入的内容</param>
         private static void WriteLastLine(string filePath, string content)
         {
-            string headerLine = "日期,时间,额中X,额中Y,额中Z,注视点X,注视点Y,停留时间(ms),扫视时间(ms),平均注视时间(ms),平均扫视时间(ms),平均扫视速度(像素/毫秒),最大扫视速度(像素/毫秒),平均扫视幅度(像素),回视次数";
+            EnsureSaveFileExists(filePath);
+
+            File.AppendAllText(filePath, content + System.Environment.NewLine);
+        }
+
+        /// <summary>
+        /// 创建 GazeTracking CSV 及表头；没有 fixation 事件时仍保留合法的空数据文件。
+        /// </summary>
+        private static void EnsureSaveFileExists(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath))
+            {
+                throw new System.ArgumentException("GazeTracking 保存路径不能为空。", nameof(filePath));
+            }
+
+            string directoryPath = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrEmpty(directoryPath))
+            {
+                Directory.CreateDirectory(directoryPath);
+            }
 
             if (!File.Exists(filePath))
             {
-                File.WriteAllText(filePath, headerLine + System.Environment.NewLine);
+                File.WriteAllText(filePath, CsvHeader + System.Environment.NewLine);
             }
-
-            File.AppendAllText(filePath, content + System.Environment.NewLine);
         }
 
         #endregion

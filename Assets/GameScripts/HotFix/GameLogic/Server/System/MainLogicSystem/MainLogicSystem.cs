@@ -696,8 +696,8 @@ namespace GameLogic
         /// </summary>
         private void OnStartTrial(int sceneId, string scenePath)
         {
-            // 清理所有模块
-            ETDataModuleManager.Instance.Clear();
+            // 仅清理上一轮指标数据，保留原生模块句柄和回调以继续采集
+            ETDataModuleManager.Instance.ClearDataFromAllModules();
             // 同步场景
             GameModule.Event.Fire(NetSyncStateWillChangeEventArgs.EventId, 
                 NetSyncStateWillChangeEventArgs.Create("SyncScene", null, ECallState.CLIENT_RPC, false, 
