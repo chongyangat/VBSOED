@@ -408,7 +408,7 @@ namespace GameLogic
         /// Current PC endpoint on the active WLAN. LAN discovery remains the primary
         /// connection path; this address is used only when discovery receives no reply.
         /// </summary>
-        private const string ClientFallbackServerIp = "192.168.51.7";
+        private const string ClientFallbackServerIp = "192.168.51.4";
 
         private const int ClientDiscoveryFallbackDelayMs = 6000;
         private int m_ClientDiscoveryGeneration;
