@@ -917,6 +917,16 @@ namespace GameLogic
             }
             HandRigidPoseMirrorTransport.EndServerReception();
             m_HandStopPending = false;
+            string artifactFolder = !string.IsNullOrEmpty(result.CsvPath)
+                ? Path.GetDirectoryName(result.CsvPath)
+                : string.Empty;
+            if (!string.IsNullOrEmpty(artifactFolder))
+            {
+                // The summary is created only after the asynchronous writer has
+                // drained. Refresh now so the scheme never points at a summary
+                // that does not exist yet.
+                SchemeSys.Instance.RefreshSchemeDataFiles(artifactFolder);
+            }
             if (result.Complete)
             {
                 Log.Info(

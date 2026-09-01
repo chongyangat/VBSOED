@@ -12,6 +12,13 @@ namespace GameLogic
     /// </summary>
     public class SchemeSys : BaseLogicSys<SchemeSys>
     {
+        public const string ReplaySceneId = "Supermarket_RealMatch";
+        public const string ReplaySceneContentHash =
+            "C24DF82BB0FADD37C20765B3EF56B9391978641EA212E477237704813E8CA435";
+        public const string ReplayCoordinateFrameVersion =
+            "MOSAIC.UnityWorld.QuestTracking.v1";
+
+        private string m_CurrentSchemeFolderPath = string.Empty;
 
         #region 保存
 
@@ -24,16 +31,12 @@ namespace GameLogic
             Log.Info("SchemeSys: 开始保存试验方案文件: {0}", savePath);
             // 在m_SavedPathText路径尾部按日期添加一个文件夹
             var folderPath = savePath;
-            // 按日期命名
-            var folderName = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
-            // 组合路径
-            folderPath = Path.Combine(folderPath, folderName);
-            // 创建文件夹
-            // 如果不存在
-            if (!Directory.Exists(folderPath))
-            {
-                Directory.CreateDirectory(folderPath);
-            }
+            // Millisecond precision plus a deterministic collision suffix keeps
+            // two rapidly restarted recordings from sharing mixed CSV files.
+            var folderName = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss-fff");
+            folderPath = CreateUniqueSessionDirectory(folderPath, ref folderName);
+
+            m_CurrentSchemeFolderPath = folderPath;
 
             // 广播方案文件夹创建完成事件，供其他模块使用
             GameEvent.EventMgr.GetInterface<IActorLogicEvent_Scheme>().OnSchemeFolderCreated(folderPath);
@@ -43,12 +46,12 @@ namespace GameLogic
             var gazeTrackingFileFullPath = folderPath + "\\" + string.Format(GameBase.Constant.File.GazeTrackingFile, folderName);
 
             // 让眼动数据开始记录并保存
-            GameModule.Event.Fire(GazeSavedEventArgs.EventId, GazeSavedEventArgs.Create(true, eyeTrackingFileFullPath));
+            GameModule.Event.FireNow(GazeSavedEventArgs.EventId, GazeSavedEventArgs.Create(true, eyeTrackingFileFullPath));
             // 让凝视点数据开始记录并保存
             GameEvent.EventMgr.GetInterface<IActorLogicEvent_EyesTracking>().SaveStart(gazeTrackingFileFullPath);
 
             // 构建试验方案文件
-            BuildSchemeFile(folderPath, folderName, eyeTrackingFileFullPath, gazeTrackingFileFullPath);
+            BuildSchemeFile(folderPath, folderName);
         }
         
         /// <summary>
@@ -59,9 +62,17 @@ namespace GameLogic
         {
             Log.Info("SchemeSys: 停止保存试验方案文件: {0}", savePath);
             // 让眼动数据停止记录并保存
-            GameModule.Event.Fire(GazeSavedEventArgs.EventId, GazeSavedEventArgs.Create(false, savePath));
+            GameModule.Event.FireNow(GazeSavedEventArgs.EventId, GazeSavedEventArgs.Create(false, savePath));
             // 让凝视点数据停止记录并保存
             GameEvent.EventMgr.GetInterface<IActorLogicEvent_EyesTracking>().SaveComplete(savePath);
+
+            // Eyes/Gaze stop synchronously closes their writers. Product and
+            // Quest have already been stopped by ManagerMainForm. Reconcile the
+            // scheme from actual files instead of advertising predicted names.
+            if (!string.IsNullOrEmpty(m_CurrentSchemeFolderPath))
+            {
+                RefreshSchemeDataFiles(m_CurrentSchemeFolderPath);
+            }
         }
 
         #endregion
@@ -73,22 +84,23 @@ namespace GameLogic
         /// </summary>
         /// <param name="folderPath">保存文件夹路径</param>
         /// <param name="folderName">文件夹名称</param>
-        /// <param name="eyesTrackingFilePath">眼动数据文件完整路径</param>
-        /// <param name="gazeTrackingFilePath">凝视点数据文件完整路径</param>
-        private void BuildSchemeFile(string folderPath, string folderName, string eyesTrackingFilePath, string gazeTrackingFilePath)
+        private void BuildSchemeFile(string folderPath, string folderName)
         {
             try
             {
                 // 创建试验方案数据对象
                 ExperimentSchemeData schemeData = ExperimentSchemeManager.Instance.CreateScheme(folderName, "眼动追踪试验数据采集");
+                schemeData.Version = "1.1";
+                schemeData.SceneId = ReplaySceneId;
+                schemeData.SceneContentHash = ReplaySceneContentHash;
+                schemeData.CoordinateFrameVersion = ReplayCoordinateFrameVersion;
 
-                // 添加眼动数据文件信息
-                string eyesTrackingFileName = Path.GetFileName(eyesTrackingFilePath);
-                schemeData.AddDataFile("EyesTracking", eyesTrackingFileName, "眼动追踪数据文件");
-
-                // 添加凝视点数据文件信息
-                string gazeTrackingFileName = Path.GetFileName(gazeTrackingFilePath);
-                schemeData.AddDataFile("GazeTracking", gazeTrackingFileName, "凝视点追踪数据文件");
+                // OnSchemeFolderCreated is dispatched synchronously before this
+                // method, so all successfully-started recorders have already
+                // created their files. Only add artifacts that really exist.
+                ExperimentSchemeDataFileCatalog.ReconcileExisting(
+                    schemeData,
+                    folderPath);
 
                 // 构建试验方案文件路径
                 string schemeFilePath = Path.Combine(folderPath, folderName + "." + GameBase.Constant.File.TrialDataFileExtension);
@@ -108,6 +120,78 @@ namespace GameLogic
             {
                 Log.Error("SchemeSys: 构建试验方案文件异常: {0}", ex.Message);
             }
+        }
+
+        private static string CreateUniqueSessionDirectory(
+            string rootPath,
+            ref string folderName)
+        {
+            string baseName = folderName;
+            string candidate = Path.Combine(rootPath, baseName);
+            int suffix = 1;
+            while (Directory.Exists(candidate))
+            {
+                folderName = baseName + "-" + suffix.ToString("D2");
+                candidate = Path.Combine(rootPath, folderName);
+                suffix++;
+            }
+
+            Directory.CreateDirectory(candidate);
+            return candidate;
+        }
+
+        /// <summary>
+        /// Updates an existing session manifest from artifacts currently present
+        /// on disk. HandPalmWrist summary generation calls this after its async
+        /// writer has fully drained and closed.
+        /// </summary>
+        public bool RefreshSchemeDataFiles(string folderPath)
+        {
+            if (string.IsNullOrWhiteSpace(folderPath) ||
+                !Directory.Exists(folderPath))
+            {
+                Log.Warning("SchemeSys: 无法刷新方案，文件夹不存在: {0}", folderPath);
+                return false;
+            }
+
+            string folderName = new DirectoryInfo(folderPath).Name;
+            string schemeFilePath = Path.Combine(
+                folderPath,
+                folderName + "." + GameBase.Constant.File.TrialDataFileExtension);
+            if (!File.Exists(schemeFilePath))
+            {
+                Log.Warning("SchemeSys: 无法刷新方案，方案文件不存在: {0}", schemeFilePath);
+                return false;
+            }
+
+            ExperimentSchemeData schemeData =
+                ExperimentSchemeManager.Instance.LoadScheme(schemeFilePath);
+            if (schemeData == null)
+            {
+                return false;
+            }
+
+            bool changed = ExperimentSchemeDataFileCatalog.ReconcileExisting(
+                schemeData,
+                folderPath);
+            if (!changed)
+            {
+                return true;
+            }
+
+            if (!ExperimentSchemeManager.Instance.SaveScheme(
+                    schemeFilePath,
+                    schemeData))
+            {
+                Log.Error("SchemeSys: 刷新试验方案文件失败: {0}", schemeFilePath);
+                return false;
+            }
+
+            Log.Info(
+                "SchemeSys: 已刷新试验方案文件 {0}，登记 {1} 个实际数据文件。",
+                schemeFilePath,
+                schemeData.GetDataFileCount());
+            return true;
         }
 
         #endregion

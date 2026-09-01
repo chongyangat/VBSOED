@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -373,11 +374,15 @@ namespace GameLogic
         private ProductMovementData CaptureProductData(Product product)
         {
             var transform = product.transform;
+            DateTimeOffset now = DateTimeOffset.Now;
             return new ProductMovementData
             {
                 productId = product.Id,
                 productName = product.gameObject.name,
-                timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff"),
+                timestamp = now.ToString(
+                    "yyyy-MM-dd HH:mm:ss.fff",
+                    CultureInfo.InvariantCulture),
+                timePcMs = now.ToUnixTimeMilliseconds(),
                 posX = transform.position.x,
                 posY = transform.position.y,
                 posZ = transform.position.z,

@@ -6,6 +6,7 @@
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
         "GameMain.Runtime",
+        "GameLogic",
         "Mirror"
     ],
     "includePlatforms": [],

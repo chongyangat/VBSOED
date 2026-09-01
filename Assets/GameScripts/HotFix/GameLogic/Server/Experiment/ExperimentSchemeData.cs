@@ -32,6 +32,21 @@ namespace GameLogic
         public string Description { get; set; }
 
         /// <summary>
+        /// 与复现端约定的稳定场景标识。
+        /// </summary>
+        public string SceneId { get; set; }
+
+        /// <summary>
+        /// 采集场景关键内容快照的版本哈希。
+        /// </summary>
+        public string SceneContentHash { get; set; }
+
+        /// <summary>
+        /// Quest TrackingSpace、Unity World 与凝视数据所遵循的坐标契约版本。
+        /// </summary>
+        public string CoordinateFrameVersion { get; set; }
+
+        /// <summary>
         /// 关联的数据文件列表
         /// </summary>
         public List<DataFileInfo> DataFiles { get; set; }
