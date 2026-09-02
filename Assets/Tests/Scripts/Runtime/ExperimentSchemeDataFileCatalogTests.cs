@@ -1,8 +1,10 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using GameLogic;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace Project.Test
 {
@@ -130,6 +132,91 @@ namespace Project.Test
             Assert.That(line.IndexOf('\r'), Is.EqualTo(-1));
             Assert.That(line.IndexOf('\n'), Is.EqualTo(-1));
             StringAssert.Contains(",1.500000,-2.250000,3.000000,", line);
+        }
+
+        [Test]
+        public void ProductMovementRecorder_StopDrainsQueueAndNextSessionStartsClean()
+        {
+            string firstPath = Path.Combine(m_TestDirectory, "products-first.csv");
+            string secondPath = Path.Combine(m_TestDirectory, "products-second.csv");
+            GameObject recorderObject = new GameObject("ProductMovementRecorder Test");
+            ProductMovementRecorder recorder =
+                recorderObject.AddComponent<ProductMovementRecorder>();
+            MethodInfo enqueueData = typeof(ProductMovementRecorder).GetMethod(
+                "EnqueueData",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(enqueueData);
+
+            try
+            {
+                Assert.IsTrue(recorder.StartRecording(firstPath));
+                for (int index = 0; index < 128; index++)
+                {
+                    enqueueData.Invoke(recorder, new object[]
+                    {
+                        new ProductMovementData
+                        {
+                            productId = index,
+                            productName = "Product " + index,
+                            timestamp = "2026-09-02 00:00:00.000",
+                            timePcMs = 1788278400000L + index,
+                            posX = index,
+                            rotY = 90f
+                        }
+                    });
+                }
+                recorder.StopRecording();
+                Assert.AreEqual(129, File.ReadAllLines(firstPath).Length);
+
+                Assert.IsTrue(recorder.StartRecording(secondPath));
+                recorder.StopRecording();
+                Assert.AreEqual(1, File.ReadAllLines(secondPath).Length);
+            }
+            finally
+            {
+                if (recorder != null && recorder.IsRecording)
+                {
+                    recorder.StopRecording();
+                }
+                UnityEngine.Object.DestroyImmediate(recorderObject);
+            }
+        }
+
+        [Test]
+        public void ProductMovementRecorder_EmitsInitialSnapshotForEverySession()
+        {
+            string firstPath = Path.Combine(m_TestDirectory, "snapshot-first.csv");
+            string secondPath = Path.Combine(m_TestDirectory, "snapshot-second.csv");
+            GameObject recorderObject = new GameObject("ProductMovementRecorder Snapshot Test");
+            ProductMovementRecorder recorder =
+                recorderObject.AddComponent<ProductMovementRecorder>();
+            GameObject productObject = new GameObject("SnapshotProduct");
+            productObject.SetActive(false);
+            Product product = productObject.AddComponent<Product>();
+            product.Setup(42, 1f);
+            productObject.transform.position = new Vector3(1f, 2f, 3f);
+            productObject.SetActive(true);
+            recorder.RegisterProduct(product);
+
+            try
+            {
+                Assert.IsTrue(recorder.StartRecording(firstPath));
+                recorder.StopRecording();
+                Assert.AreEqual(2, File.ReadAllLines(firstPath).Length);
+
+                Assert.IsTrue(recorder.StartRecording(secondPath));
+                recorder.StopRecording();
+                Assert.AreEqual(2, File.ReadAllLines(secondPath).Length);
+            }
+            finally
+            {
+                if (recorder != null && recorder.IsRecording)
+                {
+                    recorder.StopRecording();
+                }
+                UnityEngine.Object.DestroyImmediate(productObject);
+                UnityEngine.Object.DestroyImmediate(recorderObject);
+            }
         }
 
         private void CreateFile(string fileName)

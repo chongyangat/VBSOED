@@ -202,6 +202,13 @@ namespace GameLogic
 
             try
             {
+                // A recorder instance survives scene/session changes. Never allow
+                // unwritten rows from a previous file to enter the new session.
+                lock (_queueLock)
+                {
+                    _recordingQueue.Clear();
+                }
+
                 // 确保目录存在
                 string directoryPath = Path.GetDirectoryName(filePath);
                 if (!string.IsNullOrEmpty(directoryPath) && !Directory.Exists(directoryPath))
@@ -222,6 +229,12 @@ namespace GameLogic
 
                 // 启动写入线程
                 StartRecordingThread();
+
+                // ProductMovement is an event stream, so replay needs one complete
+                // initial snapshot for every recording session. ProductState objects
+                // persist across Stop/Start and must not suppress this snapshot.
+                CaptureInitialProductSnapshot();
+                _lastSampleTime = Time.time;
 
                 Log.Info($"[ProductMovementRecorder] 开始录制: {filePath}");
                 return true;
@@ -311,12 +324,18 @@ namespace GameLogic
         /// </summary>
         private void StopRecordingThread()
         {
-            if (_recordingThread == null || !_recordingThread.IsAlive)
+            if (_recordingThread == null)
                 return;
 
             _recordingThreadRunning = false;
             _recordingEvent.Set(); // 唤醒线程
-            _recordingThread.Join(1000); // 等待最多1秒
+            if (_recordingThread.IsAlive)
+            {
+                // StopRecording returns a path that callers may package immediately.
+                // Do not close the writer or return until all queued rows are durable.
+                _recordingThread.Join();
+            }
+            _recordingThread = null;
             Log.Info("[ProductMovementRecorder] 录制写入线程已停止");
         }
 
@@ -325,41 +344,41 @@ namespace GameLogic
         /// </summary>
         private void RecordingThreadLoop()
         {
-            while (_recordingThreadRunning)
+            while (true)
             {
-                // 等待数据
-                _recordingEvent.WaitOne();
-
-                // 处理队列中的所有数据
-                while (_recordingThreadRunning)
+                string lineToWrite = null;
+                bool shouldExit;
+                lock (_queueLock)
                 {
-                    string lineToWrite = null;
+                    if (_recordingQueue.Count > 0)
+                    {
+                        lineToWrite = _recordingQueue.Dequeue();
+                    }
+                    shouldExit = lineToWrite == null && !_recordingThreadRunning;
+                }
 
-                    lock (_queueLock)
-                    {
-                        if (_recordingQueue.Count > 0)
-                        {
-                            lineToWrite = _recordingQueue.Dequeue();
-                        }
-                    }
+                if (shouldExit)
+                {
+                    break;
+                }
+                if (lineToWrite == null)
+                {
+                    _recordingEvent.WaitOne();
+                    continue;
+                }
 
-                    if (lineToWrite == null)
+                // 写入文件。即使 StopRecording 已请求退出，也先排空所有
+                // 已入队行，保证最后一个商品姿态属于当前文件。
+                try
+                {
+                    if (_recordingWriter != null)
                     {
-                        break; // 队列已空
+                        _recordingWriter.WriteLine(lineToWrite);
                     }
-
-                    // 写入文件
-                    try
-                    {
-                        if (_recordingWriter != null)
-                        {
-                            _recordingWriter.WriteLine(lineToWrite);
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        Log.Error($"[ProductMovementRecorder] 写入录制文件失败: {e.Message}");
-                    }
+                }
+                catch (Exception e)
+                {
+                    Log.Error($"[ProductMovementRecorder] 写入录制文件失败: {e.Message}");
                 }
             }
         }
@@ -390,6 +409,28 @@ namespace GameLogic
                 rotY = transform.eulerAngles.y,
                 rotZ = transform.eulerAngles.z
             };
+        }
+
+        private void CaptureInitialProductSnapshot()
+        {
+            lock (_productsLock)
+            {
+                foreach (KeyValuePair<Product, ProductState> pair in
+                         _productStates.ToList())
+                {
+                    Product product = pair.Key;
+                    ProductState state = pair.Value;
+                    state.ResetForSession();
+                    if (product == null || !product.gameObject.activeInHierarchy)
+                    {
+                        _productStates.Remove(product);
+                        continue;
+                    }
+
+                    EnqueueData(CaptureProductData(product));
+                    state.UpdateState();
+                }
+            }
         }
 
         /// <summary>
@@ -501,6 +542,11 @@ namespace GameLogic
                 lastRotY = rot.y;
                 lastRotZ = rot.z;
                 hasRecordedFirst = true;
+            }
+
+            public void ResetForSession()
+            {
+                hasRecordedFirst = false;
             }
         }
 
