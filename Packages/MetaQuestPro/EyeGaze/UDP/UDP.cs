@@ -13,6 +13,10 @@ namespace MetaQuestProEyeGazeUDP
     /// </summary>
     public class UDP
     {
+        // A datagram must fit in the receive array before UTF-8/JSON decoding.
+        // This changes neither the protocol nor socket receive/send timestamps.
+        public const int ReceiveDatagramBufferSize = 65535;
+
         public string recvStr;
 
         private string m_UDPClientAddRess = "127.0.0.1"; //目标服务器地址
@@ -65,8 +69,7 @@ namespace MetaQuestProEyeGazeUDP
         Socket socket;
         EndPoint serverEnd;
         IPEndPoint remotePoint;
-        byte[] recvData = new byte[1024];
-        byte[] sendData = new byte[1024];
+        readonly byte[] recvData = new byte[ReceiveDatagramBufferSize];
         int recvLen = 0;
         Thread connectThread;
 
@@ -227,19 +230,10 @@ namespace MetaQuestProEyeGazeUDP
         /// <param name="sendMessage"></param>
         public int SocketSend(string sendMessage)
         {
-            //首先清空所有
-            sendData = new byte[1024];
-            //转换数据
-            sendData = Encoding.UTF8.GetBytes(sendMessage);
-            //将数据发送到服务端
-            try
-            {
-                return socket.SendTo(sendData, sendData.Length, SocketFlags.None, remotePoint);
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            // Eye packets and clock-sync replies can be sent concurrently. Keep
+            // each call's buffer local so another sender cannot replace it.
+            byte[] payload = Encoding.UTF8.GetBytes(sendMessage);
+            return socket.SendTo(payload, payload.Length, SocketFlags.None, remotePoint);
         }
 
         /// <summary>
@@ -248,10 +242,7 @@ namespace MetaQuestProEyeGazeUDP
         /// <param name="sendMessage"></param>
         public void SocketSend(byte[] sendMessage)
         {
-            //首先清空所有
-            sendData = sendMessage;
-            //将数据发送到服务端
-            socket.SendTo(sendData, sendData.Length, SocketFlags.None, remotePoint);
+            socket.SendTo(sendMessage, sendMessage.Length, SocketFlags.None, remotePoint);
         }
 
         /// <summary>
@@ -399,4 +390,3 @@ namespace MetaQuestProEyeGazeUDP
     }
 
 }
-

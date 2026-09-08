@@ -9,403 +9,469 @@ using MetaQuestProEyeGazeUDP;
 using System.Threading;
 using System;
 using System.Globalization;
+using System.Diagnostics;
 
 namespace GameLogic
 {
     /// <summary>
-    /// 眼动数据保存器
+    /// Records the unchanged 36-column EyesTracking stream. The receive callback
+    /// snapshots values; one session-local worker formats and writes them.
     /// </summary>
     public class GazeDataSaver : MonoBehaviour
     {
-        // 写入线程
-        private Thread m_SaveThread;
-        // 线程安全队列
-        private readonly Queue<string> m_DataQueue = new Queue<string>();
+        private const int MaximumQueuedRows = 8192;
+        private const int FlushIntervalMs = 250;
+        private const int FileBufferSize = 64 * 1024;
+        private const string HeaderLine =
+            "编号,日期,时间,额中x,y,z,左眼x,y,z,右眼x,y,z,头显位置x,y,z,头显朝向x,y,z," +
+            "眼动API读取时刻-Quest本地Unix(ms),眼动API读取时刻-PC时钟域(ms)," +
+            "眼动API读取时刻-OVR单调时钟(s),眼动姿态表达时刻-OVR单调时钟(s)," +
+            "眼动姿态表达时刻-Quest本地估算(ms),眼动姿态表达时刻-PC时钟域估算(ms)," +
+            "眼动姿态表达相对API读取(ms),QuestUnity帧,眼动时间有效," +
+            "UDP发送时刻-Quest本地Unix(ms),UDP发送时刻-PC时钟域(ms)," +
+            "时钟同步有效,时钟同步状态,时钟偏移VR减PC(ms),同步RTT(ms)," +
+            "同步年龄(ms),偏移不确定度上界(ms),同步样本数";
+
+        // Lifecycle calls normally run on the Unity thread. Never join a worker
+        // while holding m_QueueLock; callback admission and HMD use that one lock.
+        private readonly object m_LifecycleLock = new object();
         private readonly object m_QueueLock = new object();
-        // 线程控制
-        private volatile bool m_IsRunning = false;
-        private readonly AutoResetEvent m_DataEvent = new AutoResetEvent(false);
-
-        //点编号计数器
-        private int pointCounter = 0;
-
+        private RecordingSession m_Session;
+        private bool m_Destroyed;
         private PointDraw m_PointDraw;
+        private Vector3? m_HMDPos;
+        private Vector3? m_HMDRotation;
 
+        private sealed class RecordingSession
+        {
+            public readonly string Path;
+            public readonly Queue<PendingRow> Rows = new Queue<PendingRow>(256);
+            public readonly AutoResetEvent Available = new AutoResetEvent(false);
+            public StreamWriter Writer;
+            public Thread Worker;
+            public bool Accepting;
+            public bool StopRequested;
+            public bool Stopped;
+            public long Accepted;
+            public long Written;
+            public long Flushed;
+            public long Rejected;
+            public string Error;
 
-        #region 控制
+            public RecordingSession(string path) { Path = path; }
+        }
 
-        /// <summary>
-        /// 是否启用
-        /// </summary>
-        private bool m_IsEnabled = false;
+        // Do not retain the mutable GazeNetData reference. Times and clock sync
+        // describe receipt, never the later write time; HMD is a paired snapshot.
+        private struct PendingRow
+        {
+            public long Index;
+            public DateTime ReceivedLocalTime;
+            public Vector3? Left;
+            public Vector3? Right;
+            public Vector3? Combined;
+            public Vector3? HmdPosition;
+            public Vector3? HmdRotation;
+            public double ReadTimeQuestUnixMs;
+            public double ReadTimeOvrSeconds;
+            public double PoseTimeOvrSeconds;
+            public double PoseTimeQuestUnixMs;
+            public double PoseTimeOffsetFromReadMs;
+            public int UnityFrame;
+            public bool TimingValid;
+            public long SendTimeQuestUnixMs;
+            public UDPClockSync.ClockSyncSnapshot Sync;
+        }
 
-        /// <summary>
-        /// 配置眼动数据保存
-        /// </summary>
-        /// <param name="sender">事件发送者</param>
-        /// <param name="e">事件参数</param>
+        public bool IsRecording
+        {
+            get { lock (m_QueueLock) return m_Session != null && m_Session.Accepting; }
+        }
+        public long AcceptedRowCount
+        {
+            get { lock (m_QueueLock) return m_Session != null ? m_Session.Accepted : 0L; }
+        }
+        /// <summary>Rows handed to the buffered writer; see FlushedRowCount.</summary>
+        public long WrittenRowCount
+        {
+            get { lock (m_QueueLock) return m_Session != null ? m_Session.Written : 0L; }
+        }
+        /// <summary>Rows covered by StreamWriter.Flush; not an fsync guarantee.</summary>
+        public long FlushedRowCount
+        {
+            get { lock (m_QueueLock) return m_Session != null ? m_Session.Flushed : 0L; }
+        }
+        public long RejectedRowCount
+        {
+            get { lock (m_QueueLock) return m_Session != null ? m_Session.Rejected : 0L; }
+        }
+        public string LastRecordingError
+        {
+            get { lock (m_QueueLock) return m_Session != null ? m_Session.Error : null; }
+        }
+
         private void OnConfigured(object sender, GameEventArgs e)
         {
             var args = e as GazeSavedEventArgs;
             if (args == null) return;
-            
-            bool previousEnabled = m_IsEnabled;
-            m_IsEnabled = args.IsEnabled;
-            
-            // 禁用时需要重置头显数据
-            ResetHMD();
-            
-            // 重置编号计数器
-            if (m_IsEnabled)
+            lock (m_LifecycleLock)
             {
-                pointCounter = 0;
-                // 重置绘制点计数
-                if (m_PointDraw != null)
+                // Stop events contain the experiment directory, NOT the CSV.
+                // Keep the old path immutable while draining, including when a
+                // repeated Start immediately replaces the current session.
+                StopSaveThread();
+                if (args.IsEnabled && !m_Destroyed)
                 {
-                    m_PointDraw.ResetPointsCount();
-                }
-                
-                // 如果之前未启用，现在启用，启动写入线程
-                if (!previousEnabled)
-                {
-                    StartSaveThread();
-                }
-            }
-            else
-            {
-                // 如果之前启用，现在禁用，停止写入线程
-                if (previousEnabled)
-                {
-                    StopSaveThread();
-                }
-            }
-            
-            m_SaveFilePath = args.SavePath;
-            Debug.Log($"GazeDataSaver: {m_IsEnabled}, {m_SaveFilePath}");
-        }
-
-        /// <summary>
-        /// 启动写入线程
-        /// </summary>
-        private void StartSaveThread()
-        {
-            if (m_SaveThread != null && m_SaveThread.IsAlive) return;
-            
-            m_IsRunning = true;
-            m_SaveThread = new Thread(SaveThreadLoop)
-            {
-                IsBackground = true,
-                Name = "GazeDataSaveThread"
-            };
-            m_SaveThread.Start();
-            Debug.Log("GazeDataSaver: 写入线程已启动");
-        }
-
-        /// <summary>
-        /// 停止写入线程
-        /// </summary>
-        private void StopSaveThread()
-        {
-            if (m_SaveThread == null || !m_SaveThread.IsAlive) return;
-            
-            m_IsRunning = false;
-            m_DataEvent.Set(); // 唤醒线程
-            m_SaveThread.Join(1000); // 等待最多1秒
-            Debug.Log("GazeDataSaver: 写入线程已停止");
-        }
-
-        /// <summary>
-        /// 写入线程循环
-        /// </summary>
-        private void SaveThreadLoop()
-        {
-            while (m_IsRunning)
-            {
-                // 等待数据
-                m_DataEvent.WaitOne();
-                
-                // 处理队列中的所有数据
-                while (m_IsRunning)
-                {
-                    string lineToWrite = null;
-                    
-                    lock (m_QueueLock)
-                    {
-                        if (m_DataQueue.Count > 0)
-                        {
-                            lineToWrite = m_DataQueue.Dequeue();
-                        }
-                    }
-                    
-                    if (lineToWrite == null)
-                    {
-                        break; // 队列已空
-                    }
-                    
-                    // 写入文件
-                    try
-                    {
-                        WriteLastLine(m_SaveFilePath, lineToWrite);
-                    }
-                    catch (System.Exception ex)
-                    {
-                        Debug.LogError($"GazeDataSaver: 写入文件失败 - {ex}");
-                    }
+                    StartSaveThread(args.SavePath);
+                    if (IsRecording && m_PointDraw != null)
+                        m_PointDraw.ResetPointsCount();
                 }
             }
         }
 
-        #endregion
-
-        #region 接收与解析数据
-
-        public void OnRecieved(GazeNetData gazePoint, Vector3? leftEyeGazePos, Vector3? rightEyeGazePos, Vector3? doubleEyesGazePos)
+        private void StartSaveThread(string path)
         {
-            if (!m_IsEnabled) return;
-            var message = new StringBuilder();
-            // 格式化的时间戳：年-月-日 时:分:秒
-            // var time = new System.DateTime(timeStamp);
-            // TODO 临时 头显传送过程的时间戳有问题，先用管理端本地的时间戳代替
-            var time = System.DateTime.Now;
-
-            // 点编号
-            message.Append(pointCounter.ToString());
-            message.Append(',');
-
-            // 日期
-            message.Append(time.ToString("yyyy-MM-dd"));
-            // 时间
-            message.Append(',');
-            message.Append('\'');
-            message.Append(time.ToString("HH:mm:ss.fff"));
-            // 双眼
-            message.Append(',');
-            message.Append(Vec3ToString(doubleEyesGazePos));
-            // 左眼
-            message.Append(',');
-            message.Append(Vec3ToString(leftEyeGazePos));
-            // 右眼
-            message.Append(',');
-            message.Append(Vec3ToString(rightEyeGazePos));
-            // 头显位置
-            message.Append(',');
-            message.Append(Vec3ToString(m_HMDPos));
-            // 头显朝向
-            message.Append(',');
-            message.Append(Vec3ToString(m_HMDRotation));
-
-            // eyePoseReadTimeQuestUnixMs is captured on Quest immediately after
-            // GetEyeGazesState. It is the closest observable managed-code read
-            // instant in SDK v72, not the physical eye-camera capture instant.
-            UDPClockSync.ClockSyncSnapshot sync = UDPClockSync.GetSnapshot();
-            bool readTimeValid = gazePoint.eyePoseTimingValid
-                && IsPositiveFinite(gazePoint.eyePoseReadTimeQuestUnixMs);
-            double readTimePcUnixMs = readTimeValid && sync.IsReady
-                ? gazePoint.eyePoseReadTimeQuestUnixMs - sync.ClockDiff
-                : double.NaN;
-            bool eyePoseTimeValid = gazePoint.eyePoseTimingValid
-                && IsPositiveFinite(gazePoint.eyePoseTimeQuestUnixMs);
-            double eyePoseTimePcUnixMs = eyePoseTimeValid && sync.IsReady
-                ? gazePoint.eyePoseTimeQuestUnixMs - sync.ClockDiff
-                : double.NaN;
-            bool udpSendTimeValid = gazePoint.timeStamp > 0;
-            double udpSendTimePcUnixMs = udpSendTimeValid && sync.IsReady
-                ? gazePoint.timeStamp - sync.ClockDiff
-                : double.NaN;
-
-            message.Append(',');
-            AppendOptionalDouble(message, gazePoint.eyePoseReadTimeQuestUnixMs, readTimeValid, "F3");
-            message.Append(',');
-            AppendOptionalDouble(message, readTimePcUnixMs, readTimeValid && sync.IsReady, "F3");
-            message.Append(',');
-            AppendOptionalDouble(message, gazePoint.eyePoseReadTimeOvrSeconds, gazePoint.eyePoseTimingValid, "F9");
-            message.Append(',');
-            AppendOptionalDouble(message, gazePoint.eyePoseTimeOvrSeconds, gazePoint.eyePoseTimingValid, "F9");
-            message.Append(',');
-            AppendOptionalDouble(message, gazePoint.eyePoseTimeQuestUnixMs, eyePoseTimeValid, "F3");
-            message.Append(',');
-            AppendOptionalDouble(message, eyePoseTimePcUnixMs, eyePoseTimeValid && sync.IsReady, "F3");
-            message.Append(',');
-            AppendOptionalDouble(message, gazePoint.eyePoseTimeOffsetFromReadMs, gazePoint.eyePoseTimingValid, "F3");
-            message.Append(',').Append(gazePoint.eyePoseUnityFrame);
-            message.Append(',').Append(gazePoint.eyePoseTimingValid ? "true" : "false");
-            message.Append(',');
-            AppendOptionalDouble(message, gazePoint.timeStamp, udpSendTimeValid, "F3");
-            message.Append(',');
-            AppendOptionalDouble(message, udpSendTimePcUnixMs, udpSendTimeValid && sync.IsReady, "F3");
-            message.Append(',').Append(sync.IsReady ? "true" : "false");
-            message.Append(',').Append(sync.State ?? string.Empty);
-            message.Append(',');
-            AppendOptionalDouble(message, sync.ClockDiff, IsFinite(sync.ClockDiff), "F3");
-            message.Append(',');
-            AppendOptionalDouble(message, sync.RoundTripTimeMs, sync.RoundTripTimeMs >= 0d, "F3");
-            message.Append(',');
-            AppendOptionalDouble(message, sync.AgeMs, sync.AgeMs >= 0d, "F1");
-            message.Append(',');
-            AppendOptionalDouble(message, sync.OffsetUncertaintyMs, sync.OffsetUncertaintyMs >= 0d, "F3");
-            message.Append(',').Append(sync.SampleCount);
-            
-            // 将数据放入队列，由单独线程写入文件
-            string lineToWrite = message.ToString();
+            var session = new RecordingSession(path);
             lock (m_QueueLock)
             {
-                m_DataQueue.Enqueue(lineToWrite);
+                Volatile.Write(ref m_Session, session);
+                m_HMDPos = null;
+                m_HMDRotation = null;
             }
-            m_DataEvent.Set(); // 唤醒写入线程
-
-            //增加计数器
-            pointCounter++;
+            try
+            {
+                // Create and flush even an empty session before Start returns,
+                // so the manifest can discover it. Input remains closed until
+                // the path, header and worker have all been initialized.
+                var stream = new FileStream(path, FileMode.Append, FileAccess.Write,
+                    FileShare.Read, FileBufferSize);
+                try
+                {
+                    session.Writer = new StreamWriter(stream, new UTF8Encoding(false), FileBufferSize);
+                }
+                catch
+                {
+                    stream.Dispose();
+                    throw;
+                }
+                if (stream.Length == 0L) session.Writer.WriteLine(HeaderLine);
+                session.Writer.Flush();
+                session.Worker = new Thread(() => SaveThreadLoop(session))
+                {
+                    IsBackground = true,
+                    Name = "GazeDataSaveThread"
+                };
+                session.Worker.Start();
+                lock (m_QueueLock) session.Accepting = !session.StopRequested;
+            }
+            catch (Exception ex)
+            {
+                lock (m_QueueLock)
+                {
+                    session.Accepting = false;
+                    session.StopRequested = true;
+                    session.Error = "无法开始 EyesTracking 录制: " + ex.Message;
+                    session.Worker = null;
+                }
+                try { session.Writer?.Dispose(); }
+                catch (Exception closeException)
+                {
+                    lock (m_QueueLock) session.Error += "; 关闭文件失败: " + closeException.Message;
+                }
+                session.Writer = null;
+                StopSaveThread();
+                return;
+            }
+            UnityEngine.Debug.Log($"GazeDataSaver: 录制已开始, {session.Path}");
         }
 
-        /// <summary>
-        /// Vector3转字符串
-        /// </summary>
-        private string Vec3ToString(Vector3? pos)
+        private void StopSaveThread()
         {
-            if (pos == null)
+            lock (m_LifecycleLock)
             {
-                return "--,--,--";
-            }
-            else
-            {
-                return $"{pos.Value.x},{pos.Value.y},{pos.Value.z}";
+                RecordingSession session;
+                lock (m_QueueLock)
+                {
+                    session = m_Session;
+                    if (session == null || session.Stopped) return;
+                    session.Accepting = false;
+                    session.StopRequested = true;
+                    // Signal inside the admission lock: callbacks cannot signal
+                    // a disposed event after Stop has closed the session.
+                    session.Available.Set();
+                }
+                // Keep the synchronous Stop contract. Slow disks can delay Stop;
+                // never claim completion after an arbitrary join timeout.
+                if (session.Worker != null && session.Worker.IsAlive)
+                    session.Worker.Join();
+                lock (m_QueueLock)
+                {
+                    session.Stopped = true;
+                    m_HMDPos = null;
+                    m_HMDRotation = null;
+                }
+                session.Available.Dispose();
+                if (session.Error == null && session.Accepted == session.Written &&
+                    session.Written == session.Flushed)
+                {
+                    UnityEngine.Debug.Log($"GazeDataSaver: 录制已保存, rows={session.Flushed}, {session.Path}");
+                }
+                else
+                {
+                    UnityEngine.Debug.LogError(
+                        $"GazeDataSaver: 录制不完整, accepted={session.Accepted}, " +
+                        $"written={session.Written}, flushed={session.Flushed}, " +
+                        $"rejected={session.Rejected}, {session.Path}; {session.Error}");
+                }
             }
         }
 
-        private static void AppendOptionalDouble(
-            StringBuilder builder,
-            double value,
-            bool isValid,
-            string format)
+        private void SaveThreadLoop(RecordingSession session)
         {
+            var message = new StringBuilder(1024);
+            var flushWatch = Stopwatch.StartNew();
+            try
+            {
+                while (true)
+                {
+                    PendingRow row = default;
+                    bool hasRow;
+                    bool shouldStop;
+                    lock (m_QueueLock)
+                    {
+                        hasRow = session.Rows.Count > 0;
+                        if (hasRow) row = session.Rows.Dequeue();
+                        shouldStop = !hasRow && session.StopRequested;
+                    }
+                    if (shouldStop) break;
+                    if (hasRow)
+                    {
+                        FormatRow(message, row);
+                        session.Writer.WriteLine(message.ToString());
+                        lock (m_QueueLock) session.Written++;
+                    }
+                    if (flushWatch.ElapsedMilliseconds >= FlushIntervalMs)
+                    {
+                        FlushSession(session);
+                        flushWatch.Restart();
+                    }
+                    if (!hasRow) session.Available.WaitOne(FlushIntervalMs);
+                }
+                FlushSession(session);
+            }
+            catch (Exception ex)
+            {
+                ReportWriteFailure(session, ex);
+            }
+            finally
+            {
+                try { session.Writer?.Dispose(); }
+                catch (Exception ex) { ReportWriteFailure(session, ex); }
+                session.Writer = null;
+            }
+        }
+
+        private void FlushSession(RecordingSession session)
+        {
+            session.Writer.Flush();
+            lock (m_QueueLock) session.Flushed = session.Written;
+        }
+
+        private void ReportWriteFailure(RecordingSession session, Exception exception)
+        {
+            bool firstError;
+            lock (m_QueueLock)
+            {
+                firstError = session.Error == null;
+                if (firstError) session.Error = "EyesTracking 写入失败: " + exception.Message;
+                session.Accepting = false;
+                session.StopRequested = true;
+                // Failure is observable via Error and the accepted/written/
+                // flushed discrepancy; do not silently pretend this tail saved.
+                session.Rows.Clear();
+            }
+            if (firstError)
+                UnityEngine.Debug.LogError($"GazeDataSaver: {session.Error}; 录制已停止接收新数据。");
+        }
+
+        public void OnRecieved(GazeNetData gazePoint, Vector3? leftEyeGazePos,
+            Vector3? rightEyeGazePos, Vector3? doubleEyesGazePos)
+        {
+            // A callback which entered during the old session cannot append to a
+            // newer session after waiting for the lock across Stop/Start.
+            RecordingSession session = Volatile.Read(ref m_Session);
+            if (session == null || gazePoint == null) return;
+            bool overflowed = false;
+            lock (m_QueueLock)
+            {
+                if (!ReferenceEquals(session, m_Session) || !session.Accepting) return;
+                if (session.Rows.Count >= MaximumQueuedRows)
+                {
+                    // Bound memory without blocking the shared UDP processor.
+                    // Stop explicitly rather than silently decimating samples;
+                    // rows already accepted are still drained by the worker.
+                    session.Rejected++;
+                    session.Accepting = false;
+                    session.StopRequested = true;
+                    session.Error = "EyesTracking 写入队列已满，录制已停止接收新数据。";
+                    overflowed = true;
+                }
+                else
+                {
+                    session.Rows.Enqueue(new PendingRow
+                    {
+                        Index = session.Accepted,
+                        ReceivedLocalTime = DateTime.Now,
+                        Left = leftEyeGazePos,
+                        Right = rightEyeGazePos,
+                        Combined = doubleEyesGazePos,
+                        HmdPosition = m_HMDPos,
+                        HmdRotation = m_HMDRotation,
+                        ReadTimeQuestUnixMs = gazePoint.eyePoseReadTimeQuestUnixMs,
+                        ReadTimeOvrSeconds = gazePoint.eyePoseReadTimeOvrSeconds,
+                        PoseTimeOvrSeconds = gazePoint.eyePoseTimeOvrSeconds,
+                        PoseTimeQuestUnixMs = gazePoint.eyePoseTimeQuestUnixMs,
+                        PoseTimeOffsetFromReadMs = gazePoint.eyePoseTimeOffsetFromReadMs,
+                        UnityFrame = gazePoint.eyePoseUnityFrame,
+                        TimingValid = gazePoint.eyePoseTimingValid,
+                        SendTimeQuestUnixMs = gazePoint.timeStamp,
+                        Sync = UDPClockSync.GetSnapshot()
+                    });
+                    session.Accepted++;
+                }
+                session.Available.Set();
+            }
+            if (overflowed) UnityEngine.Debug.LogError($"GazeDataSaver: {session.Error}");
+        }
+
+        private static void FormatRow(StringBuilder message, PendingRow row)
+        {
+            message.Clear();
+            message.Append(row.Index.ToString(CultureInfo.InvariantCulture));
+            message.Append(',').Append(row.ReceivedLocalTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            message.Append(",'" ).Append(row.ReceivedLocalTime.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture));
+            AppendVector(message, row.Combined);
+            AppendVector(message, row.Left);
+            AppendVector(message, row.Right);
+            AppendVector(message, row.HmdPosition);
+            AppendVector(message, row.HmdRotation);
+
+            // Same legacy mapping math and formatting precision. Use the sync
+            // state captured at receipt, not the state at later disk-write time.
+            UDPClockSync.ClockSyncSnapshot sync = row.Sync;
+            bool readTimeValid = row.TimingValid && IsPositiveFinite(row.ReadTimeQuestUnixMs);
+            double readTimePcUnixMs = readTimeValid && sync.IsReady
+                ? row.ReadTimeQuestUnixMs - sync.ClockDiff : double.NaN;
+            bool poseTimeValid = row.TimingValid && IsPositiveFinite(row.PoseTimeQuestUnixMs);
+            double poseTimePcUnixMs = poseTimeValid && sync.IsReady
+                ? row.PoseTimeQuestUnixMs - sync.ClockDiff : double.NaN;
+            bool sendTimeValid = row.SendTimeQuestUnixMs > 0;
+            double sendTimePcUnixMs = sendTimeValid && sync.IsReady
+                ? row.SendTimeQuestUnixMs - sync.ClockDiff : double.NaN;
+
+            AppendOptionalColumn(message, row.ReadTimeQuestUnixMs, readTimeValid, "F3");
+            AppendOptionalColumn(message, readTimePcUnixMs, readTimeValid && sync.IsReady, "F3");
+            AppendOptionalColumn(message, row.ReadTimeOvrSeconds, row.TimingValid, "F9");
+            AppendOptionalColumn(message, row.PoseTimeOvrSeconds, row.TimingValid, "F9");
+            AppendOptionalColumn(message, row.PoseTimeQuestUnixMs, poseTimeValid, "F3");
+            AppendOptionalColumn(message, poseTimePcUnixMs, poseTimeValid && sync.IsReady, "F3");
+            AppendOptionalColumn(message, row.PoseTimeOffsetFromReadMs, row.TimingValid, "F3");
+            message.Append(',').Append(row.UnityFrame);
+            message.Append(',').Append(row.TimingValid ? "true" : "false");
+            AppendOptionalColumn(message, row.SendTimeQuestUnixMs, sendTimeValid, "F3");
+            AppendOptionalColumn(message, sendTimePcUnixMs, sendTimeValid && sync.IsReady, "F3");
+            message.Append(',').Append(sync.IsReady ? "true" : "false");
+            message.Append(',').Append(sync.State ?? string.Empty);
+            AppendOptionalColumn(message, sync.ClockDiff, IsFinite(sync.ClockDiff), "F3");
+            AppendOptionalColumn(message, sync.RoundTripTimeMs, sync.RoundTripTimeMs >= 0d, "F3");
+            AppendOptionalColumn(message, sync.AgeMs, sync.AgeMs >= 0d, "F1");
+            AppendOptionalColumn(message, sync.OffsetUncertaintyMs, sync.OffsetUncertaintyMs >= 0d, "F3");
+            message.Append(',').Append(sync.SampleCount);
+        }
+
+        private static void AppendVector(StringBuilder message, Vector3? value)
+        {
+            message.Append(',');
+            if (!value.HasValue)
+            {
+                message.Append("--,--,--");
+                return;
+            }
+            // Keep the same geometry/precision, avoiding malformed columns on a
+            // PC with a decimal-comma locale.
+            message.Append(value.Value.x.ToString(CultureInfo.InvariantCulture)).Append(',');
+            message.Append(value.Value.y.ToString(CultureInfo.InvariantCulture)).Append(',');
+            message.Append(value.Value.z.ToString(CultureInfo.InvariantCulture));
+        }
+
+        private static void AppendOptionalColumn(StringBuilder builder, double value,
+            bool isValid, string format)
+        {
+            builder.Append(',');
             if (isValid && IsFinite(value))
-            {
                 builder.Append(value.ToString(format, CultureInfo.InvariantCulture));
-            }
         }
-
         private static bool IsPositiveFinite(double value)
         {
             return value > 0d && IsFinite(value);
         }
-
         private static bool IsFinite(double value)
         {
             return !double.IsNaN(value) && !double.IsInfinity(value);
         }
 
-        #endregion
-
-        #region 头显方位数据
-
-        /// <summary>
-        /// 头显位置
-        /// </summary>
-        private Vector3? m_HMDPos;
-
-        /// <summary>
-        /// 头显朝向
-        /// </summary>
-        private Vector3? m_HMDRotation;
-
-        /// <summary>
-        /// 更新头显位置
-        /// </summary>
-        /// <param name="pos"></param>
-        /// <param name="rotation"></param>
         private void UpdateHMD(Vector3 pos, Vector3 rotation)
         {
-            if (!m_IsEnabled) return;
-            //
-            m_HMDPos = pos;
-            m_HMDRotation = rotation;
+            lock (m_QueueLock)
+            {
+                if (m_Session == null || !m_Session.Accepting) return;
+                m_HMDPos = pos;
+                m_HMDRotation = rotation;
+            }
         }
-
         private void OnUpdateHMDInfo(object sender, GameEventArgs e)
         {
             var args = e as UpdateHMDInfoEventArgs;
-            if (args == null)
-            {
-                return;
-            }
-            UpdateHMD(args.Position, args.Rotation);
+            if (args != null) UpdateHMD(args.Position, args.Rotation);
         }
-
-        /// <summary>
-        /// 重置头显数据
-        /// </summary>
         private void ResetHMD()
         {
-            m_HMDPos = null;
-            m_HMDRotation = null;
+            lock (m_QueueLock)
+            {
+                m_HMDPos = null;
+                m_HMDRotation = null;
+            }
         }
-
-        #endregion
-
-        #region U3D
-
-        private void Awake()
-        {
-            m_PointDraw = FindObjectOfType<PointDraw>();
-        }
-
+        private void Awake() { m_PointDraw = FindObjectOfType<PointDraw>(); }
         private void OnEnable()
         {
-            // 订阅眼动数据保存事件
             GameModule.Event.Subscribe(GazeSavedEventArgs.EventId, OnConfigured);
-            // 订阅头显位置更新事件
             GameModule.Event.Subscribe(UpdateHMDInfoEventArgs.EventId, OnUpdateHMDInfo);
         }
-
         private void OnDisable()
         {
-            // 取消订阅眼动数据保存事件
             GameModule.Event.Unsubscribe(GazeSavedEventArgs.EventId, OnConfigured);
-            // 取消订阅头显位置更新事件
             GameModule.Event.Unsubscribe(UpdateHMDInfoEventArgs.EventId, OnUpdateHMDInfo);
-            // 停止写入线程
             StopSaveThread();
         }
-
         private void OnDestroy()
         {
-            // 停止写入线程
-            StopSaveThread();
-            // 释放事件资源
-            m_DataEvent?.Dispose();
+            lock (m_LifecycleLock)
+            {
+                m_Destroyed = true;
+                StopSaveThread();
+            }
         }
-
-        #endregion
-
-        #region 写入数据
 
         /// <summary>
-        /// 保存文件的路径
+        /// Legacy helper retained for callers/tests. Runtime recording uses one
+        /// buffered writer instead of reopening the file for every row.
         /// </summary>
-        private string m_SaveFilePath;
-
         public static void WriteLastLine(string filePath, string content)
         {
-            string headerLine =
-                "编号,日期,时间,额中x,y,z,左眼x,y,z,右眼x,y,z,头显位置x,y,z,头显朝向x,y,z," +
-                "眼动API读取时刻-Quest本地Unix(ms),眼动API读取时刻-PC时钟域(ms)," +
-                "眼动API读取时刻-OVR单调时钟(s),眼动姿态表达时刻-OVR单调时钟(s)," +
-                "眼动姿态表达时刻-Quest本地估算(ms),眼动姿态表达时刻-PC时钟域估算(ms)," +
-                "眼动姿态表达相对API读取(ms),QuestUnity帧,眼动时间有效," +
-                "UDP发送时刻-Quest本地Unix(ms),UDP发送时刻-PC时钟域(ms)," +
-                "时钟同步有效,时钟同步状态,时钟偏移VR减PC(ms),同步RTT(ms)," +
-                "同步年龄(ms),偏移不确定度上界(ms),同步样本数";
-
             if (!File.Exists(filePath))
-            {
-                File.WriteAllText(filePath, headerLine + System.Environment.NewLine);
-            }
-
-            File.AppendAllText(filePath, content + System.Environment.NewLine);
+                File.WriteAllText(filePath, HeaderLine + Environment.NewLine);
+            File.AppendAllText(filePath, content + Environment.NewLine);
         }
-
-        #endregion
     }
-
 }
-

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <NoWarn>$(NoWarn);CS0649;SYSLIB0006</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Assets/GameScripts/Runtime/OVR/Gaze/GazeDataSaver.cs" Link="Production/GazeDataSaver.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/OVR/Gaze/GazeDataReceiver.cs" Link="Production/GazeDataReceiver.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/OVR/Gaze/GazeDataSender.cs" Link="Production/QuestGazeDataSender.cs" />
+    <Compile Include="../../Packages/MetaQuestPro/EyeGaze/UDP/UDP.cs" Link="Production/UDP.cs" />
+    <Compile Include="../../Packages/MetaQuestPro/EyeGaze/UDP/GazeDataSender.cs" Link="Production/LegacyGazeDtoAndPackageSender.cs" />
+    <Compile Include="../../Packages/MetaQuestPro/EyeGaze/UDP/ITimestampProvider.cs" Link="Production/ITimestampProvider.cs" />
+  </ItemGroup>
+</Project>

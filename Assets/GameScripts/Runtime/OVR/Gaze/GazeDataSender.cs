@@ -290,7 +290,9 @@ namespace GameLogic
                         m_JsonBuilder.Append($"\"isLeftEyeValid\":{(isLeftValid ? trueStr : falseStr)},");
                         if (isLeftValid)
                         {
-                            m_JsonBuilder.Append($"\"leftEyeGazePos\":\"{leftEye.Value.x:F3},{leftEye.Value.y:F3},{leftEye.Value.z:F3}\",");
+                            m_JsonBuilder.AppendFormat(CultureInfo.InvariantCulture,
+                                "\"leftEyeGazePos\":\"{0:F3},{1:F3},{2:F3}\",",
+                                leftEye.Value.x, leftEye.Value.y, leftEye.Value.z);
                         }
                         else
                         {
@@ -301,7 +303,9 @@ namespace GameLogic
                         m_JsonBuilder.Append($"\"isRightEyeValid\":{(isRightValid ? trueStr : falseStr)},");
                         if (isRightValid)
                         {
-                            m_JsonBuilder.Append($"\"rightEyeGazePos\":\"{rightEye.Value.x:F3},{rightEye.Value.y:F3},{rightEye.Value.z:F3}\",");
+                            m_JsonBuilder.AppendFormat(CultureInfo.InvariantCulture,
+                                "\"rightEyeGazePos\":\"{0:F3},{1:F3},{2:F3}\",",
+                                rightEye.Value.x, rightEye.Value.y, rightEye.Value.z);
                         }
                         else
                         {
@@ -312,7 +316,9 @@ namespace GameLogic
                         m_JsonBuilder.Append($"\"isDoubleEyesValid\":{(isDoubleValid ? trueStr : falseStr)},");
                         if (isDoubleValid)
                         {
-                            m_JsonBuilder.Append($"\"doubleEyesGazePos\":\"{doubleEye.Value.x:F3},{doubleEye.Value.y:F3},{doubleEye.Value.z:F3}\",");
+                            m_JsonBuilder.AppendFormat(CultureInfo.InvariantCulture,
+                                "\"doubleEyesGazePos\":\"{0:F3},{1:F3},{2:F3}\",",
+                                doubleEye.Value.x, doubleEye.Value.y, doubleEye.Value.z);
                         }
                         else
                         {

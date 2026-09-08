@@ -3,6 +3,7 @@ using UnityEngine;
 using UnityEngine.Events;
 using GameMain;
 using UnityGameFramework.Runtime;
+using System.Globalization;
 
 namespace GameLogic
 {
@@ -161,6 +162,7 @@ namespace GameLogic
                         Debug.LogWarning($"数据:{msg}Json解析异常:{e}");
                         return;
                     }
+                    if (data == null) return;
                     m_eyeTrackingSequence = data.sequence;
 #if DEBUG_GAZE_RECEIVER
                     Log.Debug($"Receive gaze point:[{data.timeStamp}]{data.leftEyeGazePos},{data.rightEyeGazePos},{data.doubleEyesGazePos}");
@@ -220,23 +222,42 @@ namespace GameLogic
         /// <returns></returns>
         private Vector3? GetGazePoint(bool isValid, string gazePos)
         {
-            if (isValid)
+            if (isValid && TryParseVector3(gazePos, out Vector3 point))
             {
-                return Vector3FromString(gazePos);
+                return point;
             }
-            else
-            {
-                return null;
-            }
+            return null;
         }
 
-        // data.vector3是string类型，通过Vector3.ToString()转换的，需要转换回Vector3
-        private Vector3 Vector3FromString(string vector3)
+        /// <summary>
+        /// The wire format uses invariant decimal points and comma-separated
+        /// coordinates. Reject malformed/non-finite points without aborting the
+        /// receive callback, or changing the legacy point geometry/units.
+        /// </summary>
+        public static bool TryParseVector3(string vector3, out Vector3 point)
         {
-            // 去除括号
-            vector3 = vector3.Trim('(', ')');
-            string[] vector3Array = vector3.Split(',');
-            return new Vector3(float.Parse(vector3Array[0]), float.Parse(vector3Array[1]), float.Parse(vector3Array[2]));
+            point = default(Vector3);
+            if (string.IsNullOrWhiteSpace(vector3)) return false;
+
+            string value = vector3.Trim();
+            if (value.StartsWith("(", System.StringComparison.Ordinal)
+                || value.EndsWith(")", System.StringComparison.Ordinal))
+            {
+                if (!value.StartsWith("(", System.StringComparison.Ordinal)
+                    || !value.EndsWith(")", System.StringComparison.Ordinal)) return false;
+                value = value.Substring(1, value.Length - 2);
+            }
+            string[] parts = value.Split(',');
+            if (parts.Length != 3
+                || !float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
+                || !float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float y)
+                || !float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float z)
+                || float.IsNaN(x) || float.IsInfinity(x)
+                || float.IsNaN(y) || float.IsInfinity(y)
+                || float.IsNaN(z) || float.IsInfinity(z)) return false;
+
+            point = new Vector3(x, y, z);
+            return true;
         }
 
     }
