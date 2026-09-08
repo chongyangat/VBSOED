@@ -22,8 +22,8 @@ Coverage:
 - `de-DE` culture, invariant decimal/exponent vectors, non-finite or malformed vectors, preservation of other valid eyes.
 - Actual Quest sender JSON under `en-US` and `de-DE`, preserving F3 precision, legacy keys, sequence and send-time field, with and without the optional geometry extension.
 - Concurrent loopback string/byte UDP sends, including payloads larger than 1024 bytes; check the production receive-buffer size.
-- Read-only Git-object guards for native DLL, native wrapper, online metrics, original SDK/display-eye acquisition, four-timestamp synchronization and both output entry points versus `682ceb17`; the legacy package sender body and original DTO field names/types/order are preserved, allowing only the added `eyeGeometryV1` string.
-- Scene-source guard: only the UDP event invokes the saver; the Unity Update event and legacy analysis remain.
+- Read-only Git-object guards for the retained native DLL, native wrapper, legacy metrics implementation, original SDK/display-eye acquisition and four-timestamp synchronization versus `682ceb17`; the legacy package sender body and original DTO field names/types/order are preserved, allowing only the added `eyeGeometryV1` string.
+- Scene-source guard: only the UDP event invokes the saver; the Unity Update event remains serialized. Collection does not register `EyesTrackingMetricsSystem` or construct/start/stop a derived Gaze output, while the raw Eyes start/stop, other registered systems, actual-file manifest reconciliation and legacy Gaze import/event contract remain.
 - Fixed 170-byte/base64 v1 geometry codec: float/double bit-exact round trips (including negative zero/subnormal values), exact length, version handling and malformed/inconsistent-data rejection.
 - New CSV columns distinguish true unshifted hit, raycast miss, invalid SDK read, missing old-peer extension, malformed extension and unsupported version. Legacy display-offset points are untouched. Queued extension snapshots survive later DTO mutation.
 - Capture-session/sequence annotations (`New`, `Repeat`, `OutOfOrder`, wraparound) retain every accepted packet row.
@@ -37,3 +37,18 @@ The expanded suite has 26 test cases: the original 16 boundary/compatibility che
 Temporary test recordings are created under a unique `VBSOED-LegacyEyeSmoke-*` OS temp directory and removed on completion. These are synthetic host tests, **not** Unity/Quest runtime tests, sensor accuracy/completeness/capture-time validation, DLL algorithm validation, real network packet-loss tests or a performance benchmark. The UDP loopback test exercises the actual send methods but does not start the unchanged Unity UDP receive-thread lifecycle.
 
 `Tools/RawEyeRecordingSmoke` and its pre-existing build artifacts are not used or modified.
+
+## Collector / researcher boundary
+
+The PC collector now starts only the raw `EyesTracking_*.csv` eye recorder.
+`EyesTrackingMetricsSystem`, its event contracts and the native DLL are retained
+without automatic registration. New collection sessions therefore do not create
+`GazeTracking_*.csv`; the research application's offline pipeline owns that
+derived output. Other recording modules and the Quest / Mirror / clock data flow
+are unchanged. The manifest still discovers files that actually exist, including
+legacy Gaze files; it does not declare a future derived file.
+
+To deliberately restore online analysis later, restore both the metrics system
+registration and its SchemeSys Gaze start/stop calls together. Restart the PC
+application (or stop and re-enter Unity Play mode) to apply the lifecycle change;
+changing source does not unregister an instance in an already-running session.

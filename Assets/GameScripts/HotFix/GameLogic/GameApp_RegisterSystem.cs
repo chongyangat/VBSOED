@@ -36,7 +36,9 @@ public partial class GameApp
     {
         AddLogicSys(MainLogicSystem.Instance);
 #if MANAGER_SERVER
-        AddLogicSys(EyesTrackingMetricsSystem.Instance);
+        // Collection records EyesTracking samples only. Keep the legacy metrics
+        // implementation available, but do not start its native analysis here.
+        // Gaze analysis is owned by the research application's offline pipeline.
         AddLogicSys(SchemeSys.Instance);
 #if GAZE_DATA_SIMULATOR
         // 初始化凝视点数据模拟器

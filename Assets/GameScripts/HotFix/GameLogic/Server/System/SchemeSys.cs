@@ -43,12 +43,11 @@ namespace GameLogic
 
             // 准备好保存路径
             var eyeTrackingFileFullPath = folderPath + "\\" + string.Format(GameMain.Constant.File.EyesTrackingFile, folderName);
-            var gazeTrackingFileFullPath = folderPath + "\\" + string.Format(GameBase.Constant.File.GazeTrackingFile, folderName);
 
             // 让眼动数据开始记录并保存
             GameModule.Event.FireNow(GazeSavedEventArgs.EventId, GazeSavedEventArgs.Create(true, eyeTrackingFileFullPath));
-            // 让凝视点数据开始记录并保存
-            GameEvent.EventMgr.GetInterface<IActorLogicEvent_EyesTracking>().SaveStart(gazeTrackingFileFullPath);
+            // GazeTracking is derived offline by the research application. The
+            // legacy metrics module remains available but is not registered here.
 
             // 构建试验方案文件
             BuildSchemeFile(folderPath, folderName);
@@ -63,10 +62,8 @@ namespace GameLogic
             Log.Info("SchemeSys: 停止保存试验方案文件: {0}", savePath);
             // 让眼动数据停止记录并保存
             GameModule.Event.FireNow(GazeSavedEventArgs.EventId, GazeSavedEventArgs.Create(false, savePath));
-            // 让凝视点数据停止记录并保存
-            GameEvent.EventMgr.GetInterface<IActorLogicEvent_EyesTracking>().SaveComplete(savePath);
 
-            // Eyes/Gaze stop synchronously closes their writers. Product and
+            // Eyes stop synchronously closes its writer. Product and
             // Quest have already been stopped by ManagerMainForm. Reconcile the
             // scheme from actual files instead of advertising predicted names.
             if (!string.IsNullOrEmpty(m_CurrentSchemeFolderPath))

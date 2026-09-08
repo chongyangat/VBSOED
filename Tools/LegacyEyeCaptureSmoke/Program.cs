@@ -54,7 +54,7 @@ internal static partial class Program
             (nameof(WriterFailureIsExplicitAndNextSessionCanRecover), WriterFailureIsExplicitAndNextSessionCanRecover),
             (nameof(ConcurrentUdpSendsPreserveMessages), ConcurrentUdpSendsPreserveMessages),
             (nameof(LegacyAnalysisAndClockSourcesAreUnchanged), LegacyAnalysisAndClockSourcesAreUnchanged),
-            (nameof(LauncherSavesOnceAndSchemeKeepsBothOutputs), LauncherSavesOnceAndSchemeKeepsBothOutputs),
+            (nameof(LauncherSavesOnceAndCollectorKeepsOnlyRawEyeOutput), LauncherSavesOnceAndCollectorKeepsOnlyRawEyeOutput),
             (nameof(GeometryCodecRoundTripsExactFloatBits), GeometryCodecRoundTripsExactFloatBits),
             (nameof(GeometryCodecRejectsMalformedAndUnsupportedPayloads), GeometryCodecRejectsMalformedAndUnsupportedPayloads),
             (nameof(GeometryCsvSeparatesTrueHitFromLegacyDisplayPoint), GeometryCsvSeparatesTrueHitFromLegacyDisplayPoint),
@@ -520,9 +520,7 @@ internal static partial class Program
             "Assets/GameScripts/HotFix/GameLogic/Server/IndicatorsParams/Native/NativeFixationDataModule.cs",
             "Assets/GameScripts/HotFix/GameLogic/Server/System/EyesTracking/EyesTrackingMetricsSystem.cs",
             "Packages/MetaQuestPro/EyeGaze/GetazePoint/GetGazePoint.cs",
-            "Assets/GameScripts/Runtime/Network/TimeSync/UDPClockSync.cs",
-            "Assets/GameScripts/HotFix/GameLogic/Server/System/SchemeSys.cs",
-            "Assets/GameScripts/HotFix/GameLogic/GameApp_RegisterSystem.cs"
+            "Assets/GameScripts/Runtime/Network/TimeSync/UDPClockSync.cs"
         };
         foreach (string path in protectedPaths)
         {
@@ -546,7 +544,7 @@ internal static partial class Program
         Check(baselineFields.SequenceEqual(currentFields), "Original packet DTO field names/types/order are unchanged");
     }
 
-    private static void LauncherSavesOnceAndSchemeKeepsBothOutputs()
+    private static void LauncherSavesOnceAndCollectorKeepsOnlyRawEyeOutput()
     {
         string scene = File.ReadAllText(Path.Combine(RepositoryRoot, "Assets/Scenes/Launcher.unity"));
         int updateStart = scene.IndexOf("  OnReceivedGazePointInUpdate:", StringComparison.Ordinal);
@@ -562,10 +560,36 @@ internal static partial class Program
         foreach (string required in new[]
         {
             "GazeSavedEventArgs.Create(true, eyeTrackingFileFullPath)",
-            "SaveStart(gazeTrackingFileFullPath)",
             "GazeSavedEventArgs.Create(false, savePath)",
-            "SaveComplete(savePath)"
-        }) Check(scheme.Contains(required, StringComparison.Ordinal), "Preserve Eyes/Gaze recording entry: " + required);
+            "OnSchemeFolderCreated(folderPath)",
+            "RefreshSchemeDataFiles(m_CurrentSchemeFolderPath)"
+        }) Check(scheme.Contains(required, StringComparison.Ordinal), "Preserve raw recording and actual-file manifest entry: " + required);
+        Check(Regex.IsMatch(scheme, @"ExperimentSchemeDataFileCatalog\.ReconcileExisting\(\s*schemeData,\s*folderPath\s*\)"),
+            "Scheme metadata must discover actual files, not promise derived output.");
+        foreach (string forbidden in new[]
+        {
+            "gazeTrackingFileFullPath",
+            "GameBase.Constant.File.GazeTrackingFile",
+            "GetInterface<IActorLogicEvent_EyesTracking>().SaveStart",
+            "GetInterface<IActorLogicEvent_EyesTracking>().SaveComplete"
+        }) Check(!scheme.Contains(forbidden, StringComparison.Ordinal), "Collector cannot start or advertise derived Gaze output: " + forbidden);
+
+        string registration = File.ReadAllText(Path.Combine(RepositoryRoot, "Assets/GameScripts/HotFix/GameLogic/GameApp_RegisterSystem.cs"));
+        Check(!registration.Contains("AddLogicSys(EyesTrackingMetricsSystem.Instance)", StringComparison.Ordinal),
+            "Retained legacy metrics implementation must not be registered by the collector.");
+        foreach (string required in new[]
+        {
+            "AddLogicSys(MainLogicSystem.Instance)",
+            "AddLogicSys(SchemeSys.Instance)",
+            "AddLogicSys(TaskSystem.Instance)"
+        }) Check(registration.Contains(required, StringComparison.Ordinal), "Other system registration remains: " + required);
+
+        // Legacy imports and event contracts remain available for old recordings
+        // and a deliberate future re-enable; only collection-side startup changes.
+        Check(scheme.Contains("GetDataFileByType(\"GazeTracking\")", StringComparison.Ordinal),
+            "Existing Gaze recordings must remain discoverable.");
+        Check(File.Exists(Path.Combine(RepositoryRoot, "Assets/GameScripts/HotFix/GameLogic/Event/Gen/GroupLogic/IActorLogicEvent_EyesTracking_Gen.cs")),
+            "Retain the legacy eye-analysis event contract.");
     }
 
     private static GazeNetData Packet(int id) => new GazeNetData
