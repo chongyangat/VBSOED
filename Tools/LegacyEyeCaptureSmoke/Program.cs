@@ -63,6 +63,7 @@ internal static partial class Program
             (nameof(GeometryRecorderRefusesLegacyHeaderWithoutChangingFile), GeometryRecorderRefusesLegacyHeaderWithoutChangingFile),
             (nameof(GeometrySenderPayloadIsInvariantAndWithinBudget), GeometrySenderPayloadIsInvariantAndWithinBudget),
             (nameof(GeometryCaptureUsesSameSdkReadAndIndependentEyeRays), GeometryCaptureUsesSameSdkReadAndIndependentEyeRays),
+            (nameof(CalibrationHookCopiesEachScientificFrameIncludingInvalid), CalibrationHookCopiesEachScientificFrameIncludingInvalid),
             (nameof(GeometryLateUpdateCapturesMissAndInvalidFrames), GeometryLateUpdateCapturesMissAndInvalidFrames),
             (nameof(GeometryLowConfidenceAndInvalidEyeDoNotInventHits), GeometryLowConfidenceAndInvalidEyeDoNotInventHits)
         };

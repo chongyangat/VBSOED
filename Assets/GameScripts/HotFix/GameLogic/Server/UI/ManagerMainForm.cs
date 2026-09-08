@@ -30,6 +30,7 @@ namespace GameLogic
 
 #if MANAGER_SERVER
         private ManagerMocapAlignmentControlPanel m_MocapAlignmentControlPanel;
+        private ManagerEyeMotionCalibrationPanel m_EyeMotionCalibrationPanel;
 #endif
 
         private void OnReturnLastInSS()
@@ -215,6 +216,15 @@ namespace GameLogic
             // 开始录制
             if (isOn)
             {
+#if MANAGER_SERVER
+                if (EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning)
+                {
+                    Log.Warning("Finish or cancel Eye / Motion Calibration before starting formal recording.");
+                    m_RecordToggle.SetIsOnWithoutNotify(false);
+                    m_EyeMotionCalibrationPanel?.ShowRecordingBlocked();
+                    return;
+                }
+#endif
                 // Resolve a writable path. The old implementation disabled this
                 // toggle while the placeholder was visible, so clicks were silently
                 // ignored and no recording callback was ever invoked.
@@ -1191,6 +1201,17 @@ namespace GameLogic
             }
             m_MocapAlignmentControlPanel.Open(
                 m_RecordTime != null ? m_RecordTime.font : m_UserName.font);
+            if (m_EyeMotionCalibrationPanel == null)
+            {
+                m_EyeMotionCalibrationPanel = GetComponent<ManagerEyeMotionCalibrationPanel>();
+                if (m_EyeMotionCalibrationPanel == null)
+                    m_EyeMotionCalibrationPanel = gameObject.AddComponent<ManagerEyeMotionCalibrationPanel>();
+            }
+            m_EyeMotionCalibrationPanel.Open(
+                m_RecordTime != null ? m_RecordTime.font : m_UserName.font,
+                () => TryResolveSavePath(out string path) ? path : null,
+                () => (m_RecordToggle != null && m_RecordToggle.isOn) || m_HandStopPending
+                    || (m_HandRigidPoseWriter != null && m_HandRigidPoseWriter.IsRecording));
 #endif
             // 添加监听
             m_CollectButton.onClick.AddListener(OnEnterCollectMode);
@@ -1212,6 +1233,7 @@ namespace GameLogic
             base.OnClose(isShutdown, userData);
 #if MANAGER_SERVER
             m_MocapAlignmentControlPanel?.Close();
+            m_EyeMotionCalibrationPanel?.Close();
 #endif
             // 移除监听
             m_CollectButton.onClick.RemoveListener(OnEnterCollectMode);

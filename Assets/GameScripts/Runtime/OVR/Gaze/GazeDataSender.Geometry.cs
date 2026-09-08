@@ -6,6 +6,10 @@ namespace GameLogic
 {
     public partial class GazeDataSender
     {
+        // Main-thread, once per application eye read. Optional calibration
+        // subscribers copy values before the ordinary latest-value UDP buffer.
+        public static event Action<GazeDataSender, EyeGeometrySample, OVRCameraRig> ScientificSampleCaptured;
+        public OVRCameraRig ScientificRig => m_ScientificRig;
         [Header("Scientific eye geometry (append-only recording)")]
         [Tooltip("Explicit Quest rig binding. Never substitute the PC observer Camera.main.")]
         [SerializeField] private OVRCameraRig m_ScientificRig;
@@ -121,6 +125,7 @@ namespace GameLogic
                 }
             }
             m_LastConstructedGeometry = sample;
+            ScientificSampleCaptured?.Invoke(this, sample, m_ScientificRig);
             return sample;
         }
 
