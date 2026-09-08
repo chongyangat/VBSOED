@@ -10,6 +10,8 @@
     <Compile Include="../../Assets/GameScripts/Runtime/OVR/Gaze/GazeDataSaver.cs" Link="Production/GazeDataSaver.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/OVR/Gaze/GazeDataReceiver.cs" Link="Production/GazeDataReceiver.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/OVR/Gaze/GazeDataSender.cs" Link="Production/QuestGazeDataSender.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/OVR/Gaze/GazeDataSender.Geometry.cs" Link="Production/QuestEyeGeometryCapture.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/OVR/Gaze/EyeGeometrySample.cs" Link="Production/EyeGeometrySample.cs" />
     <Compile Include="../../Packages/MetaQuestPro/EyeGaze/UDP/UDP.cs" Link="Production/UDP.cs" />
     <Compile Include="../../Packages/MetaQuestPro/EyeGaze/UDP/GazeDataSender.cs" Link="Production/LegacyGazeDtoAndPackageSender.cs" />
     <Compile Include="../../Packages/MetaQuestPro/EyeGaze/UDP/ITimestampProvider.cs" Link="Production/ITimestampProvider.cs" />

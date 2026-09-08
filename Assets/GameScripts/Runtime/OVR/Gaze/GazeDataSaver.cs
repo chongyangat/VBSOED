@@ -14,7 +14,7 @@ using System.Diagnostics;
 namespace GameLogic
 {
     /// <summary>
-    /// Records the unchanged 36-column EyesTracking stream. The receive callback
+    /// Records the legacy 36-column prefix plus versioned scientific geometry. The receive callback
     /// snapshots values; one session-local worker formats and writes them.
     /// </summary>
     public class GazeDataSaver : MonoBehaviour
@@ -30,7 +30,7 @@ namespace GameLogic
             "眼动姿态表达相对API读取(ms),QuestUnity帧,眼动时间有效," +
             "UDP发送时刻-Quest本地Unix(ms),UDP发送时刻-PC时钟域(ms)," +
             "时钟同步有效,时钟同步状态,时钟偏移VR减PC(ms),同步RTT(ms)," +
-            "同步年龄(ms),偏移不确定度上界(ms),同步样本数";
+            "同步年龄(ms),偏移不确定度上界(ms),同步样本数," + EyeGeometryCodec.CsvHeader;
 
         // Lifecycle calls normally run on the Unity thread. Never join a worker
         // while holding m_QueueLock; callback admission and HMD use that one lock.
@@ -57,6 +57,9 @@ namespace GameLogic
             public long Flushed;
             public long Rejected;
             public string Error;
+            public bool HasGeometrySequence;
+            public long LastGeometrySession;
+            public uint LastGeometrySequence;
 
             public RecordingSession(string path) { Path = path; }
         }
@@ -81,6 +84,10 @@ namespace GameLogic
             public bool TimingValid;
             public long SendTimeQuestUnixMs;
             public UDPClockSync.ClockSyncSnapshot Sync;
+            public uint PacketSequence;
+            public EyeGeometrySample Geometry;
+            public EyeGeometryDecodeStatus GeometryStatus;
+            public string GeometrySampleStatus;
         }
 
         public bool IsRecording
@@ -143,8 +150,7 @@ namespace GameLogic
                 // Create and flush even an empty session before Start returns,
                 // so the manifest can discover it. Input remains closed until
                 // the path, header and worker have all been initialized.
-                var stream = new FileStream(path, FileMode.Append, FileAccess.Write,
-                    FileShare.Read, FileBufferSize);
+                var stream = OpenMatchingSchema(path);
                 try
                 {
                     session.Writer = new StreamWriter(stream, new UTF8Encoding(false), FileBufferSize);
@@ -228,7 +234,7 @@ namespace GameLogic
 
         private void SaveThreadLoop(RecordingSession session)
         {
-            var message = new StringBuilder(1024);
+            var message = new StringBuilder(2048);
             var flushWatch = Stopwatch.StartNew();
             try
             {
@@ -318,6 +324,9 @@ namespace GameLogic
                 }
                 else
                 {
+                    EyeGeometryDecodeStatus geometryStatus = EyeGeometryCodec.Decode(
+                        gazePoint.eyeGeometryV1, out EyeGeometrySample geometry);
+                    string sampleStatus = GeometrySampleStatus(session, geometry, geometryStatus);
                     session.Rows.Enqueue(new PendingRow
                     {
                         Index = session.Accepted,
@@ -335,7 +344,11 @@ namespace GameLogic
                         UnityFrame = gazePoint.eyePoseUnityFrame,
                         TimingValid = gazePoint.eyePoseTimingValid,
                         SendTimeQuestUnixMs = gazePoint.timeStamp,
-                        Sync = UDPClockSync.GetSnapshot()
+                        Sync = UDPClockSync.GetSnapshot(),
+                        PacketSequence = gazePoint.sequence,
+                        Geometry = geometry,
+                        GeometryStatus = geometryStatus,
+                        GeometrySampleStatus = sampleStatus
                     });
                     session.Accepted++;
                 }
@@ -387,6 +400,53 @@ namespace GameLogic
             AppendOptionalColumn(message, sync.AgeMs, sync.AgeMs >= 0d, "F1");
             AppendOptionalColumn(message, sync.OffsetUncertaintyMs, sync.OffsetUncertaintyMs >= 0d, "F3");
             message.Append(',').Append(sync.SampleCount);
+            EyeGeometryCodec.AppendCsv(message, row.Geometry, row.GeometryStatus,
+                row.PacketSequence, row.GeometrySampleStatus, sync.IsReady, sync.ClockDiff);
+        }
+
+        private static string GeometrySampleStatus(RecordingSession session,
+            EyeGeometrySample sample, EyeGeometryDecodeStatus status)
+        {
+            if (status != EyeGeometryDecodeStatus.Valid) return string.Empty;
+            if (session.HasGeometrySequence && session.LastGeometrySession == sample.Session)
+            {
+                if (sample.Sequence == session.LastGeometrySequence) return "Repeat";
+                // Modular comparison also handles uint sequence rollover. This is
+                // an application sample ID, never a sensor exposure/frame ID.
+                if (unchecked((int)(sample.Sequence - session.LastGeometrySequence)) < 0)
+                    return "OutOfOrder";
+            }
+            session.HasGeometrySequence = true;
+            session.LastGeometrySession = sample.Session;
+            session.LastGeometrySequence = sample.Sequence;
+            return "New";
+        }
+
+        private static FileStream OpenMatchingSchema(string path)
+        {
+            // Hold the exclusive writer access while checking AND appending.
+            // Never append 92 columns below an old 36-column header or rewrite
+            // an existing experiment to make its schema appear compatible.
+            var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite,
+                FileShare.Read, FileBufferSize);
+            try
+            {
+                if (stream.Length > 0)
+                {
+                    using (var reader = new StreamReader(stream, Encoding.UTF8, true, 1024, true))
+                    {
+                        if (!string.Equals(reader.ReadLine(), HeaderLine, StringComparison.Ordinal))
+                            throw new InvalidDataException("目标文件表头与当前 EyesTracking 格式不同，请使用新的录制文件路径；旧文件未修改。");
+                    }
+                    stream.Position = stream.Length - 1;
+                    int last = stream.ReadByte();
+                    if (last != '\n' && last != '\r')
+                        throw new InvalidDataException("目标 EyesTracking 文件末行不完整，请使用新的录制文件路径；旧文件未修改。");
+                }
+                stream.Position = stream.Length;
+                return stream;
+            }
+            catch { stream.Dispose(); throw; }
         }
 
         private static void AppendVector(StringBuilder message, Vector3? value)
@@ -469,9 +529,12 @@ namespace GameLogic
         /// </summary>
         public static void WriteLastLine(string filePath, string content)
         {
-            if (!File.Exists(filePath))
-                File.WriteAllText(filePath, HeaderLine + Environment.NewLine);
-            File.AppendAllText(filePath, content + Environment.NewLine);
+            using (var stream = OpenMatchingSchema(filePath))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(false), FileBufferSize))
+            {
+                if (stream.Length == 0) writer.WriteLine(HeaderLine);
+                writer.WriteLine(content);
+            }
         }
     }
 }

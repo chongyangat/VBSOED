@@ -12,7 +12,7 @@ namespace GameLogic
     /// <summary>
     /// 凝视点数据发送（TODO 临时：已直接修改）
     /// </summary>
-    public class GazeDataSender : MonoBehaviour
+    public partial class GazeDataSender : MonoBehaviour
     {
 
         /// <summary>
@@ -86,7 +86,10 @@ namespace GameLogic
         [SerializeField]
         private bool m_IsShowLog = false;
 
-        private readonly StringBuilder m_JsonBuilder = new StringBuilder(256);
+        private readonly StringBuilder m_JsonBuilder = new StringBuilder(1024);
+        private readonly byte[] m_GeometryWireBuffer = new byte[EyeGeometryCodec.PacketSize];
+        private EyeGeometrySample m_GeometrySample;
+        private bool m_HasGeometrySample;
 
         /// <summary>
         /// 上次发送时间（毫秒）
@@ -104,6 +107,7 @@ namespace GameLogic
 
         private void OnEnable()
         {
+            ResetScientificCapture();
             UDPManager.Instance.udp.receiveCallback += GetReceive;
             m_IsRunning = true;
             m_SendThread = new Thread(SendDataThread);
@@ -170,6 +174,11 @@ namespace GameLogic
                 ? (eyePoseTimeOvrSeconds - readTimeOvrSeconds) * 1000d
                 : 0d;
             int unityFrame = Time.frameCount;
+            // Scientific vectors and times share one SDK result, not the display
+            // Transforms. Multiple callbacks in a frame reuse its first scientific
+            // sample (including that sample's own times), avoiding extra casts.
+            EyeGeometrySample geometry = CaptureScientificGeometry(stateRead,
+                readTimeQuestUnixMs, readTimeOvrSeconds, eyePoseTimeOvrSeconds, 0);
 
             lock (m_LockObj)
             {
@@ -183,6 +192,8 @@ namespace GameLogic
                 m_EyePoseTimeOffsetFromReadMs = eyePoseTimeOffsetFromReadMs;
                 m_EyePoseUnityFrame = unityFrame;
                 m_EyePoseTimingValid = timingValid;
+                m_GeometrySample = geometry;
+                m_HasGeometrySample = true;
             }
         }
 
@@ -272,6 +283,8 @@ namespace GameLogic
                         double eyePoseTimeOffsetFromReadMs;
                         int eyePoseUnityFrame;
                         bool eyePoseTimingValid;
+                        EyeGeometrySample geometry;
+                        bool hasGeometry;
                         lock (m_LockObj)
                         {
                             leftEye = m_LeftEyeGazePosition;
@@ -284,6 +297,8 @@ namespace GameLogic
                             eyePoseTimeOffsetFromReadMs = m_EyePoseTimeOffsetFromReadMs;
                             eyePoseUnityFrame = m_EyePoseUnityFrame;
                             eyePoseTimingValid = m_EyePoseTimingValid;
+                            geometry = m_GeometrySample;
+                            hasGeometry = m_HasGeometrySample;
                         }
 
                         bool isLeftValid = leftEye != null;
@@ -344,6 +359,12 @@ namespace GameLogic
                         AppendJsonDouble("eyePoseTimeOffsetFromReadMs", eyePoseTimeOffsetFromReadMs);
                         m_JsonBuilder.Append($",\"eyePoseUnityFrame\":{eyePoseUnityFrame},");
                         m_JsonBuilder.Append($"\"eyePoseTimingValid\":{(eyePoseTimingValid ? trueStr : falseStr)}");
+
+                        // Old peers ignore this optional string. No second UDP
+                        // packet, no Unity APIs or SDK array access on this thread.
+                        if (hasGeometry)
+                            m_JsonBuilder.Append(",\"eyeGeometryV1\":\"")
+                                .Append(EyeGeometryCodec.Encode(geometry, m_GeometryWireBuffer)).Append('"');
 
                         m_JsonBuilder.Append("}");
 

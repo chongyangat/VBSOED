@@ -17,7 +17,7 @@ using MetaQuestProEyeGazeUDP;
 using UnityEngine;
 using UnityEngine.Events;
 
-internal static class Program
+internal static partial class Program
 {
     private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
     // Exact 682ceb17 header text: test deliberately does not borrow the new recorder constant.
@@ -32,6 +32,7 @@ internal static class Program
         "同步年龄(ms),偏移不确定度上界(ms),同步样本数";
 
     private static string RepositoryRoot;
+    private static string ExtendedHeader => LegacyHeader + "," + EyeGeometryCodec.CsvHeader;
 
     private static int Main(string[] args)
     {
@@ -53,7 +54,17 @@ internal static class Program
             (nameof(WriterFailureIsExplicitAndNextSessionCanRecover), WriterFailureIsExplicitAndNextSessionCanRecover),
             (nameof(ConcurrentUdpSendsPreserveMessages), ConcurrentUdpSendsPreserveMessages),
             (nameof(LegacyAnalysisAndClockSourcesAreUnchanged), LegacyAnalysisAndClockSourcesAreUnchanged),
-            (nameof(LauncherSavesOnceAndSchemeKeepsBothOutputs), LauncherSavesOnceAndSchemeKeepsBothOutputs)
+            (nameof(LauncherSavesOnceAndSchemeKeepsBothOutputs), LauncherSavesOnceAndSchemeKeepsBothOutputs),
+            (nameof(GeometryCodecRoundTripsExactFloatBits), GeometryCodecRoundTripsExactFloatBits),
+            (nameof(GeometryCodecRejectsMalformedAndUnsupportedPayloads), GeometryCodecRejectsMalformedAndUnsupportedPayloads),
+            (nameof(GeometryCsvSeparatesTrueHitFromLegacyDisplayPoint), GeometryCsvSeparatesTrueHitFromLegacyDisplayPoint),
+            (nameof(GeometryCsvRetainsMissInvalidAndMissingPacketDistinctions), GeometryCsvRetainsMissInvalidAndMissingPacketDistinctions),
+            (nameof(GeometryCsvMarksRepeatAndOutOfOrderWithoutDroppingRows), GeometryCsvMarksRepeatAndOutOfOrderWithoutDroppingRows),
+            (nameof(GeometryRecorderRefusesLegacyHeaderWithoutChangingFile), GeometryRecorderRefusesLegacyHeaderWithoutChangingFile),
+            (nameof(GeometrySenderPayloadIsInvariantAndWithinBudget), GeometrySenderPayloadIsInvariantAndWithinBudget),
+            (nameof(GeometryCaptureUsesSameSdkReadAndIndependentEyeRays), GeometryCaptureUsesSameSdkReadAndIndependentEyeRays),
+            (nameof(GeometryLateUpdateCapturesMissAndInvalidFrames), GeometryLateUpdateCapturesMissAndInvalidFrames),
+            (nameof(GeometryLowConfidenceAndInvalidEyeDoNotInventHits), GeometryLowConfidenceAndInvalidEyeDoNotInventHits)
         };
         int passed = 0, failed = 0;
         foreach (var test in tests)
@@ -61,6 +72,8 @@ internal static class Program
             if (args.Length != 0 && !test.name.Contains(args[0], StringComparison.OrdinalIgnoreCase)) continue;
             try
             {
+                OVRPlugin.Reset();
+                Physics.Reset();
                 test.run();
                 Console.WriteLine("PASS " + test.name);
                 passed++;
@@ -86,8 +99,9 @@ internal static class Program
         // Windows readers of an active writer must share its existing write access.
         using (var read = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
         using (var reader = new StreamReader(read))
-            Equal(LegacyHeader + Environment.NewLine, reader.ReadToEnd(), "Header is flushed before accepting samples");
+            Equal(ExtendedHeader + Environment.NewLine, reader.ReadToEnd(), "Header is flushed before accepting samples");
         Equal(36, LegacyHeader.Split(',').Length, "Legacy schema width");
+        Equal(92, ExtendedHeader.Split(',').Length, "Append-only schema width");
         session.Stop();
         Equal(0L, session.Count("AcceptedRowCount"), "Empty accepted");
         Equal(0L, session.Count("WrittenRowCount"), "Empty written");
@@ -314,7 +328,7 @@ internal static class Program
         Equal(1700000000130L, packet.timeStamp, "Unchanged local Quest UDP-send time field");
     }
 
-    private static string CaptureQuestSend(string cultureName)
+    private static string CaptureQuestSend(string cultureName, EyeGeometrySample? geometry = null, Vector3? legacyOverride = null)
     {
         using var culture = new TestCulture(cultureName);
         using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
@@ -323,12 +337,24 @@ internal static class Program
         socketField.SetValue(UDPManager.Instance.udp, socket);
         var sender = new GameLogic.GazeDataSender { udpSendRate = 0.001f };
         typeof(GameLogic.GazeDataSender).GetField("m_LeftEyeGazePosition", PrivateInstance)
-            .SetValue(sender, new Vector3(1.25f, -2.5f, 3.75f));
+            .SetValue(sender, legacyOverride ?? new Vector3(1.25f, -2.5f, 3.75f));
         typeof(GameLogic.GazeDataSender).GetField("m_RightEyeGazePosition", PrivateInstance)
-            .SetValue(sender, new Vector3(4.25f, 5.5f, 6.75f));
+            .SetValue(sender, legacyOverride ?? new Vector3(4.25f, 5.5f, 6.75f));
         typeof(GameLogic.GazeDataSender).GetField("m_DoubleEyesGazePosition", PrivateInstance)
-            .SetValue(sender, new Vector3(7.25f, 8.5f, 9.75f));
+            .SetValue(sender, legacyOverride ?? new Vector3(7.25f, 8.5f, 9.75f));
         FieldInfo running = typeof(GameLogic.GazeDataSender).GetField("m_IsRunning", PrivateInstance);
+        if (geometry.HasValue)
+        {
+            typeof(GameLogic.GazeDataSender).GetField("m_GeometrySample", PrivateInstance).SetValue(sender, geometry.Value);
+            typeof(GameLogic.GazeDataSender).GetField("m_HasGeometrySample", PrivateInstance).SetValue(sender, true);
+            typeof(GameLogic.GazeDataSender).GetField("m_EyePoseReadTimeQuestUnixMs", PrivateInstance).SetValue(sender, geometry.Value.ReadQuestMs);
+            typeof(GameLogic.GazeDataSender).GetField("m_EyePoseReadTimeOvrSeconds", PrivateInstance).SetValue(sender, geometry.Value.ReadOvrSeconds);
+            typeof(GameLogic.GazeDataSender).GetField("m_EyePoseTimeOvrSeconds", PrivateInstance).SetValue(sender, geometry.Value.PoseOvrSeconds);
+            typeof(GameLogic.GazeDataSender).GetField("m_EyePoseTimeQuestUnixMs", PrivateInstance).SetValue(sender, geometry.Value.PoseQuestMs);
+            typeof(GameLogic.GazeDataSender).GetField("m_EyePoseTimeOffsetFromReadMs", PrivateInstance).SetValue(sender, (geometry.Value.PoseOvrSeconds - geometry.Value.ReadOvrSeconds) * 1000d);
+            typeof(GameLogic.GazeDataSender).GetField("m_EyePoseUnityFrame", PrivateInstance).SetValue(sender, geometry.Value.Frame);
+            typeof(GameLogic.GazeDataSender).GetField("m_EyePoseTimingValid", PrivateInstance).SetValue(sender, geometry.Value.Has(EyeGeometryFlags.Timing));
+        }
         running.SetValue(sender, true);
         string payload = null;
         int sendCount = 0;
@@ -494,7 +520,6 @@ internal static class Program
             "Assets/GameScripts/HotFix/GameLogic/Server/IndicatorsParams/Native/NativeFixationDataModule.cs",
             "Assets/GameScripts/HotFix/GameLogic/Server/System/EyesTracking/EyesTrackingMetricsSystem.cs",
             "Packages/MetaQuestPro/EyeGaze/GetazePoint/GetGazePoint.cs",
-            "Packages/MetaQuestPro/EyeGaze/UDP/GazeDataSender.cs",
             "Assets/GameScripts/Runtime/Network/TimeSync/UDPClockSync.cs",
             "Assets/GameScripts/HotFix/GameLogic/Server/System/SchemeSys.cs",
             "Assets/GameScripts/HotFix/GameLogic/GameApp_RegisterSystem.cs"
@@ -505,6 +530,20 @@ internal static class Program
             string workingHash = Git("hash-object", path).Trim();
             Equal(baselineHash, workingHash, "Protected source must match 682ceb17: " + path);
         }
+        // The one optional DTO string is allowed; package sender implementation
+        // and every legacy DTO field/type must remain identical.
+        const string dtoPath = "Packages/MetaQuestPro/EyeGaze/UDP/GazeDataSender.cs";
+        string baselineDto = Git("show", "682ceb17:" + dtoPath).Replace("\r\n", "\n");
+        string currentDto = File.ReadAllText(Path.Combine(RepositoryRoot, dtoPath)).Replace("\r\n", "\n");
+        const string dtoBoundary = "public class GazeNetData";
+        Equal(baselineDto.Substring(0, baselineDto.IndexOf(dtoBoundary, StringComparison.Ordinal)),
+            currentDto.Substring(0, currentDto.IndexOf(dtoBoundary, StringComparison.Ordinal)), "Legacy package sender body remains unchanged");
+        string[] baselineFields = Regex.Matches(baselineDto.Substring(baselineDto.IndexOf(dtoBoundary, StringComparison.Ordinal)),
+            @"public\s+(?:uint|long|bool|string|double|int)\s+\w+\s*;").Select(match => match.Value).ToArray();
+        string[] currentFields = Regex.Matches(currentDto.Substring(currentDto.IndexOf(dtoBoundary, StringComparison.Ordinal)),
+            @"public\s+(?:uint|long|bool|string|double|int)\s+\w+\s*;").Select(match => match.Value)
+            .Where(field => field != "public string eyeGeometryV1;").ToArray();
+        Check(baselineFields.SequenceEqual(currentFields), "Original packet DTO field names/types/order are unchanged");
     }
 
     private static void LauncherSavesOnceAndSchemeKeepsBothOutputs()
@@ -545,9 +584,10 @@ internal static class Program
     private static string[][] ReadRows(string path)
     {
         string[] lines = File.ReadAllLines(path);
-        Equal(LegacyHeader, lines[0], "Exact original schema/header");
+        Equal(ExtendedHeader, lines[0], "Original schema prefix plus versioned append-only columns");
+        Equal(LegacyHeader, string.Join(",", lines[0].Split(',').Take(36)), "First 36 column names remain exact");
         string[][] rows = lines.Skip(1).Select(line => line.Split(',')).ToArray();
-        foreach (string[] row in rows) Equal(36, row.Length, "Every CSV row has exactly 36 columns");
+        foreach (string[] row in rows) Equal(92, row.Length, "Every CSV row has exactly 36+56 columns");
         return rows;
     }
     private static double Number(string value) => double.Parse(value, CultureInfo.InvariantCulture);

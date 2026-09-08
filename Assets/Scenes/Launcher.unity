@@ -57116,6 +57116,12 @@ MonoBehaviour:
   udpSendRate: 0.01
   dataType: 0
   m_IsShowLog: 0
+  m_ScientificRig: {fileID: 3663585769809350799}
+  m_ScientificHitMask:
+    serializedVersion: 2
+    m_Bits: 20177
+  m_ScientificMaxDistance: 1000
+  m_ScientificMinimumHitConfidence: 0.5
 --- !u!1 &8033911732514554323
 GameObject:
   m_ObjectHideFlags: 0

@@ -430,5 +430,10 @@ namespace MetaQuestProEyeGazeUDP
 
         public int eyePoseUnityFrame;
         public bool eyePoseTimingValid;
+
+        // Optional fixed-size scientific geometry block. Old sender/receiver
+        // fields and display-point meanings remain unchanged. Decoded by the
+        // application recorder; missing old-APK data must not become zero rays.
+        public string eyeGeometryV1;
     }
 }
