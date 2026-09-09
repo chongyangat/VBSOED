@@ -84,6 +84,47 @@ namespace Project.Test
             Assert.IsFalse(view.transform.Find("CombinedEyes").gameObject.activeSelf);
         }
 
+        [Test]
+        public void ResolutionChangeReusesSceneAndSharesOneTextureWithoutRepeatedAllocation()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("RenderTexture test requires a Unity graphics device.");
+            CreatePreview();
+            SetField(m_Preview, "m_TextureWidthLimit", 960);
+            Invoke(m_Preview, "BuildRenderer");
+            Invoke(m_Preview, "SetVisible", true);
+            Camera camera = Field<Camera>(m_Preview, "m_Camera");
+            EyeMotionCalibrationView task = Field<EyeMotionCalibrationView>(m_Preview, "m_TaskView");
+            RenderTexture oldTexture = Field<RenderTexture>(m_Preview, "m_Texture");
+            Assert.AreEqual(960, oldTexture.width);
+            SetField(m_Preview, "m_HasSequence", true);
+            SetField(m_Preview, "m_TextureWidthLimit", 2560);
+            double due = Field<double>(m_Preview, "m_NextSizeCheck");
+            Invoke(m_Preview, "UpdateTextureSize", due);
+            RenderTexture texture = Field<RenderTexture>(m_Preview, "m_Texture");
+            Assert.AreNotSame(oldTexture, texture);
+            Assert.AreEqual(1280, texture.width, "No canvas uses the bounded 720p fallback");
+            Assert.AreEqual(720, texture.height);
+            Assert.IsFalse(oldTexture.IsCreated(), "Retired GPU storage must be released");
+            Assert.AreSame(camera, Field<Camera>(m_Preview, "m_Camera"));
+            Assert.AreSame(task, Field<EyeMotionCalibrationView>(m_Preview, "m_TaskView"));
+            Assert.AreSame(texture, camera.targetTexture);
+            foreach (var surface in Field<List<UnityEngine.UI.RawImage>>(m_Preview, "m_Surfaces"))
+                Assert.AreSame(texture, surface.texture);
+            Assert.IsFalse(Field<bool>(m_Preview, "m_HasSequence"), "The fresh texture must repaint even on a repeated sample");
+            Assert.LessOrEqual(texture.antiAliasing, 2);
+            Assert.IsFalse(texture.useMipMap);
+
+            // A resize arriving before the next check must not churn allocations.
+            SetField(m_Preview, "m_TextureWidthLimit", 960);
+            Invoke(m_Preview, "UpdateTextureSize", due + 0.5d);
+            Assert.AreSame(texture, Field<RenderTexture>(m_Preview, "m_Texture"));
+            Invoke(m_Preview, "UpdateTextureSize", due + 1d);
+            Assert.AreEqual(960, Field<RenderTexture>(m_Preview, "m_Texture").width);
+            m_Preview.StopPreview();
+            Assert.AreEqual(2560, Field<int>(m_Preview, "m_TextureWidthLimit"));
+        }
+
         private GameObject CreatePreview()
         {
             GameObject form = Make("ManagerMainForm", true);
@@ -115,8 +156,10 @@ namespace Project.Test
         }
         private static T Field<T>(object instance, string name) =>
             (T)instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(instance);
-        private static void Invoke(object instance, string name) =>
-            instance.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(instance, null);
+        private static void SetField(object instance, string name, object value) =>
+            instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(instance, value);
+        private static void Invoke(object instance, string name, params object[] arguments) =>
+            instance.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(instance, arguments);
     }
 }
 #endif

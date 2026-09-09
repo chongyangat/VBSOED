@@ -44,7 +44,13 @@ internal static class Program
             ("head projection rejects invalid values without leaking partial outputs", ProjectionTests.InvalidHeadValues),
             ("scientific target error reproduces known zero and ten-degree rays", ProjectionTests.KnownTargetAngles),
             ("target error rejects invalid rays, confidence and targets", ProjectionTests.InvalidTargetValues),
-            ("target error ignores physics hit and unrelated legacy or head data", ProjectionTests.IndependentScientificRay)
+            ("target error ignores physics hit and unrelated legacy or head data", ProjectionTests.IndependentScientificRay),
+            ("preview budgets the fitted image inside wide and tall windows", PreviewResolutionTests.LetterboxedWindows),
+            ("preview remains readable in a thumbnail and caps a full-screen 4K display", PreviewResolutionTests.MinimumAndMaximum),
+            ("preview honors low GPU texture limits with an exact 16:9 result", PreviewResolutionTests.HardwareLimits),
+            ("preview survives hidden and malformed layout dimensions", PreviewResolutionTests.UnavailableLayout),
+            ("preview does not repeatedly reallocate around window size boundaries", PreviewResolutionTests.BoundaryJitter),
+            ("preview grows immediately and releases excess pixels after a large shrink", PreviewResolutionTests.GrowAndShrink)
         };
         int failures = 0;
         foreach (var test in tests)

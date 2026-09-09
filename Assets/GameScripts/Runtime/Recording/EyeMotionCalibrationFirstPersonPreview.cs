@@ -19,15 +19,19 @@ namespace GameMain
     {
         private const float ReferenceVerticalFov = 85f;
         private const double FreshnessSeconds = 0.25;
+        private const double SizeCheckSeconds = 1d;
         private const string ViewLabel = "QUEST HMD VIEW | reconstruction, not video | reference vertical FOV 85 deg";
         private readonly Dictionary<Camera, bool> m_OtherCameraLayerBits = new Dictionary<Camera, bool>();
         private readonly List<RawImage> m_Surfaces = new List<RawImage>(2);
         private readonly List<TMP_Text> m_Labels = new List<TMP_Text>(2);
+        private readonly Vector3[] m_SurfaceCorners = new Vector3[4];
         private TMP_FontAsset m_Font;
         private GameObject m_MainSurface;
         private Camera m_Camera;
         private EyeMotionCalibrationView m_TaskView;
         private RenderTexture m_Texture;
+        private double m_NextSizeCheck;
+        private int m_TextureWidthLimit = EyeMotionCalibrationPreviewResolution.MaximumWidth;
         private int m_Layer = -1;
         private uint m_Session;
         private ulong m_Sequence;
@@ -77,6 +81,10 @@ namespace GameMain
                 m_MainSurface.transform.SetAsLastSibling();
             }
             if (m_Failed) { SetMessage("Preview unavailable: " + m_FailureReason); return; }
+            bool hasVisibleSurface = false;
+            foreach (RawImage surface in m_Surfaces)
+                if (surface != null && surface.isActiveAndEnabled) { hasVisibleSurface = true; break; }
+            if (!hasVisibleSurface) { HideLive("Calibration monitor hidden"); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             if (!manager.HasSample || manager.LatestSample.Session != m_Session ||
                 now - manager.LastSampleReceivedRealtime > FreshnessSeconds)
@@ -89,6 +97,7 @@ namespace GameMain
             try
             {
                 if (m_Camera == null) BuildRenderer();
+                UpdateTextureSize(now);
                 m_LastReceiveAt = manager.LastSampleReceivedRealtime;
                 if (m_HasSequence && m_Sequence == sample.Sequence) return;
                 m_HasSequence = true;
@@ -130,7 +139,7 @@ namespace GameMain
             if (m_Camera == null) return;
             if (Time.realtimeSinceStartupAsDouble - m_LastReceiveAt > FreshnessSeconds)
                 HideLive("Calibration samples stale - live view hidden");
-            // At most one inexpensive 1024x576 render per 10 Hz preview update.
+            // At most one bounded, display-sized render per 10 Hz preview update.
             // Unchanged frames are reused by both UI surfaces, not re-rendered.
             m_Camera.enabled = m_RenderRequested && m_Visible;
             m_RenderRequested = false;
@@ -172,21 +181,93 @@ namespace GameMain
             m_Camera.fieldOfView = ReferenceVerticalFov;
             m_Camera.aspect = 16f / 9f;
             m_Camera.allowHDR = false;
-            m_Camera.allowMSAA = false;
             m_Camera.useOcclusionCulling = false;
             var urp = cameraHost.AddComponent<UniversalAdditionalCameraData>();
             urp.allowXRRendering = false;
             urp.renderPostProcessing = false;
             urp.renderShadows = false;
             urp.volumeLayerMask = 0;
-            m_Texture = new RenderTexture(1024, 576, 24, RenderTextureFormat.ARGB32) {
-                name = "Calibration PC Preview", antiAliasing = 1, useMipMap = false, autoGenerateMips = false };
-            if (!m_Texture.Create()) throw new InvalidOperationException("Could not create preview render texture.");
-            m_Camera.targetTexture = m_Texture;
+            urp.requiresDepthOption = CameraOverrideOption.Off;
+            urp.requiresColorOption = CameraOverrideOption.Off;
             m_TaskView.GetComponent<Canvas>().worldCamera = m_Camera;
+            UpdateTextureSize(Time.realtimeSinceStartupAsDouble);
             Camera.onPreCull += OnCameraPreCull;
             RenderPipelineManager.beginCameraRendering += OnBeginCamera;
             foreach (Camera camera in Object.FindObjectsOfType<Camera>(true)) SuppressPreviewLayer(camera);
+        }
+
+        private void UpdateTextureSize(double now)
+        {
+            if (m_Texture != null && now < m_NextSizeCheck) return;
+            m_NextSizeCheck = now + SizeCheckSeconds;
+            int limit = Math.Min(SystemInfo.maxTextureSize, m_TextureWidthLimit);
+            int width = EyeMotionCalibrationPreviewResolution.SelectWidth(0d, 0d, limit);
+            foreach (RawImage surface in m_Surfaces)
+            {
+                if (surface == null || !surface.isActiveAndEnabled) continue;
+                // Measure the stable container; AspectRatioFitter may not have laid out a newly
+                // activated RawImage yet. Screen corners include CanvasScaler and parent scales.
+                var container = surface.transform.parent as RectTransform;
+                Canvas canvas = surface.canvas != null ? surface.canvas.rootCanvas : null;
+                if (container == null || canvas == null) continue;
+                Camera uiCamera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+                container.GetWorldCorners(m_SurfaceCorners);
+                Vector2 origin = RectTransformUtility.WorldToScreenPoint(uiCamera, m_SurfaceCorners[0]);
+                double w = Vector2.Distance(origin, RectTransformUtility.WorldToScreenPoint(uiCamera, m_SurfaceCorners[3]));
+                double h = Vector2.Distance(origin, RectTransformUtility.WorldToScreenPoint(uiCamera, m_SurfaceCorners[1]));
+                width = Math.Max(width, EyeMotionCalibrationPreviewResolution.SelectWidth(
+                    Math.Min(w, Screen.width), Math.Min(h, Screen.height), limit));
+            }
+            if (m_Texture != null && !EyeMotionCalibrationPreviewResolution.ShouldResize(m_Texture.width, width)) return;
+
+            RenderTexture next = TryCreateTexture(width, true);
+            if (next == null && m_Texture == null)
+                next = TryCreateTexture(EyeMotionCalibrationPreviewResolution.SelectWidth(0d, 0d, limit), false);
+            if (next == null)
+            {
+                if (m_Texture == null) throw new InvalidOperationException("Could not create preview render texture.");
+                // Keep the working monitor after an allocation failure; do not retry a costly
+                // expansion on every refresh. A new calibration session can try again.
+                m_TextureWidthLimit = m_Texture.width;
+                m_NextSizeCheck = double.PositiveInfinity;
+                Debug.LogWarning("[EyeMotionCalibration] Preview resize failed; keeping the existing resolution.");
+                return;
+            }
+            if (next.width < width) m_TextureWidthLimit = next.width;
+            RenderTexture previous = m_Texture;
+            m_Texture = next;
+            m_Camera.allowMSAA = next.antiAliasing > 1;
+            m_Camera.targetTexture = next;
+            foreach (RawImage surface in m_Surfaces)
+                if (surface != null) surface.texture = m_Visible ? next : null;
+            // Repaint a fresh texture even if the latest network sequence has not changed.
+            m_HasSequence = false;
+            if (previous != null) { previous.Release(); Destroy(previous); }
+        }
+
+        private RenderTexture TryCreateTexture(int width, bool tryAntialiasing)
+        {
+            RenderTexture texture = null;
+            try
+            {
+                var descriptor = new RenderTextureDescriptor(width, width / 16 * 9, RenderTextureFormat.ARGB32, 24) {
+                    msaaSamples = 1, useMipMap = false, autoGenerateMips = false };
+                var pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+                var data = m_Camera.GetComponent<UniversalAdditionalCameraData>();
+                if (tryAntialiasing && pipeline != null && pipeline.msaaSampleCount > 1 &&
+                    data.scriptableRenderer != null && data.scriptableRenderer.supportedRenderingFeatures.msaa &&
+                    SystemInfo.supportsStoreAndResolveAction)
+                {
+                    descriptor.msaaSamples = 2;
+                    descriptor.msaaSamples = Math.Min(2, Math.Max(1, SystemInfo.GetRenderTextureSupportedMSAASampleCount(descriptor)));
+                }
+                texture = new RenderTexture(descriptor) {
+                    name = "Calibration PC Preview", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+                if (texture.Create()) return texture;
+            }
+            catch (Exception e) { Debug.LogWarning("[EyeMotionCalibration] Preview texture allocation failed: " + e.Message); }
+            if (texture != null) { texture.Release(); Destroy(texture); }
+            return null;
         }
 
         private void OnCameraPreCull(Camera camera) => SuppressPreviewLayer(camera);
@@ -225,6 +306,8 @@ namespace GameMain
             }
             foreach (var surface in m_Surfaces) if (surface != null) surface.texture = null;
             if (m_Texture != null) { m_Texture.Release(); Destroy(m_Texture); m_Texture = null; }
+            m_NextSizeCheck = 0d;
+            m_TextureWidthLimit = EyeMotionCalibrationPreviewResolution.MaximumWidth;
             m_RenderRequested = false;
         }
 

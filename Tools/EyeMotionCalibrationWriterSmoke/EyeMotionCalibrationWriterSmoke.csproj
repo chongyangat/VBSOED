@@ -9,6 +9,7 @@
     <Compile Include="../../Assets/GameScripts/Runtime/Recording/EyeMotionCalibrationWriter.cs" Link="Production/EyeMotionCalibrationWriter.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/Recording/EyeMotionCalibrationProtocol.cs" Link="Production/EyeMotionCalibrationProtocol.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/Recording/EyeMotionCalibrationProjection.cs" Link="Production/EyeMotionCalibrationProjection.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/Recording/EyeMotionCalibrationPreviewResolution.cs" Link="Production/EyeMotionCalibrationPreviewResolution.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/OVR/Gaze/EyeGeometrySample.cs" Link="Production/EyeGeometrySample.cs" />
   </ItemGroup>
 </Project>
