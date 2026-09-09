@@ -1,7 +1,5 @@
 using System;
-using System.Globalization;
 using GameMain;
-using Mirror;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -17,7 +15,6 @@ namespace GameLogic
         private RectTransform m_RootRect;
         private ScrollRect m_Scroll;
         private TMP_FontAsset m_Font;
-        private TMP_InputField m_RigidBodyInput;
         private TextMeshProUGUI m_Title;
         private TextMeshProUGUI m_Status;
         private TextMeshProUGUI m_Warning;
@@ -25,7 +22,6 @@ namespace GameLogic
         private TextMeshProUGUI m_ScrollHint;
         private Button m_Start;
         private Button m_Cancel;
-        private Button m_EyesOnly;
         private EyeMotionCalibrationFirstPersonPreview m_Preview;
         private Func<string> m_ResolveRoot;
         private Func<bool> m_IsRecording;
@@ -100,16 +96,11 @@ namespace GameLogic
             if (!m_Expanded) return;
             bool recording = m_IsRecording != null && m_IsRecording();
             bool questReady = EyeMotionCalibrationManager.TryGetReadyQuest(out _, out string readinessProblem);
-            m_Start.interactable = !running && !recording && questReady && TryGetRigidBodyId(out _);
+            m_Start.interactable = !running && !recording && questReady;
             m_Cancel.interactable = running;
-            m_EyesOnly.interactable = !running;
-            m_RigidBodyInput.interactable = !running;
             string warning = recording ? "Stop formal Recording before starting calibration."
                 : !questReady ? readinessProblem
-                : TryGetRigidBodyId(out int rigidBodyId) ? (rigidBodyId == -1
-                    ? "WARNING: ID -1 records eyes / Quest head ONLY. No NOKOV comparison."
-                    : "NOKOV rigid body " + rigidBodyId + " must be tracked. No data for 8 s will stop the task.")
-                : "Enter a non-negative NOKOV rigid body ID, or -1 for eyes / head only.";
+                : "Ready. Eye / Quest head recording does not require external motion capture.";
             SetText(m_Warning, warning);
             if (manager == null)
             {
@@ -121,7 +112,7 @@ namespace GameLogic
 
             EyeMotionCalibrationStatus status = manager.Status;
             string statusText = status.Stage + "  |  samples " + status.SampleCount
-                + "  |  valid eyes " + status.ValidEyeCount + "  |  NOKOV " + manager.NokovSampleCount;
+                + "  |  valid eyes " + status.ValidEyeCount;
             if (manager.HasSample)
                 statusText += "\nLatest raw head: " + (manager.LatestSample.HeadRaw.Valid ? "VALID" : "UNAVAILABLE")
                     + "  |  PC clock mapping: " + (manager.LatestSample.SyncValid ? "READY" : "NOT READY");
@@ -131,14 +122,14 @@ namespace GameLogic
             if (!running && failed)
             {
                 // A retained termination reason must not be replaced by the next
-                // idle connection/ID hint when the participant asks why it ended.
+                // idle connection hint when the participant asks why it ended.
                 statusText = status.Stage + ": " + manager.DisplayMessage + "\n" + statusText;
                 SetText(m_Warning, manager.DisplayMessage);
             }
             m_Status.color = failed ? new Color(1f, 0.65f, 0.55f) : Color.white;
             SetText(m_Status, statusText);
             SetText(m_Output, string.IsNullOrEmpty(manager.OutputPath)
-                ? "Output: a new Calibration_date_time subfolder under the selected save folder."
+                ? "Output: Calibration_date_time inside the next experiment recording folder."
                 : "Output: " + manager.OutputPath);
         }
 
@@ -149,9 +140,9 @@ namespace GameLogic
                 m_LocalMessage = "Stop formal Recording first. Calibration was not started.";
                 return;
             }
-            if (!TryGetRigidBodyId(out int rigidBodyId))
+            if (!EyeMotionCalibrationManager.TryGetReadyQuest(out _, out string readinessProblem))
             {
-                m_LocalMessage = "Invalid rigid body ID. Use 0 or greater, or explicitly choose -1 (no NOKOV).";
+                m_LocalMessage = readinessProblem;
                 return;
             }
             string root = m_ResolveRoot != null ? m_ResolveRoot() : null;
@@ -162,7 +153,7 @@ namespace GameLogic
             }
             m_LocalMessage = string.Empty;
             EyeMotionCalibrationManager manager = EyeMotionCalibrationManager.EnsureInstance();
-            if (!manager.Begin(root, rigidBodyId)) m_LocalMessage = manager.DisplayMessage;
+            if (!manager.Begin(root)) m_LocalMessage = manager.DisplayMessage;
             SetExpanded(true);
             m_NextRefresh = 0f;
         }
@@ -171,18 +162,6 @@ namespace GameLogic
         {
             m_LocalMessage = string.Empty;
             EyeMotionCalibrationManager.Instance?.Cancel();
-            m_NextRefresh = 0f;
-        }
-
-        private bool TryGetRigidBodyId(out int id) => int.TryParse(m_RigidBodyInput.text,
-            NumberStyles.Integer, CultureInfo.InvariantCulture, out id) && id >= -1;
-
-        private void SelectEyesOnly()
-        {
-            // Explicit operator choice only: never silently downgrade a requested
-            // three-source experiment when its NOKOV data is missing.
-            m_RigidBodyInput.text = "-1";
-            m_LocalMessage = "Eyes/HMD-only selected. NO NOKOV comparison will be available. Click Start when ready.";
             m_NextRefresh = 0f;
         }
 
@@ -259,15 +238,13 @@ namespace GameLogic
             m_Status.fontSizeMin = 16f;
             m_Status.fontSizeMax = 21f;
             m_Status.overflowMode = TextOverflowModes.Ellipsis;
-            MakeText(m_Content.transform, "RigidBodyLabel", "NOKOV rigid body ID", new Vector2(18f, 527f), new Vector2(235f, 36f), 22f);
-            m_RigidBodyInput = MakeInput(m_Content.transform, new Vector2(258f, 525f), new Vector2(105f, 38f));
-            m_RigidBodyInput.text = PlayerPrefs.GetInt("MocapQuestAlignment.RigidBodyId", 0).ToString(CultureInfo.InvariantCulture);
+            MakeText(m_Content.transform, "AcquisitionMode", "Quest eyes / HMD", new Vector2(18f, 527f), new Vector2(345f, 36f), 22f);
             m_Start = MakeButton(m_Content.transform, "Start", "Start (" + EyeMotionCalibrationProtocol.TotalSeconds.ToString("F0") + " s)", new Vector2(380f, 525f), new Vector2(175f, 38f),
                 new Color(0.02f, 0.45f, 0.5f), StartCalibration);
             m_Cancel = MakeButton(m_Content.transform, "Cancel", "Cancel", new Vector2(571f, 525f), new Vector2(170f, 38f),
                 new Color(0.5f, 0.15f, 0.1f), CancelCalibration);
-            m_EyesOnly = MakeButton(m_Content.transform, "EyesOnly", "No NOKOV: Eyes/HMD only (-1)",
-                new Vector2(18f, 480f), new Vector2(390f, 36f), new Color(0.2f, 0.28f, 0.38f), SelectEyesOnly);
+            MakeText(m_Content.transform, "RecordingFolderHint", "Calibration and the next Recording share one experiment folder.",
+                new Vector2(18f, 480f), new Vector2(724f, 36f), 20f);
             m_Warning = MakeText(m_Content.transform, "Warning", "", new Vector2(18f, 398f), new Vector2(724f, 76f), 20f);
             m_Warning.color = new Color(1f, 0.82f, 0.4f);
             var previewHost = new GameObject("Preview", typeof(RectTransform));
@@ -278,27 +255,9 @@ namespace GameLogic
             previewRect.anchoredPosition = new Vector2(18f, 106f);
             previewRect.sizeDelta = new Vector2(724f, 286f);
             m_Preview = EyeMotionCalibrationFirstPersonPreview.Create(transform, previewRect, m_Font);
-            m_Output = MakeText(m_Content.transform, "Output", "A new folder is created for every calibration.",
+            m_Output = MakeText(m_Content.transform, "Output", "Output: Calibration_date_time inside the next experiment recording folder.",
                 new Vector2(18f, 55f), new Vector2(724f, 46f), 18f);
             m_Output.overflowMode = TextOverflowModes.Ellipsis;
-        }
-
-        private TMP_InputField MakeInput(Transform parent, Vector2 position, Vector2 size)
-        {
-            var inputObject = new GameObject("RigidBodyId", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(TMP_InputField));
-            inputObject.layer = gameObject.layer;
-            inputObject.transform.SetParent(parent, false);
-            SetRect((RectTransform)inputObject.transform, position, size);
-            inputObject.GetComponent<Image>().color = new Color(0.16f, 0.22f, 0.3f);
-            TextMeshProUGUI text = MakeText(inputObject.transform, "Text", "", new Vector2(8f, 2f), size - new Vector2(16f, 4f), 24f);
-            text.enableWordWrapping = false;
-            TMP_InputField field = inputObject.GetComponent<TMP_InputField>();
-            field.textViewport = (RectTransform)inputObject.transform;
-            field.textComponent = text;
-            field.contentType = TMP_InputField.ContentType.IntegerNumber;
-            field.characterLimit = 10;
-            field.navigation = new Navigation { mode = Navigation.Mode.None };
-            return field;
         }
 
         private Button MakeButton(Transform parent, string name, string label, Vector2 position,

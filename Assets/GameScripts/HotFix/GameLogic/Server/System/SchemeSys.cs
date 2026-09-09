@@ -19,6 +19,21 @@ namespace GameLogic
             "MOSAIC.UnityWorld.QuestTracking.v1";
 
         private string m_CurrentSchemeFolderPath = string.Empty;
+        private readonly ExperimentRecordingDirectory m_RecordingDirectory = new ExperimentRecordingDirectory();
+
+        /// <summary>
+        /// Reserve the next trial's directory without starting any formal writer
+        /// or creating a .vbsoedtd manifest. Calibration stays separate in time,
+        /// but its child folder travels with the subsequent trial's CSV files.
+        /// </summary>
+        public string PrepareCalibrationRecordingDirectory(string saveRoot) =>
+            m_RecordingDirectory.PrepareCalibration(saveRoot);
+
+        public void ClearPendingCalibrationDirectory() =>
+            m_RecordingDirectory.ClearPendingCalibration();
+
+        public void SelectRecordingSaveRoot(string saveRoot) =>
+            m_RecordingDirectory.SelectSaveRoot(saveRoot);
 
         #region 保存
 
@@ -29,12 +44,10 @@ namespace GameLogic
         private void OnSaveStartSchemeFile(string savePath)
         {
             Log.Info("SchemeSys: 开始保存试验方案文件: {0}", savePath);
-            // 在m_SavedPathText路径尾部按日期添加一个文件夹
-            var folderPath = savePath;
-            // Millisecond precision plus a deterministic collision suffix keeps
-            // two rapidly restarted recordings from sharing mixed CSV files.
-            var folderName = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss-fff");
-            folderPath = CreateUniqueSessionDirectory(folderPath, ref folderName);
+            // Consume a directory reserved by pre-trial calibration, or allocate
+            // a fresh unique directory when this trial has no calibration.
+            var folderPath = m_RecordingDirectory.BeginRecording(savePath);
+            var folderName = new DirectoryInfo(folderPath).Name;
 
             m_CurrentSchemeFolderPath = folderPath;
 
@@ -119,24 +132,6 @@ namespace GameLogic
             }
         }
 
-        private static string CreateUniqueSessionDirectory(
-            string rootPath,
-            ref string folderName)
-        {
-            string baseName = folderName;
-            string candidate = Path.Combine(rootPath, baseName);
-            int suffix = 1;
-            while (Directory.Exists(candidate))
-            {
-                folderName = baseName + "-" + suffix.ToString("D2");
-                candidate = Path.Combine(rootPath, folderName);
-                suffix++;
-            }
-
-            Directory.CreateDirectory(candidate);
-            return candidate;
-        }
-
         /// <summary>
         /// Updates an existing session manifest from artifacts currently present
         /// on disk. HandPalmWrist summary generation calls this after its async
@@ -216,6 +211,7 @@ namespace GameLogic
         /// </summary>
         public override void OnUnInit()
         {
+            ClearPendingCalibrationDirectory();
             // 注销事件监听
             UnRegisterEvents();
 

@@ -104,6 +104,19 @@ namespace GameLogic
 
             if (!string.IsNullOrEmpty(path))
             {
+#if MANAGER_SERVER
+                try
+                {
+                    // Changing roots abandons only the pending association, not
+                    // its files. Switching A -> B -> A cannot reuse stale A data.
+                    SchemeSys.Instance.SelectRecordingSaveRoot(path);
+                }
+                catch (Exception exception)
+                {
+                    Log.Error($"Invalid recording folder '{path}': {exception.Message}");
+                    return;
+                }
+#endif
                 m_SavedPathText.text = path;
                 // 保存路径到PlayerPrefs
                 PlayerPrefs.SetString(SAVED_PATH_KEY, path);
@@ -1081,6 +1094,24 @@ namespace GameLogic
             }
         }
 
+#if MANAGER_SERVER
+        private string ResolveCalibrationRecordingDirectory()
+        {
+            if (!TryResolveSavePath(out string saveRoot)) return null;
+            try
+            {
+                // Prepare only a folder. Formal eye/pose/performance writers and
+                // .vbsoedtd creation still start exclusively through SaveStart.
+                return SchemeSys.Instance.PrepareCalibrationRecordingDirectory(saveRoot);
+            }
+            catch (Exception exception)
+            {
+                Log.Error($"Unable to prepare calibration recording folder: {exception.Message}");
+                return null;
+            }
+        }
+#endif
+
         private bool TryStartPerformanceRecording(string folderPath, string source)
         {
             if (m_PerformanceMonitor == null)
@@ -1209,7 +1240,7 @@ namespace GameLogic
             }
             m_EyeMotionCalibrationPanel.Open(
                 m_RecordTime != null ? m_RecordTime.font : m_UserName.font,
-                () => TryResolveSavePath(out string path) ? path : null,
+                ResolveCalibrationRecordingDirectory,
                 () => (m_RecordToggle != null && m_RecordToggle.isOn) || m_HandStopPending
                     || (m_HandRigidPoseWriter != null && m_HandRigidPoseWriter.IsRecording));
 #endif
@@ -1234,6 +1265,9 @@ namespace GameLogic
 #if MANAGER_SERVER
             m_MocapAlignmentControlPanel?.Close();
             m_EyeMotionCalibrationPanel?.Close();
+            // Leaving this trial must not attach its unconsumed calibration to
+            // a different participant/trial. Files already captured stay intact.
+            SchemeSys.Instance.ClearPendingCalibrationDirectory();
 #endif
             // 移除监听
             m_CollectButton.onClick.RemoveListener(OnEnterCollectMode);

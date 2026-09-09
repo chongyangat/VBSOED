@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Threading;
 using Mirror;
 using UnityEngine;
 
@@ -18,15 +17,10 @@ namespace GameMain
         public double LastUniqueEyeReceivedRealtime { get; private set; } = double.NegativeInfinity;
         public string OutputPath { get; private set; } = "";
         public string DisplayMessage { get; private set; } = "Ready. Calibration is separate from Start Recording.";
-        public long NokovSampleCount => Interlocked.Read(ref m_Native.Count);
         public ulong ReceivedEyeCount { get; private set; }
         private EyeMotionCalibrationWriter m_Writer;
         private NetworkConnectionToClient m_Connection;
-        private Action<EyeMotionCalibrationNokovSample> m_NokovHandler;
         private double m_StartedAt, m_LastContactAt;
-        private sealed class NativeCounters { public long Count, Tracked, LastReceiveTicks; }
-        private NativeCounters m_Native = new NativeCounters();
-        private int m_RigidBodyId;
         private bool m_HasAcknowledgement;
         private ulong m_LastSequence;
 
@@ -66,12 +60,11 @@ namespace GameMain
             return true;
         }
 
-        public bool Begin(string recordingRoot, int rigidBodyId)
+        public bool Begin(string recordingRoot)
         {
 #if MANAGER_SERVER
             if (IsRunning) return false;
             if (!TryGetReadyQuest(out var selected, out string readinessProblem)) return Refuse(readinessProblem);
-            if (rigidBodyId < -1) return Refuse("Rigid-body ID must be >= 0; -1 explicitly records eyes/head only.");
             if (string.IsNullOrWhiteSpace(recordingRoot)) return Refuse("Select a recording folder first.");
             uint session = unchecked((uint)DateTime.UtcNow.Ticks ^ (uint)Environment.TickCount);
             if (session == 0) session = 1;
@@ -83,8 +76,6 @@ namespace GameMain
                 Directory.CreateDirectory(folder);
                 m_Writer = new EyeMotionCalibrationWriter(OutputPath, session);
                 m_Connection = selected;
-                m_RigidBodyId = rigidBodyId;
-                m_Native = new NativeCounters();
                 ReceivedEyeCount = 0; m_LastSequence = 0; HasSample = false;
                 LastSampleReceivedRealtime = double.NegativeInfinity;
                 LastUniqueEyeReceivedRealtime = double.NegativeInfinity;
@@ -92,31 +83,16 @@ namespace GameMain
                 m_StartedAt = m_LastContactAt = Time.realtimeSinceStartupAsDouble;
                 Status = new EyeMotionCalibrationStatus { Version = EyeMotionCalibrationProtocol.Version,
                     Session = session, Stage = EyeMotionCalibrationStage.Idle,
-                    Reason = "Waiting for Quest acknowledgement; rigidBodyId=" + rigidBodyId };
+                    Reason = "Waiting for Quest acknowledgement; eyes/head only." };
                 m_Writer.EnqueueStatus(Status, UDPClockSync.GetLocalUnixTimeMsD());
-                // Each delegate captures its OWN session writer. An already-running
-                // native callback can never leak old samples into the next session.
-                var sessionWriter = m_Writer;
-                var sessionNative = m_Native;
-                if (rigidBodyId >= 0)
-                {
-                    m_NokovHandler = sample =>
-                    {
-                        if (sample.RigidBodyId == rigidBodyId && sessionWriter.EnqueueNokov(sample))
-                        {
-                            Interlocked.Increment(ref sessionNative.Count);
-                            if (sample.Tracked) Interlocked.Increment(ref sessionNative.Tracked);
-                            Interlocked.Exchange(ref sessionNative.LastReceiveTicks, System.Diagnostics.Stopwatch.GetTimestamp());
-                        }
-                    };
-                    EyeMotionCalibrationNokovCapture.SampleReceived += m_NokovHandler;
-                }
                 NetworkServer.ReplaceHandler<EyeMotionCalibrationStatus>(OnStatus);
                 NetworkServer.ReplaceHandler<EyeMotionCalibrationBatch>(OnBatch);
                 IsRunning = true;
                 DisplayMessage = "Waiting for Quest acknowledgement...";
+                // Keep the existing Mirror field layout. Older Quest clients
+                // already interpret -1 as the supported eyes/head-only task.
                 selected.Send(new EyeMotionCalibrationControl { Version = EyeMotionCalibrationProtocol.Version,
-                    Session = session, Start = true, RigidBodyId = rigidBodyId });
+                    Session = session, Start = true, RigidBodyId = -1 });
                 return true;
             }
             catch (Exception e)
@@ -145,13 +121,6 @@ namespace GameMain
             else if (now - m_LastContactAt > 8)
                 Finish(EyeMotionCalibrationStage.Failed, m_HasAcknowledgement
                     ? "Quest status timed out." : "Quest did not acknowledge. It may need the updated APK.", true);
-            else if (m_RigidBodyId >= 0 && now - m_StartedAt > 8 && Interlocked.Read(ref m_Native.Tracked) == 0)
-                Finish(EyeMotionCalibrationStage.Failed, "No tracked NOKOV data for headset rigid-body ID " + m_RigidBodyId
-                    + " within 8 s. This is NOT caused by looking away. Select the tracked HEADSET rigid body, or explicitly choose Eyes/HMD only (-1).", true);
-            else if (m_RigidBodyId >= 0 && Interlocked.Read(ref m_Native.LastReceiveTicks) > 0 &&
-                (System.Diagnostics.Stopwatch.GetTimestamp() - Interlocked.Read(ref m_Native.LastReceiveTicks)) /
-                (double)System.Diagnostics.Stopwatch.Frequency > 3)
-                Finish(EyeMotionCalibrationStage.Failed, "NOKOV frame stream stopped for three seconds.", true);
             else if (now - m_StartedAt > EyeMotionCalibrationProtocol.TotalSeconds + 20)
                 Finish(EyeMotionCalibrationStage.Failed, "Calibration exceeded its time limit.", true);
 #endif
@@ -215,12 +184,10 @@ namespace GameMain
             if (m_Writer == null && !IsRunning) { DisplayMessage = reason; return; }
             uint session = Status.Session;
             IsRunning = false;
-            if (m_NokovHandler != null)
-            { EyeMotionCalibrationNokovCapture.SampleReceived -= m_NokovHandler; m_NokovHandler = null; }
             if (notifyQuest && NetworkServer.active && m_Connection != null)
             {
                 try { m_Connection.Send(new EyeMotionCalibrationControl { Version = EyeMotionCalibrationProtocol.Version,
-                    Session = session, Start = false }); }
+                    Session = session, Start = false, RigidBodyId = -1 }); }
                 catch (Exception e) { Debug.LogWarning("[EyeMotionCalibration] Stop delivery failed: " + e.Message); }
             }
             var status = Status; status.Stage = stage; status.Reason = reason; Status = status;
