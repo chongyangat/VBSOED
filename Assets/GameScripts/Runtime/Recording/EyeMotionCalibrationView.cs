@@ -19,6 +19,9 @@ namespace GameMain
         private TextMeshProUGUI m_StageText;
         private TextMeshProUGUI m_InstructionText;
         private TextMeshProUGUI m_QualityText;
+        private TextMeshProUGUI m_TitleText;
+        private TextMeshProUGUI m_TargetLabel;
+        private Image m_TargetHorizontal, m_TargetVertical, m_ProgressBackground;
         private Image m_Progress;
         private RectTransform m_LeftMarker;
         private RectTransform m_RightMarker;
@@ -30,6 +33,11 @@ namespace GameMain
         private ulong m_Sequence;
         private float m_LastFreshSampleAt = float.NegativeInfinity;
         private float m_NextQualityTextAt;
+        private bool m_UseChinese;
+        private bool m_HasStatus;
+        private EyeMotionCalibrationStage m_VisibleStage;
+
+        private const string ChineseGlyphs = "操作说明接下来静止注视请先阅读白色十字出现后保持头部不动双眼看着原地站好如有不适立即停止左右轻轻转头眼睛始终盯住穿插停顿改变节奏上下点重复验证换一种做和动作后开始仅采集完成中断取消查看电脑提示：，。";
 
         public static EyeMotionCalibrationView Create(
             Transform parent, bool worldSpace, TMP_FontAsset font = null)
@@ -37,10 +45,21 @@ namespace GameMain
             var root = new GameObject("Eye Motion Calibration View", typeof(RectTransform));
             root.layer = parent != null ? parent.gameObject.layer : 0;
             root.transform.SetParent(parent, false);
-            var view = root.AddComponent<EyeMotionCalibrationView>();
-            view.m_IsWorldSpace = worldSpace;
-            view.Build(font);
-            return view;
+            try
+            {
+                var view = root.AddComponent<EyeMotionCalibrationView>();
+                view.m_IsWorldSpace = worldSpace;
+                font = ResolveInstructionFont(font);
+                view.m_UseChinese = SupportsChinese(font);
+                view.Build(font);
+                return view;
+            }
+            catch
+            {
+                root.SetActive(false);
+                Destroy(root);
+                throw;
+            }
         }
 
         /// <summary>Quest placement is fixed for the lifetime of this view, never head-locked.</summary>
@@ -54,17 +73,43 @@ namespace GameMain
 
         public void ShowStatus(EyeMotionCalibrationStatus status)
         {
-            string title = status.Stage + "  |  "
-                + Mathf.Clamp((float)status.Elapsed, 0f, (float)EyeMotionCalibrationProtocol.TotalSeconds).ToString("F1")
-                + " / " + EyeMotionCalibrationProtocol.TotalSeconds.ToString("F0") + " s";
+            bool instruction = EyeMotionCalibrationProtocol.IsInstruction(status.Stage);
+            bool measurement = EyeMotionCalibrationProtocol.IsMeasurement(status.Stage);
+            if (!m_HasStatus || m_VisibleStage != status.Stage)
+            {
+                m_HasStatus = true;
+                m_VisibleStage = status.Stage;
+                // No subtitles, counters or moving gaze dots in the participant's
+                // measurement view. Reading instructions has its own CSV stage.
+                bool showText = !m_IsWorldSpace || !measurement;
+                m_TitleText.gameObject.SetActive(showText);
+                m_StageText.gameObject.SetActive(showText);
+                m_InstructionText.gameObject.SetActive(showText);
+                m_QualityText.gameObject.SetActive(!m_IsWorldSpace);
+                m_TargetLabel.gameObject.SetActive(!m_IsWorldSpace && measurement);
+                m_TargetHorizontal.gameObject.SetActive(measurement);
+                m_TargetVertical.gameObject.SetActive(measurement);
+                m_ProgressBackground.gameObject.SetActive(!m_IsWorldSpace || instruction);
+                m_InstructionText.rectTransform.anchoredPosition = instruction ? Vector2.zero : new Vector2(0f, -151f);
+                m_InstructionText.rectTransform.sizeDelta = instruction ? new Vector2(940f, 310f) : new Vector2(930f, 108f);
+                m_InstructionText.fontSize = instruction ? 42f : 30f;
+                SetText(m_InstructionText, Instruction(status.Stage));
+                HideMarkers();
+            }
+            double remaining = System.Math.Max(0, EyeMotionCalibrationProtocol.StageDuration(status.Stage) - status.StageElapsed);
+            string title = instruction
+                ? (m_UseChinese ? "操作说明  |  " : "READ FIRST  |  ")
+                    + System.Math.Ceiling(remaining).ToString("F0") + (m_UseChinese ? " s 后开始" : " s until action")
+                : status.Stage + "  |  "
+                    + Mathf.Clamp((float)status.Elapsed, 0f, (float)EyeMotionCalibrationProtocol.TotalSeconds).ToString("F1")
+                    + " / " + EyeMotionCalibrationProtocol.TotalSeconds.ToString("F0") + " s";
             SetText(m_StageText, title);
-            SetText(m_InstructionText, EyeMotionCalibrationProtocol.Instruction(status.Stage));
             float progress = Mathf.Clamp01((float)(status.Elapsed / EyeMotionCalibrationProtocol.TotalSeconds));
             // No sprite asset is required. A sprite-less Image does not implement Filled geometry.
             m_Progress.rectTransform.sizeDelta = new Vector2(910f * progress, 8f);
             m_Progress.rectTransform.anchoredPosition = new Vector2(-455f + 455f * progress, 173f);
-            m_Progress.gameObject.SetActive(progress > 0f);
-            if (!EyeMotionCalibrationProtocol.IsActive(status.Stage)) HideMarkers();
+            m_Progress.gameObject.SetActive(progress > 0f && (!m_IsWorldSpace || instruction));
+            if (!measurement) HideMarkers();
         }
 
         public void ShowSample(EyeMotionCalibrationSample sample)
@@ -94,11 +139,12 @@ namespace GameMain
             // Participant feedback stays FIXED: moving gaze dots could encourage
             // chasing one's own feedback and contaminate the head-motion task.
             // Only the PC task preview overlays the scientific gaze projections.
-            PositionMarker(m_LeftMarker, !m_IsWorldSpace && sourceValid && left && fresh,
+            bool showMeasurement = !m_IsWorldSpace && EyeMotionCalibrationProtocol.IsMeasurement(sample.Stage);
+            PositionMarker(m_LeftMarker, showMeasurement && sourceValid && left && fresh,
                 eye.LeftOrigin, eye.LeftDirection, sample.TargetPosition, sample.TargetRotation);
-            PositionMarker(m_RightMarker, !m_IsWorldSpace && sourceValid && right && fresh,
+            PositionMarker(m_RightMarker, showMeasurement && sourceValid && right && fresh,
                 eye.RightOrigin, eye.RightDirection, sample.TargetPosition, sample.TargetRotation);
-            PositionMarker(m_CombinedMarker, !m_IsWorldSpace && sourceValid && combined && fresh,
+            PositionMarker(m_CombinedMarker, showMeasurement && sourceValid && combined && fresh,
                 eye.CombinedOrigin, eye.CombinedDirection, sample.TargetPosition, sample.TargetRotation);
             // Markers are updated for every sample without text allocations.
             // Formatting confidence on every Quest eye-read would add avoidable GC.
@@ -148,17 +194,17 @@ namespace GameMain
             }
 
             MakeImage("Background", new Vector2(0f, 0f), new Vector2(Width, Height),
-                new Color(0.015f, 0.035f, 0.055f, 0.97f));
-            MakeText("Title", m_IsWorldSpace ? "EYE / HEAD MOTION CHECK" : "TASK PREVIEW - NOT QUEST VIDEO",
+                m_IsWorldSpace ? Color.black : new Color(0.015f, 0.035f, 0.055f, 1f));
+            m_TitleText = MakeText("Title", m_IsWorldSpace ? "EYE / HEAD MOTION CHECK" : "TASK PREVIEW - NOT QUEST VIDEO",
                 new Vector2(0f, 258f), new Vector2(950f, 42f), 30f, font);
             m_StageText = MakeText("Stage", "Waiting for calibration",
                 new Vector2(0f, 208f), new Vector2(950f, 44f), 30f, font);
-            MakeImage("ProgressBackground", new Vector2(0f, 173f), new Vector2(910f, 8f), new Color(0.12f, 0.21f, 0.25f));
+            m_ProgressBackground = MakeImage("ProgressBackground", new Vector2(0f, 173f), new Vector2(910f, 8f), new Color(0.12f, 0.21f, 0.25f));
             m_Progress = MakeImage("Progress", new Vector2(0f, 173f), new Vector2(910f, 8f), new Color(0f, 0.8f, 0.9f));
             m_Progress.gameObject.SetActive(false);
-            MakeImage("TargetHorizontal", Vector2.zero, new Vector2(44f, 4f), Color.white);
-            MakeImage("TargetVertical", Vector2.zero, new Vector2(4f, 44f), Color.white);
-            MakeText("TargetLabel", "FIXED TARGET", new Vector2(0f, -54f), new Vector2(400f, 34f), 23f, font);
+            m_TargetHorizontal = MakeImage("TargetHorizontal", Vector2.zero, new Vector2(44f, 4f), Color.white);
+            m_TargetVertical = MakeImage("TargetVertical", Vector2.zero, new Vector2(4f, 44f), Color.white);
+            m_TargetLabel = MakeText("TargetLabel", "FIXED TARGET", new Vector2(0f, -54f), new Vector2(400f, 34f), 23f, font);
             m_LeftMarker = MakeImage("LeftEye", Vector2.zero, new Vector2(13f, 13f), new Color(0.1f, 0.65f, 1f)).rectTransform;
             m_RightMarker = MakeImage("RightEye", Vector2.zero, new Vector2(13f, 13f), new Color(1f, 0.5f, 0.1f)).rectTransform;
             m_CombinedMarker = MakeImage("CombinedEyes", Vector2.zero, new Vector2(17f, 17f), new Color(0.45f, 1f, 0.2f)).rectTransform;
@@ -168,6 +214,52 @@ namespace GameMain
             m_QualityText = MakeText("Quality", "Waiting for fresh eye tracking",
                 new Vector2(0f, -238f), new Vector2(950f, 50f), 22f, font);
             HideMarkers();
+            ShowStatus(new EyeMotionCalibrationStatus { Stage = EyeMotionCalibrationStage.Idle });
+        }
+
+        private string Instruction(EyeMotionCalibrationStage stage)
+        {
+            if (!m_UseChinese) return EyeMotionCalibrationProtocol.Instruction(stage);
+            switch (stage)
+            {
+                case EyeMotionCalibrationStage.Preparing:
+                    return "接下来：静止注视\n\n请先阅读。白色十字出现后，\n保持头部不动，双眼看着十字。\n原地站好，如有不适立即停止。";
+                case EyeMotionCalibrationStage.YawInstruction:
+                    return "接下来：左右转头\n\n十字出现后，轻轻左右转头，\n眼睛始终盯住十字。\n穿插停顿，改变节奏。";
+                case EyeMotionCalibrationStage.PitchInstruction:
+                    return "接下来：上下点头\n\n十字出现后，轻轻上下点头，\n眼睛始终盯住十字。\n穿插停顿，改变节奏。";
+                case EyeMotionCalibrationStage.ValidationInstruction:
+                    return "接下来：重复验证\n\n十字出现后，换一种节奏，\n做左右转头和上下点头动作。\n眼睛始终盯住十字，穿插停顿。";
+                default: return EyeMotionCalibrationProtocol.Instruction(stage);
+            }
+        }
+
+        private static TMP_FontAsset ResolveInstructionFont(TMP_FontAsset preferred)
+        {
+            if (PrepareChineseFont(preferred)) return preferred;
+            // Reuse an already-loaded project font. Warm any dynamic glyphs only
+            // once, BEFORE the protocol timer starts, never during eye capture.
+            foreach (TMP_FontAsset candidate in Resources.FindObjectsOfTypeAll<TMP_FontAsset>())
+                if (PrepareChineseFont(candidate)) return candidate;
+            return preferred;
+        }
+
+        private static bool PrepareChineseFont(TMP_FontAsset font)
+        {
+            if (SupportsChinese(font)) return true;
+            if (font == null || font.atlasPopulationMode != AtlasPopulationMode.Dynamic ||
+                font.sourceFontFile == null || !font.sourceFontFile.HasCharacter('操')) return false;
+            try { font.TryAddCharacters(ChineseGlyphs); }
+            catch (System.Exception e) { Debug.LogWarning("[EyeMotionCalibration] Chinese font unavailable: " + e.Message); }
+            return SupportsChinese(font);
+        }
+
+        private static bool SupportsChinese(TMP_FontAsset font)
+        {
+            if (font == null) return false;
+            foreach (char character in ChineseGlyphs)
+                if (!font.HasCharacter(character)) return false;
+            return true;
         }
 
         private void PositionMarker(RectTransform marker, bool valid, Vector3 origin,

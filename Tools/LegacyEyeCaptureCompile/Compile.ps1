@@ -69,6 +69,15 @@ try {
                 }
                 $responseLines.Add($line)
             }
+            # The calibration-only render scope now explicitly references URP in
+            # GameMain.Runtime.asmdef. A pre-change cached rsp lacks that new ref;
+            # resolve its real reference DLL from the SAME Unity target cache.
+            if ($assemblyName -eq 'GameMain.Runtime' -and
+                !($responseLines | Where-Object { $_ -match '^[-/](?:r|reference):.*Unity\.RenderPipelines\.Universal\.Runtime(?:\.ref)?\.dll' })) {
+                $urpReference = Join-Path $cachedResponse.DirectoryName 'Unity.RenderPipelines.Universal.Runtime.ref.dll'
+                if (!(Test-Path -LiteralPath $urpReference)) { throw "Missing cached URP reference: $urpReference" }
+                $responseLines.Add('-r:"' + $urpReference + '"')
+            }
             $sourceRoot = Join-Path $projectRoot $assemblyRoots[$assemblyName]
             $nestedAsmdefs = @(Get-ChildItem -LiteralPath $sourceRoot -Recurse -Filter '*.asmdef' |
                 Where-Object { $_.DirectoryName -ne $sourceRoot })

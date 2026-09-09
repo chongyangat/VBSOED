@@ -25,6 +25,7 @@ namespace GameLogic
         private TextMeshProUGUI m_ScrollHint;
         private Button m_Start;
         private Button m_Cancel;
+        private Button m_EyesOnly;
         private EyeMotionCalibrationView m_Preview;
         private Func<string> m_ResolveRoot;
         private Func<bool> m_IsRecording;
@@ -94,12 +95,13 @@ namespace GameLogic
                 : (m_Expanded ? "Eye / Motion Calibration  -" : "Eye / Motion Calibration  +"));
             if (!m_Expanded) return;
             bool recording = m_IsRecording != null && m_IsRecording();
-            int readyCount = ReadyQuestCount();
-            m_Start.interactable = !running && !recording && readyCount == 1;
+            bool questReady = EyeMotionCalibrationManager.TryGetReadyQuest(out _, out string readinessProblem);
+            m_Start.interactable = !running && !recording && questReady && TryGetRigidBodyId(out _);
             m_Cancel.interactable = running;
+            m_EyesOnly.interactable = !running;
             m_RigidBodyInput.interactable = !running;
             string warning = recording ? "Stop formal Recording before starting calibration."
-                : readyCount != 1 ? (readyCount == 0 ? "Connect one ready Quest to start." : "Multiple Quest clients: connect only one for calibration.")
+                : !questReady ? readinessProblem
                 : TryGetRigidBodyId(out int rigidBodyId) ? (rigidBodyId == -1
                     ? "WARNING: ID -1 records eyes / Quest head ONLY. No NOKOV comparison."
                     : "NOKOV rigid body " + rigidBodyId + " must be tracked. No data for 8 s will stop the task.")
@@ -108,7 +110,7 @@ namespace GameLogic
             if (manager == null)
             {
                 SetText(m_Status, string.IsNullOrEmpty(m_LocalMessage)
-                    ? "Ready for a separate 46-second acquisition check. This does not calibrate timing automatically."
+                    ? "Not started. Expanding this panel does not start Quest. Click Start after connecting. Each instruction lasts 10 s, then the action begins."
                     : m_LocalMessage);
                 return;
             }
@@ -121,9 +123,18 @@ namespace GameLogic
                     + "  |  PC clock mapping: " + (manager.LatestSample.SyncValid ? "READY" : "NOT READY");
             if (!string.IsNullOrEmpty(manager.DisplayMessage)) statusText += "\n" + manager.DisplayMessage;
             if (!string.IsNullOrEmpty(m_LocalMessage)) statusText += "\n" + m_LocalMessage;
+            bool failed = status.Stage == EyeMotionCalibrationStage.Failed || status.Stage == EyeMotionCalibrationStage.Cancelled;
+            if (!running && failed)
+            {
+                // A retained termination reason must not be replaced by the next
+                // idle connection/ID hint when the participant asks why it ended.
+                statusText = status.Stage + ": " + manager.DisplayMessage + "\n" + statusText;
+                SetText(m_Warning, manager.DisplayMessage);
+            }
+            m_Status.color = failed ? new Color(1f, 0.65f, 0.55f) : Color.white;
             SetText(m_Status, statusText);
             SetText(m_Output, string.IsNullOrEmpty(manager.OutputPath)
-                ? "Output: a new EyeMotionCalibration subfolder under the selected save folder."
+                ? "Output: a new Calibration_date_time subfolder under the selected save folder."
                 : "Output: " + manager.OutputPath);
             if (m_Expanded)
             {
@@ -168,13 +179,13 @@ namespace GameLogic
         private bool TryGetRigidBodyId(out int id) => int.TryParse(m_RigidBodyInput.text,
             NumberStyles.Integer, CultureInfo.InvariantCulture, out id) && id >= -1;
 
-        private static int ReadyQuestCount()
+        private void SelectEyesOnly()
         {
-            if (!NetworkServer.active) return 0;
-            int count = 0;
-            foreach (NetworkConnectionToClient connection in NetworkServer.connections.Values)
-                if (connection != null && connection.isReady && !(connection is LocalConnectionToClient)) count++;
-            return count;
+            // Explicit operator choice only: never silently downgrade a requested
+            // three-source experiment when its NOKOV data is missing.
+            m_RigidBodyInput.text = "-1";
+            m_LocalMessage = "Eyes/HMD-only selected. NO NOKOV comparison will be available. Click Start when ready.";
+            m_NextRefresh = 0f;
         }
 
         private void SetExpanded(bool expanded)
@@ -253,11 +264,13 @@ namespace GameLogic
             MakeText(m_Content.transform, "RigidBodyLabel", "NOKOV rigid body ID", new Vector2(18f, 527f), new Vector2(235f, 36f), 22f);
             m_RigidBodyInput = MakeInput(m_Content.transform, new Vector2(258f, 525f), new Vector2(105f, 38f));
             m_RigidBodyInput.text = PlayerPrefs.GetInt("MocapQuestAlignment.RigidBodyId", 0).ToString(CultureInfo.InvariantCulture);
-            m_Start = MakeButton(m_Content.transform, "Start", "Start (46 s)", new Vector2(380f, 525f), new Vector2(175f, 38f),
+            m_Start = MakeButton(m_Content.transform, "Start", "Start (" + EyeMotionCalibrationProtocol.TotalSeconds.ToString("F0") + " s)", new Vector2(380f, 525f), new Vector2(175f, 38f),
                 new Color(0.02f, 0.45f, 0.5f), StartCalibration);
             m_Cancel = MakeButton(m_Content.transform, "Cancel", "Cancel", new Vector2(571f, 525f), new Vector2(170f, 38f),
                 new Color(0.5f, 0.15f, 0.1f), CancelCalibration);
-            m_Warning = MakeText(m_Content.transform, "Warning", "", new Vector2(18f, 455f), new Vector2(724f, 64f), 20f);
+            m_EyesOnly = MakeButton(m_Content.transform, "EyesOnly", "No NOKOV: Eyes/HMD only (-1)",
+                new Vector2(18f, 480f), new Vector2(390f, 36f), new Color(0.2f, 0.28f, 0.38f), SelectEyesOnly);
+            m_Warning = MakeText(m_Content.transform, "Warning", "", new Vector2(18f, 398f), new Vector2(724f, 76f), 20f);
             m_Warning.color = new Color(1f, 0.82f, 0.4f);
             var previewHost = new GameObject("Preview", typeof(RectTransform));
             previewHost.layer = gameObject.layer;
@@ -265,7 +278,7 @@ namespace GameLogic
             RectTransform previewRect = (RectTransform)previewHost.transform;
             previewRect.anchorMin = previewRect.anchorMax = previewRect.pivot = Vector2.zero;
             previewRect.anchoredPosition = new Vector2(18f, 106f);
-            previewRect.sizeDelta = new Vector2(724f, 344f);
+            previewRect.sizeDelta = new Vector2(724f, 286f);
             m_Preview = EyeMotionCalibrationView.Create(previewRect, false, m_Font);
             m_Output = MakeText(m_Content.transform, "Output", "A new folder is created for every calibration.",
                 new Vector2(18f, 55f), new Vector2(724f, 46f), 18f);

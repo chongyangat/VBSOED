@@ -12,7 +12,8 @@ minimal `Vector3`, `Quaternion`, `NetworkMessage`, and `RigidPoseValue` host typ
 
 Coverage:
 
-- Fixed CSV schema, rectangular Session / Status / Eye / Nokov / End rows.
+- Fixed 146-column CSV schema, rectangular Session / Status / Eye / Nokov / End
+  rows, and protocol version 2 in the existing `schemaVersion` column.
 - Invariant numeric formatting under a decimal-comma culture; CSV quotes, commas,
   and the writer's single-physical-line newline encoding.
 - Value snapshots, nonmatching-session rejection, an empty recording, complete
@@ -35,9 +36,22 @@ Coverage:
   every accepted row still drains in order before End and file closure.
 - Raw-pose unavailability produces empty raw fields while render-only data
   survives; unsynchronized samples do not claim PC-time estimates.
-- Protocol stage boundaries at 0 / 5 / 10 / 22 / 34 / 46 seconds and active-stage
-  classification; negative finite elapsed clamps to preparation, while NaN and
-  either infinity fail explicitly with zero stage elapsed.
+- Protocol v2 boundaries at 0 / 10 / 15 / 25 / 37 / 47 / 59 / 69 / 81 seconds:
+  Preparing (baseline instructions), Baseline, YawInstruction, Yaw,
+  PitchInstruction, Pitch, ValidationInstruction, Validation, then Completed.
+  Four 10-second instruction periods plus 5 / 12 / 12 / 12-second measurements
+  total exactly 81 seconds. Checks include each exact boundary, midpoint, final
+  representable instant before the next stage, and per-stage durations.
+- Stable stage wire values 0–8, appended instruction values 9–11, and explicit
+  instruction / measurement / active classification for all 256 byte values,
+  including terminal and undefined enums. This catches the old enum-range test
+  accidentally treating the appended instruction stages as inactive.
+- Negative finite elapsed clamps to preparation, while NaN and either infinity
+  fail explicitly with zero stage elapsed; completion remains stable for all
+  tested finite elapsed values at or beyond 81 seconds.
+- Instruction and measurement Eye / Status rows are both retained with distinct
+  stage names, correct elapsed clocks, and unchanged eye / raw-head fields, so
+  offline analysis can select measurement phases without losing instruction data.
 - Native subscriber snapshot isolation across sessions: an in-flight callback
   keeps the old subscription, whose stopped writer rejects the late frame; a
   fresh snapshot reaches only the new writer. Both CSVs contain only their own
@@ -46,5 +60,6 @@ Coverage:
 Generated CSV files stay under `bin/.../smoke-artifacts/` and are retained for
 inspection. No Unity editor, headset, Nokov system, or network service is needed.
 These tests exercise host-side storage, **not** timing accuracy, Quest sampling,
-Mirror serialization, native SDK callback correctness, or Unity compilation.
+measurement-only valid-eye counting in the Unity collector, Mirror serialization,
+native SDK callback correctness, or Unity compilation.
 The two timeout cases intentionally take about ten seconds in total.

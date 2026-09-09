@@ -20,6 +20,7 @@ namespace GameMain
         private OVRCameraRig m_Rig;
         private OVRDisplay m_Display;
         private EyeMotionCalibrationView m_View;
+        private EyeMotionCalibrationVisualIsolation m_VisualIsolation;
         private EyeMotionCalibrationStatus m_Status;
         private EyeMotionCalibrationBatch m_Batch;
         private Vector3 m_TrackingPosition, m_TrackingScale;
@@ -71,6 +72,9 @@ namespace GameMain
             { End(EyeMotionCalibrationStage.Failed, "Quest eye source or camera rig became unavailable."); return; }
             if (!TrackingSpaceUnchanged())
             { End(EyeMotionCalibrationStage.Failed, "Tracking origin changed. Re-run calibration after resetting."); return; }
+            try { m_VisualIsolation?.Maintain(); }
+            catch (Exception e)
+            { End(EyeMotionCalibrationStage.Failed, "Calibration display became unavailable: " + e.Message); return; }
             if (now - m_LastEyeAt > 2)
             { End(EyeMotionCalibrationStage.Failed, "No application eye samples for two seconds."); return; }
             if (OVRInput.GetDown(OVRInput.Button.Two))
@@ -135,12 +139,15 @@ namespace GameMain
                 if (forward.sqrMagnitude < 0.5f) throw new InvalidOperationException("Look approximately forward before starting.");
                 m_Status.TargetPosition = head.position + forward * 1.5f;
                 m_Status.TargetRotation = Quaternion.LookRotation(forward, Vector3.up);
-                m_StartTime = m_LastEyeAt = Time.realtimeSinceStartupAsDouble;
                 m_LastEyePoseTime = 0; m_Batch = default;
                 m_View = EyeMotionCalibrationView.Create(transform, true);
                 m_View.SetTargetPose(m_Status.TargetPosition, m_Status.TargetRotation);
+                m_VisualIsolation = EyeMotionCalibrationVisualIsolation.Begin(m_Rig, m_View.gameObject);
                 m_Display = OVRManager.display;
                 if (m_Display != null) m_Display.RecenteredPose += OnRecentered;
+                // Asset/UI setup must not consume the participant's first ten
+                // seconds or the no-sample watchdog's startup grace period.
+                m_StartTime = m_LastEyeAt = Time.realtimeSinceStartupAsDouble;
                 PublishStatus();
             }
             catch (Exception e)
@@ -155,6 +162,11 @@ namespace GameMain
             if (!m_Running || source != m_Source || rig != m_Rig) return;
             try
             {
+                // A before-render failure restores the scene immediately. Never
+                // admit a later eye sample (or complete the task) before Update
+                // notices that the black-field presentation has stopped.
+                if (m_VisualIsolation == null || !m_VisualIsolation.IsActive)
+                { End(EyeMotionCalibrationStage.Failed, "Calibration display isolation stopped."); return; }
                 double now = Time.realtimeSinceStartupAsDouble;
                 m_LastEyeAt = now;
                 UpdateStage(now);
@@ -183,7 +195,8 @@ namespace GameMain
                     SyncValid = sync.IsReady, ClockDiff = sync.ClockDiff, SyncRttMs = sync.RoundTripTimeMs,
                     SyncAgeMs = sync.AgeMs, SyncUncertaintyMs = sync.OffsetUncertaintyMs, SyncSampleCount = sync.SampleCount };
                 if (eye.Has(EyeGeometryFlags.Timing)) m_LastEyePoseTime = eye.PoseOvrSeconds;
-                if (eye.Has(EyeGeometryFlags.CombinedRay) && eye.LeftConfidence >= eye.MinimumHitConfidence &&
+                if (EyeMotionCalibrationProtocol.IsMeasurement(m_Status.Stage) &&
+                    eye.Has(EyeGeometryFlags.CombinedRay) && eye.LeftConfidence >= eye.MinimumHitConfidence &&
                     eye.RightConfidence >= eye.MinimumHitConfidence && !sample.EyeSourceRepeated) m_Status.ValidEyeCount++;
                 if (m_Batch.Count == 0)
                 {
@@ -232,7 +245,7 @@ namespace GameMain
             if (stage == EyeMotionCalibrationStage.Completed)
             {
                 End(m_Status.ValidEyeCount > 0 ? stage : EyeMotionCalibrationStage.Failed,
-                    m_Status.ValidEyeCount > 0 ? "Collection complete; offline validation required." : "No valid unique binocular eye samples. Check eye tracking permission/calibration.");
+                    m_Status.ValidEyeCount > 0 ? "Collection complete; offline validation required." : "No valid unique binocular eye samples during action stages. Check eye tracking permission/calibration.");
                 return;
             }
             if (m_Status.Stage != stage) { m_Status.Stage = stage; PublishStatus(); }
@@ -254,7 +267,11 @@ namespace GameMain
         private void PublishStatus()
         {
             m_LastStatusAt = Time.realtimeSinceStartupAsDouble;
-            m_View?.ShowStatus(m_Status);
+            try
+            {
+                m_View?.ShowStatus(m_Status);
+            }
+            catch (Exception e) { Debug.LogWarning("[EyeMotionCalibration] Status view failed: " + e.Message); }
             try { if (NetworkClient.active && NetworkClient.connection != null) NetworkClient.Send(m_Status, Channels.Reliable); }
             catch (Exception e) { Debug.LogWarning("[EyeMotionCalibration] Status send failed: " + e.Message); }
         }
@@ -275,10 +292,14 @@ namespace GameMain
             PublishStatus(); // same reliable channel, AFTER the final samples
             if (m_Display != null) m_Display.RecenteredPose -= OnRecentered;
             m_Display = null;
+            try { m_VisualIsolation?.Dispose(); }
+            catch (Exception e) { Debug.LogError("[EyeMotionCalibration] Display restore failed: " + e.Message); }
+            finally { m_VisualIsolation = null; }
             try { RunningChanged?.Invoke(false); }
             catch (Exception e) { Debug.LogError("[EyeMotionCalibration] Restore failed: " + e.Message); }
-            m_View?.Close(); m_View = null;
-            m_Batch = default;
+            try { if (m_View != null) m_View.Close(); }
+            catch (Exception e) { Debug.LogError("[EyeMotionCalibration] View cleanup failed: " + e.Message); }
+            finally { m_View = null; m_Batch = default; }
         }
 
         private void OnRecentered() => End(EyeMotionCalibrationStage.Failed, "Headset recentered; old and new tracking origins must not be mixed.");

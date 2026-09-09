@@ -45,20 +45,30 @@ namespace GameMain
             Instance = this;
         }
 
+        public static bool TryGetReadyQuest(out NetworkConnectionToClient selected, out string reason)
+        {
+            selected = null;
+            reason = "";
+            if (!NetworkServer.active) { reason = "PC Mirror server is not running. Start the PC experiment first."; return false; }
+            int remoteCount = 0;
+            foreach (var connection in NetworkServer.connections.Values)
+            {
+                if (connection == null || connection is LocalConnectionToClient) continue;
+                remoteCount++;
+                if (connection.isReady) selected = connection;
+            }
+            if (remoteCount == 0) { reason = "Quest is not connected. Open the Quest app, check the same LAN / PC address, then enter the experiment."; return false; }
+            if (remoteCount != 1) { selected = null; reason = "Multiple remote clients connected. Keep only one Quest for calibration."; return false; }
+            if (selected == null) { reason = "Quest is connected but not ready. Finish Quest Start / scene loading first."; return false; }
+            if (!UDPClockSync.GetSnapshot().IsReady) { reason = "Quest connected; waiting for Quest-PC clock sync READY."; return false; }
+            return true;
+        }
+
         public bool Begin(string recordingRoot, int rigidBodyId)
         {
 #if MANAGER_SERVER
             if (IsRunning) return false;
-            if (!NetworkServer.active) return Refuse("Mirror server is not active.");
-            NetworkConnectionToClient selected = null;
-            foreach (var connection in NetworkServer.connections.Values)
-            {
-                if (connection == null || !connection.isReady || connection is LocalConnectionToClient) continue;
-                if (selected != null) return Refuse("Connect only one Quest for calibration (shared clock mapping).");
-                selected = connection;
-            }
-            if (selected == null) return Refuse("No ready Quest. Connect and enter the experiment scene first.");
-            if (!UDPClockSync.GetSnapshot().IsReady) return Refuse("Wait for the existing Quest-PC clock synchronization to become Ready.");
+            if (!TryGetReadyQuest(out var selected, out string readinessProblem)) return Refuse(readinessProblem);
             if (rigidBodyId < -1) return Refuse("Rigid-body ID must be >= 0; -1 explicitly records eyes/head only.");
             if (string.IsNullOrWhiteSpace(recordingRoot)) return Refuse("Select a recording folder first.");
             uint session = unchecked((uint)DateTime.UtcNow.Ticks ^ (uint)Environment.TickCount);
@@ -132,7 +142,8 @@ namespace GameMain
                 Finish(EyeMotionCalibrationStage.Failed, m_HasAcknowledgement
                     ? "Quest status timed out." : "Quest did not acknowledge. It may need the updated APK.", true);
             else if (m_RigidBodyId >= 0 && now - m_StartedAt > 8 && Interlocked.Read(ref m_Native.Tracked) == 0)
-                Finish(EyeMotionCalibrationStage.Failed, "No tracked NOKOV samples for the selected headset rigid-body ID.", true);
+                Finish(EyeMotionCalibrationStage.Failed, "No tracked NOKOV data for headset rigid-body ID " + m_RigidBodyId
+                    + " within 8 s. This is NOT caused by looking away. Select the tracked HEADSET rigid body, or explicitly choose Eyes/HMD only (-1).", true);
             else if (m_RigidBodyId >= 0 && Interlocked.Read(ref m_Native.LastReceiveTicks) > 0 &&
                 (System.Diagnostics.Stopwatch.GetTimestamp() - Interlocked.Read(ref m_Native.LastReceiveTicks)) /
                 (double)System.Diagnostics.Stopwatch.Frequency > 3)

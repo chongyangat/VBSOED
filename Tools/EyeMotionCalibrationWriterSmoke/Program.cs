@@ -36,7 +36,8 @@ internal static class Program
             ("blocked flush times out without surrendering worker ownership", () => TestStopTimeout(true)),
             ("queue overflow closes admission and drains every accepted row", TestQueueOverflow),
             ("unavailable raw pose stays blank while render-only data survives", TestRenderOnly),
-            ("protocol stage boundaries and active-stage classification", TestProtocolStages),
+            ("protocol v2 timing, wire values and explicit stage classification", TestProtocolStages),
+            ("instruction and measurement samples retain distinct CSV stages", TestInstructionRows),
             ("native callback snapshots isolate stopped and newly started sessions", TestNokovSubscriberSnapshot)
         };
         int failures = 0;
@@ -94,7 +95,7 @@ internal static class Program
                 var eye = csv.OfType("Eye").Single();
                 Equal("42", csv.Cell(eye, "sampleSequence"), "sequence snapshot");
                 Equal("17", csv.Cell(eye, "connectionId"), "connection ID");
-                Numeric(csv, eye, "elapsedSeconds", 11.125);
+                Numeric(csv, eye, "elapsedSeconds", 26.125);
                 Numeric(csv, eye, "stageElapsedSeconds", 1.125);
                 Numeric(csv, eye, "pcReceiveUnixMs", 1700000000101.375);
                 Numeric(csv, eye, "EyeGeometryUnityFrame", 120);
@@ -431,35 +432,144 @@ internal static class Program
 
     private static void TestProtocolStages()
     {
-        var stages = new (double Start, double Duration, EyeMotionCalibrationStage Stage)[]
+        Equal(2, EyeMotionCalibrationProtocol.Version, "protocol v2");
+        Equal(10d, EyeMotionCalibrationProtocol.InstructionSeconds, "ten seconds to read each instruction");
+        Equal(5d, EyeMotionCalibrationProtocol.BaselineSeconds, "five-second baseline measurement");
+        Equal(12d, EyeMotionCalibrationProtocol.MovementSeconds, "twelve-second movement measurement");
+        Equal(81d, EyeMotionCalibrationProtocol.TotalSeconds, "protocol duration");
+
+        // Wire values are deliberately not chronological: extending the protocol
+        // must not renumber previously serialized stages.
+        var wireStages = new[]
         {
-            (0, 5, EyeMotionCalibrationStage.Preparing),
-            (5, 5, EyeMotionCalibrationStage.Baseline),
-            (10, 12, EyeMotionCalibrationStage.Yaw),
-            (22, 12, EyeMotionCalibrationStage.Pitch),
-            (34, 12, EyeMotionCalibrationStage.Validation)
+            EyeMotionCalibrationStage.Idle, EyeMotionCalibrationStage.Preparing,
+            EyeMotionCalibrationStage.Baseline, EyeMotionCalibrationStage.Yaw,
+            EyeMotionCalibrationStage.Pitch, EyeMotionCalibrationStage.Validation,
+            EyeMotionCalibrationStage.Completed, EyeMotionCalibrationStage.Cancelled,
+            EyeMotionCalibrationStage.Failed, EyeMotionCalibrationStage.YawInstruction,
+            EyeMotionCalibrationStage.PitchInstruction, EyeMotionCalibrationStage.ValidationInstruction
         };
-        foreach (var stage in stages)
+        Equal(typeof(byte), Enum.GetUnderlyingType(typeof(EyeMotionCalibrationStage)), "stage wire type remains byte");
+        Equal(wireStages.Length, Enum.GetValues<EyeMotionCalibrationStage>().Length, "expected complete stage set");
+        for (int i = 0; i < wireStages.Length; i++)
+            Equal(i, (int)wireStages[i], "stable wire value: " + wireStages[i]);
+
+        var stages = new (double Start, double Duration, EyeMotionCalibrationStage Stage, bool Instruction)[]
         {
+            (0, 10, EyeMotionCalibrationStage.Preparing, true),
+            (10, 5, EyeMotionCalibrationStage.Baseline, false),
+            (15, 10, EyeMotionCalibrationStage.YawInstruction, true),
+            (25, 12, EyeMotionCalibrationStage.Yaw, false),
+            (37, 10, EyeMotionCalibrationStage.PitchInstruction, true),
+            (47, 12, EyeMotionCalibrationStage.Pitch, false),
+            (59, 10, EyeMotionCalibrationStage.ValidationInstruction, true),
+            (69, 12, EyeMotionCalibrationStage.Validation, false)
+        };
+        Equal(81d, stages.Sum(item => item.Duration), "independent stage durations add to total");
+        Equal(40d, stages.Where(item => item.Instruction).Sum(item => item.Duration), "four full instruction periods");
+        Equal(41d, stages.Where(item => !item.Instruction).Sum(item => item.Duration), "measurement-only duration");
+        for (int i = 0; i < stages.Length; i++)
+        {
+            var stage = stages[i];
             Equal(stage.Stage, EyeMotionCalibrationProtocol.StageAt(stage.Start, out double startElapsed), "stage starts at " + stage.Start);
             Equal(0d, startElapsed, "stage clock resets at boundary");
+            Equal(stage.Duration, EyeMotionCalibrationProtocol.StageDuration(stage.Stage), "stage duration: " + stage.Stage);
+            Equal(stage.Stage, EyeMotionCalibrationProtocol.StageAt(stage.Start + stage.Duration / 2, out double middleElapsed), "stage midpoint");
+            Equal(stage.Duration / 2, middleElapsed, "stage-local elapsed at midpoint");
             Equal(stage.Stage, EyeMotionCalibrationProtocol.StageAt(stage.Start + stage.Duration - 0.125, out double tailElapsed), "stage remains active until next boundary");
             Equal(stage.Duration - 0.125, tailElapsed, "stage-local elapsed at tail");
+            double beforeEnd = Math.BitDecrement(stage.Start + stage.Duration);
+            Equal(stage.Stage, EyeMotionCalibrationProtocol.StageAt(beforeEnd, out double beforeEndElapsed), "last representable instant before next boundary");
+            Equal(beforeEnd - stage.Start, beforeEndElapsed, "stage-local elapsed immediately before boundary");
+            Check(beforeEndElapsed >= 0 && beforeEndElapsed < stage.Duration, "active elapsed remains within stage duration");
+            if (i + 1 < stages.Length)
+                Equal(stage.Start + stage.Duration, stages[i + 1].Start, "contiguous stage schedule");
         }
-        Equal(EyeMotionCalibrationStage.Completed, EyeMotionCalibrationProtocol.StageAt(46, out double completedElapsed), "complete at 46 seconds");
-        Equal(0d, completedElapsed, "completed stage clock");
-        Equal(46d, EyeMotionCalibrationProtocol.TotalSeconds, "protocol duration");
-        Equal(EyeMotionCalibrationStage.Preparing, EyeMotionCalibrationProtocol.StageAt(-1, out double clamped), "negative elapsed clamps to preparation");
-        Equal(0d, clamped, "negative elapsed clamped to zero");
+        foreach (double elapsed in new[] { 81d, Math.BitIncrement(81d), 99d, double.MaxValue })
+        {
+            Equal(EyeMotionCalibrationStage.Completed, EyeMotionCalibrationProtocol.StageAt(elapsed, out double completedElapsed), "complete at and beyond 81 seconds");
+            Equal(0d, completedElapsed, "completed stage clock");
+        }
+        foreach (double elapsed in new[] { -double.Epsilon, -1d, -double.MaxValue })
+        {
+            Equal(EyeMotionCalibrationStage.Preparing, EyeMotionCalibrationProtocol.StageAt(elapsed, out double clamped), "negative elapsed clamps to preparation");
+            Equal(0d, clamped, "negative elapsed clamped to zero");
+        }
         foreach (double nonFinite in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity })
         {
             Equal(EyeMotionCalibrationStage.Failed, EyeMotionCalibrationProtocol.StageAt(nonFinite, out double invalidElapsed),
                 "non-finite elapsed fails explicitly: " + nonFinite.ToString(CultureInfo.InvariantCulture));
             Equal(0d, invalidElapsed, "failed non-finite stage resets its clock to zero");
         }
-        Equal(EyeMotionCalibrationStage.Completed, EyeMotionCalibrationProtocol.StageAt(99, out _), "stays complete beyond final boundary");
-        foreach (EyeMotionCalibrationStage stage in Enum.GetValues<EyeMotionCalibrationStage>())
-            Equal(stages.Any(item => item.Stage == stage), EyeMotionCalibrationProtocol.IsActive(stage), "active classification: " + stage);
+
+        // Enumerate undefined values too, and reject accidental enum-range
+        // classification that would omit instruction stages appended after Failed.
+        for (int value = byte.MinValue; value <= byte.MaxValue; value++)
+        {
+            var stage = (EyeMotionCalibrationStage)value;
+            bool instruction = stages.Any(item => item.Stage == stage && item.Instruction);
+            bool measurement = stages.Any(item => item.Stage == stage && !item.Instruction);
+            Equal(instruction, EyeMotionCalibrationProtocol.IsInstruction(stage), "instruction classification: " + stage);
+            Equal(measurement, EyeMotionCalibrationProtocol.IsMeasurement(stage), "measurement classification: " + stage);
+            Equal(instruction || measurement, EyeMotionCalibrationProtocol.IsActive(stage), "active is union of instruction and measurement: " + stage);
+            Check(!(EyeMotionCalibrationProtocol.IsInstruction(stage) && EyeMotionCalibrationProtocol.IsMeasurement(stage)), "instruction and measurement are disjoint: " + stage);
+            if (!instruction && !measurement)
+                Equal(0d, EyeMotionCalibrationProtocol.StageDuration(stage), "inactive or undefined stages have no timed duration: " + stage);
+        }
+    }
+
+    private static void TestInstructionRows()
+    {
+        var phases = new (EyeMotionCalibrationStage Stage, double Start)[]
+        {
+            (EyeMotionCalibrationStage.Preparing, 0),
+            (EyeMotionCalibrationStage.Baseline, 10),
+            (EyeMotionCalibrationStage.YawInstruction, 15),
+            (EyeMotionCalibrationStage.Yaw, 25),
+            (EyeMotionCalibrationStage.PitchInstruction, 37),
+            (EyeMotionCalibrationStage.Pitch, 47),
+            (EyeMotionCalibrationStage.ValidationInstruction, 59),
+            (EyeMotionCalibrationStage.Validation, 69)
+        };
+        string path = CsvPath("instruction-measurement-stages");
+        using (var writer = new EyeMotionCalibrationWriter(path, Session))
+        {
+            for (int i = 0; i < phases.Length; i++)
+            {
+                var phase = phases[i];
+                var status = MakeStatus("stage transition");
+                status.Stage = phase.Stage;
+                status.Elapsed = phase.Start;
+                status.StageElapsed = 0;
+                Check(writer.EnqueueStatus(status, 1000 + i * 2), "stage status accepted: " + phase.Stage);
+                var sample = MakeEye((ulong)(i + 1));
+                sample.Stage = phase.Stage;
+                sample.Elapsed = phase.Start + 0.125;
+                sample.StageElapsed = 0.125;
+                Check(writer.EnqueueEye(17, sample, 1001 + i * 2), "instruction and measurement samples both retained: " + phase.Stage);
+            }
+            Check(writer.Stop("all phases retained"), "instruction recording drains successfully");
+            var csv = ReadCsv(path);
+            AssertCounts(writer, csv, phases.Length * 2);
+            var statuses = csv.OfType("Status").ToArray();
+            var eyes = csv.OfType("Eye").ToArray();
+            Equal(phases.Length, statuses.Length, "every stage status retained");
+            Equal(phases.Length, eyes.Length, "instruction samples are not filtered out");
+            for (int i = 0; i < phases.Length; i++)
+            {
+                Equal(phases[i].Stage.ToString(), csv.Cell(statuses[i], "stage"), "status stage retains distinct phase name");
+                Equal(phases[i].Stage.ToString(), csv.Cell(eyes[i], "stage"), "eye stage retains distinct phase name");
+                Equal((i + 1).ToString(CultureInfo.InvariantCulture), csv.Cell(eyes[i], "sampleSequence"), "phase samples keep admission order");
+                Numeric(csv, statuses[i], "elapsedSeconds", phases[i].Start);
+                Numeric(csv, statuses[i], "stageElapsedSeconds", 0);
+                Numeric(csv, eyes[i], "elapsedSeconds", phases[i].Start + 0.125);
+                Numeric(csv, eyes[i], "stageElapsedSeconds", 0.125);
+                Numeric(csv, eyes[i], "EyeGeometryLeftOriginX", 1.25);
+                Numeric(csv, eyes[i], "HeadRawTrackingX_m", 0.125);
+            }
+            Check(eyes.Select(row => csv.Cell(row, "stage")).Distinct(StringComparer.Ordinal).Count() == phases.Length,
+                "instruction and measurement phases can be separated offline without changing CSV shape");
+        }
     }
 
     private static void TestNokovSubscriberSnapshot()
@@ -564,7 +674,7 @@ internal static class Program
     private static EyeMotionCalibrationStatus MakeStatus(string reason) => new EyeMotionCalibrationStatus
     {
         Version = EyeMotionCalibrationProtocol.Version, Session = Session,
-        Stage = EyeMotionCalibrationStage.Yaw, Elapsed = 11.125, StageElapsed = 1.125,
+        Stage = EyeMotionCalibrationStage.Yaw, Elapsed = 26.125, StageElapsed = 1.125,
         SampleCount = 10, ValidEyeCount = 9, Reason = reason,
         TargetPosition = new Vector3(7.25f, 8.5f, 9.75f), TargetRotation = new Quaternion(0, 0, 0, 1)
     };
@@ -572,7 +682,7 @@ internal static class Program
     private static EyeMotionCalibrationSample MakeEye(ulong sequence) => new EyeMotionCalibrationSample
     {
         Session = Session, Sequence = sequence, Stage = EyeMotionCalibrationStage.Yaw,
-        Elapsed = 11.125, StageElapsed = 1.125, EyeSourceRepeated = true,
+        Elapsed = 26.125, StageElapsed = 1.125, EyeSourceRepeated = true,
         Eye = new EyeGeometrySample
         {
             Flags = (EyeGeometryFlags)1023, Sequence = 7, Session = 1700000000000L, Frame = 120, Phase = 0,
@@ -642,7 +752,11 @@ internal static class Program
             "NokovUnityQuatX,NokovUnityQuatY,NokovUnityQuatZ,NokovUnityQuatW";
         Check(csv.Header.Skip(prefix.Length + EyeGeometryCodec.AddedColumnCount)
             .SequenceEqual(suffix.Split(',')), "fixed calibration schema suffix and order");
-        foreach (var row in csv.Rows.Skip(1)) Equal(csv.Header.Length, row.Length, "rectangular " + csv.Cell(row, "rowType") + " row");
+        foreach (var row in csv.Rows.Skip(1))
+        {
+            Equal(csv.Header.Length, row.Length, "rectangular " + csv.Cell(row, "rowType") + " row");
+            Equal("2", csv.Cell(row, "schemaVersion"), "protocol v2 is recorded in the unchanged schemaVersion column");
+        }
         return csv;
     }
 
