@@ -16,6 +16,7 @@ namespace GameMain
         public double LastSampleReceivedRealtime { get; private set; } = double.NegativeInfinity;
         public double LastUniqueEyeReceivedRealtime { get; private set; } = double.NegativeInfinity;
         public string OutputPath { get; private set; } = "";
+        public string RecordingDirectory { get; private set; } = "";
         public string DisplayMessage { get; private set; } = "Ready. Calibration is separate from Start Recording.";
         public ulong ReceivedEyeCount { get; private set; }
         private EyeMotionCalibrationWriter m_Writer;
@@ -70,11 +71,13 @@ namespace GameMain
             if (session == 0) session = 1;
             try
             {
-                string folder = Path.Combine(Path.GetFullPath(recordingRoot), "Calibration_" +
+                string sessionDirectory = Path.GetFullPath(recordingRoot);
+                string folder = Path.Combine(sessionDirectory, "Calibration_" +
                     DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + "_" + Guid.NewGuid().ToString("N").Substring(0, 8));
                 OutputPath = Path.Combine(folder, EyeMotionCalibrationProtocol.FileName);
                 Directory.CreateDirectory(folder);
                 m_Writer = new EyeMotionCalibrationWriter(OutputPath, session);
+                RecordingDirectory = sessionDirectory;
                 m_Connection = selected;
                 ReceivedEyeCount = 0; m_LastSequence = 0; HasSample = false;
                 LastSampleReceivedRealtime = double.NegativeInfinity;
@@ -106,6 +109,33 @@ namespace GameMain
         }
 
         private bool Refuse(string reason) { DisplayMessage = reason; return false; }
+
+        /// <summary>
+        /// PC-main-thread observation of Record overlap, not a sensor capture time
+        /// or an exact first/last formal sample timestamp. Stage/elapsed are the
+        /// latest Quest status snapshot. Preserve the CSV schema and live status.
+        /// </summary>
+        public void AnnotateFormalRecording(string eventName, string recordingDirectory)
+        {
+#if MANAGER_SERVER
+            if (!IsRunning || m_Writer == null || string.IsNullOrEmpty(recordingDirectory)) return;
+            if (eventName != "RecordAlreadyActive" && eventName != "RecordStarted" && eventName != "RecordStopped") return;
+            try
+            {
+                string supplied = Path.GetFullPath(recordingDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string owned = RecordingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var comparison = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                if (!string.Equals(supplied, owned, comparison)) return;
+            }
+            catch (Exception) { return; }
+
+            var annotation = Status;
+            annotation.Reason = "PC_RECORD_BOUNDARY:" + eventName + " (PC observation; not sensor capture time)";
+            // Queue/IO failure is handled by the existing Update watchdog. Do not
+            // stop or throw into the independent formal recording lifecycle here.
+            m_Writer.EnqueueStatus(annotation, UDPClockSync.GetLocalUnixTimeMsD());
+#endif
+        }
 
         private void Update()
         {

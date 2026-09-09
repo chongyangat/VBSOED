@@ -23,8 +23,8 @@ namespace GameLogic
 
         /// <summary>
         /// Reserve the next trial's directory without starting any formal writer
-        /// or creating a .vbsoedtd manifest. Calibration stays separate in time,
-        /// but its child folder travels with the subsequent trial's CSV files.
+        /// or creating a .vbsoedtd manifest. Calibration has its own lifecycle
+        /// and may overlap Record; its child folder stays with this trial's CSV files.
         /// </summary>
         public string PrepareCalibrationRecordingDirectory(string saveRoot) =>
             m_RecordingDirectory.PrepareCalibration(saveRoot);
@@ -34,6 +34,9 @@ namespace GameLogic
 
         public void SelectRecordingSaveRoot(string saveRoot) =>
             m_RecordingDirectory.SelectSaveRoot(saveRoot);
+
+        public bool CanBeginRecording(string saveRoot, string runningCalibrationDirectory, out string reason) =>
+            m_RecordingDirectory.CanBeginRecording(saveRoot, runningCalibrationDirectory, out reason);
 
         #region 保存
 

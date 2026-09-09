@@ -18,6 +18,10 @@ internal static class Program
         {
             ("full task without NOKOV; compatible control and CSV", FullTaskWithoutNokov),
             ("calibration CSV shares reserved experiment session exactly once", CalibrationRecordingDirectoryIntegration),
+            ("Record-first calibration stays in the active recording directory", RecordFirstCalibration),
+            ("calibration-first Record may start before calibration completes", RecordDuringCalibration),
+            ("Record annotations preserve live state and use PC observation timestamps", RecordAnnotations),
+            ("Record annotations never keep a silent Quest alive", AnnotationDoesNotRefreshWatchdog),
             ("PC server, one ready Quest and clock readiness remain required", ReadinessGuards),
             ("missing Quest acknowledgement times out", () => FailureGuard(h => { Time.realtimeSinceStartupAsDouble = 8.01; h.Tick(); }, "did not acknowledge")),
             ("acknowledged Quest silence times out", () => FailureGuard(h => { h.Status(); Time.realtimeSinceStartupAsDouble = 8.01; h.Tick(); }, "status timed out")),
@@ -89,6 +93,92 @@ internal static class Program
         Check(!Directory.GetFiles(nextRecording, EyeMotionCalibrationProtocol.FileName, SearchOption.AllDirectories).Any(),
             "next recording contains no previous calibration CSV under any subdirectory");
         Check(File.Exists(calibrationCsv), "earlier calibration remains retained in original session");
+    }
+
+    private static void RecordFirstCalibration()
+    {
+        using var h = new Harness();
+        var directory = new ExperimentRecordingDirectory();
+        string recording = directory.BeginRecording(h.Root);
+        string formalCsv = Path.Combine(recording, "EyesTracking_host.csv");
+        using (var formalWriter = new StreamWriter(formalCsv))
+        {
+            formalWriter.WriteLine("existing formal data");
+            Check(h.Manager.Begin(recording), "calibration starts in current Record directory");
+            h.Manager.AnnotateFormalRecording("RecordAlreadyActive", recording);
+            h.Status(); h.Eye(1);
+            formalWriter.WriteLine("formal data during calibration");
+            h.Manager.AnnotateFormalRecording("RecordStopped", recording);
+        }
+        Check(h.Manager.IsRunning, "stopping Record does not stop independent calibration");
+        Check(!directory.CanBeginRecording(h.Root, h.Manager.RecordingDirectory, out _), "do not split active calibration across two Records");
+        h.Eye(2); h.Status(EyeMotionCalibrationStage.Completed, 2);
+        Check(h.Manager.Status.Stage == EyeMotionCalibrationStage.Completed, "calibration continues after Record stop");
+        Check(Path.GetDirectoryName(Path.GetDirectoryName(h.Manager.OutputPath)) == recording, "calibration never migrated");
+        Check(File.ReadAllLines(formalCsv).Length == 2, "formal data retained");
+        Check(directory.CanBeginRecording(h.Root, null, out _), "completed calibration releases next Record");
+        Check(directory.BeginRecording(h.Root) != recording, "next trial gets a new directory");
+    }
+
+    private static void RecordDuringCalibration()
+    {
+        using var h = new Harness();
+        var directory = new ExperimentRecordingDirectory();
+        string reserved = directory.PrepareCalibration(h.Root);
+        Check(h.Manager.Begin(reserved), "start calibration first");
+        h.Status(); h.Eye(1);
+        Check(directory.CanBeginRecording(h.Root, h.Manager.RecordingDirectory, out _), "running calibration allows first Record");
+        string recording = directory.BeginRecording(h.Root);
+        Check(recording == reserved, "Record consumes the still-running calibration's reservation");
+        h.Manager.AnnotateFormalRecording("RecordStarted", recording);
+        h.Eye(2);
+        h.Manager.AnnotateFormalRecording("RecordStopped", recording);
+        Check(h.Manager.IsRunning, "Record boundaries do not interrupt calibration");
+        Check(!directory.CanBeginRecording(h.Root, h.Manager.RecordingDirectory, out _), "second Record waits for active calibration");
+        h.Manager.Cancel();
+        Check(directory.CanBeginRecording(h.Root, null, out _), "cancelled calibration also releases next Record");
+        Check(File.ReadAllLines(h.Manager.OutputPath).Count(line => line.Split(',')[1] == "Eye") == 2, "all calibration samples retained across boundaries");
+    }
+
+    private static void RecordAnnotations()
+    {
+        using var h = new Harness(); h.Start(); h.Status(EyeMotionCalibrationStage.Yaw);
+        var status = h.Manager.Status;
+        string message = h.Manager.DisplayMessage;
+        string[] names = { "RecordAlreadyActive", "RecordStarted", "RecordStopped" };
+        for (int index = 0; index < names.Length; index++)
+        {
+            Time.realtimeSinceStartupAsDouble = index + 0.125;
+            h.Manager.AnnotateFormalRecording(names[index], h.Root + Path.DirectorySeparatorChar);
+        }
+        h.Manager.AnnotateFormalRecording("RecordStarted", Path.Combine(h.Root, "other-session"));
+        h.Manager.AnnotateFormalRecording("unsupported", h.Root);
+        h.Manager.AnnotateFormalRecording("RecordStarted", null);
+        Check(h.Manager.Status.Equals(status) && h.Manager.DisplayMessage == message, "annotations never replace Quest status or UI reason");
+        Check(h.Manager.ReceivedEyeCount == 0 && h.Manager.IsRunning, "annotations do not count as samples or terminate task");
+        h.Manager.Cancel();
+        string csv = File.ReadAllText(h.Manager.OutputPath);
+        h.Manager.AnnotateFormalRecording("RecordStarted", h.Root);
+        Check(File.ReadAllText(h.Manager.OutputPath) == csv, "no append after stop");
+        var rows = File.ReadAllLines(h.Manager.OutputPath).Select(line => line.Split(',')).ToArray();
+        Check(rows.All(row => row.Length == 146), "CSV schema unchanged for markers");
+        var markers = rows.Where(row => row[1] == "Status" && row[9].StartsWith("PC_RECORD_BOUNDARY:")).ToArray();
+        Check(markers.Length == names.Length, "only matching directory and supported events are written");
+        for (int index = 0; index < markers.Length; index++)
+        {
+            Check(markers[index][9].Contains(names[index]) && markers[index][9].Contains("not sensor capture time"), "explicit event and timestamp semantics");
+            double actual = double.Parse(markers[index][6], System.Globalization.CultureInfo.InvariantCulture);
+            Check(actual == 1700000000000d + (index + 0.125) * 1000d, "timestamp is annotation observation, not latest status receive time");
+        }
+    }
+
+    private static void AnnotationDoesNotRefreshWatchdog()
+    {
+        using var h = new Harness(); h.Start(); h.Status();
+        Time.realtimeSinceStartupAsDouble = 8.01;
+        h.Manager.AnnotateFormalRecording("RecordStopped", h.Root);
+        h.Tick();
+        Check(!h.Manager.IsRunning && h.Manager.DisplayMessage.Contains("status timed out"), "PC annotations do not mask a lost Quest");
     }
 
     private static void ReadinessGuards()

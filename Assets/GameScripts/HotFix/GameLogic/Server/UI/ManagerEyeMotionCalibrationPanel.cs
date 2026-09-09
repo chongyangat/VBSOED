@@ -60,10 +60,10 @@ namespace GameLogic
 #endif
         }
 
-        public void ShowRecordingBlocked()
+        public void ShowRecordingBlocked(string reason)
         {
 #if MANAGER_SERVER
-            m_LocalMessage = "Formal recording blocked: finish or cancel Eye / Motion Calibration first.";
+            m_LocalMessage = reason;
             if (m_Root != null) SetExpanded(true);
             m_NextRefresh = 0f;
 #endif
@@ -96,10 +96,10 @@ namespace GameLogic
             if (!m_Expanded) return;
             bool recording = m_IsRecording != null && m_IsRecording();
             bool questReady = EyeMotionCalibrationManager.TryGetReadyQuest(out _, out string readinessProblem);
-            m_Start.interactable = !running && !recording && questReady;
+            m_Start.interactable = !running && questReady;
             m_Cancel.interactable = running;
-            string warning = recording ? "Stop formal Recording before starting calibration."
-                : !questReady ? readinessProblem
+            string warning = !questReady ? readinessProblem
+                : recording ? "Recording continues during calibration. Treat this interval as calibration, not task behavior."
                 : "Ready. Eye / Quest head recording does not require external motion capture.";
             SetText(m_Warning, warning);
             if (manager == null)
@@ -129,17 +129,13 @@ namespace GameLogic
             m_Status.color = failed ? new Color(1f, 0.65f, 0.55f) : Color.white;
             SetText(m_Status, statusText);
             SetText(m_Output, string.IsNullOrEmpty(manager.OutputPath)
-                ? "Output: Calibration_date_time inside the next experiment recording folder."
+                ? "Output: Calibration_date_time inside the current or next experiment recording folder."
                 : "Output: " + manager.OutputPath);
         }
 
         private void StartCalibration()
         {
-            if (m_IsRecording != null && m_IsRecording())
-            {
-                m_LocalMessage = "Stop formal Recording first. Calibration was not started.";
-                return;
-            }
+            if (EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning) return;
             if (!EyeMotionCalibrationManager.TryGetReadyQuest(out _, out string readinessProblem))
             {
                 m_LocalMessage = readinessProblem;
@@ -154,6 +150,8 @@ namespace GameLogic
             m_LocalMessage = string.Empty;
             EyeMotionCalibrationManager manager = EyeMotionCalibrationManager.EnsureInstance();
             if (!manager.Begin(root)) m_LocalMessage = manager.DisplayMessage;
+            else if (m_IsRecording != null && m_IsRecording())
+                manager.AnnotateFormalRecording("RecordAlreadyActive", root);
             SetExpanded(true);
             m_NextRefresh = 0f;
         }
@@ -243,7 +241,7 @@ namespace GameLogic
                 new Color(0.02f, 0.45f, 0.5f), StartCalibration);
             m_Cancel = MakeButton(m_Content.transform, "Cancel", "Cancel", new Vector2(571f, 525f), new Vector2(170f, 38f),
                 new Color(0.5f, 0.15f, 0.1f), CancelCalibration);
-            MakeText(m_Content.transform, "RecordingFolderHint", "Calibration and the next Recording share one experiment folder.",
+            MakeText(m_Content.transform, "RecordingFolderHint", "Calibration shares the current or next Recording folder.",
                 new Vector2(18f, 480f), new Vector2(724f, 36f), 20f);
             m_Warning = MakeText(m_Content.transform, "Warning", "", new Vector2(18f, 398f), new Vector2(724f, 76f), 20f);
             m_Warning.color = new Color(1f, 0.82f, 0.4f);
@@ -255,7 +253,7 @@ namespace GameLogic
             previewRect.anchoredPosition = new Vector2(18f, 106f);
             previewRect.sizeDelta = new Vector2(724f, 286f);
             m_Preview = EyeMotionCalibrationFirstPersonPreview.Create(transform, previewRect, m_Font);
-            m_Output = MakeText(m_Content.transform, "Output", "Output: Calibration_date_time inside the next experiment recording folder.",
+            m_Output = MakeText(m_Content.transform, "Output", "Output: Calibration_date_time inside the current or next experiment recording folder.",
                 new Vector2(18f, 55f), new Vector2(724f, 46f), 18f);
             m_Output.overflowMode = TextOverflowModes.Ellipsis;
         }

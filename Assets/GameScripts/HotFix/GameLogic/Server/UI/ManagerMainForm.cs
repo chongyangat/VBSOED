@@ -95,6 +95,12 @@ namespace GameLogic
         /// </summary>
         private void OnSelectSavePath()
         {
+            if ((m_RecordToggle != null && m_RecordToggle.isOn) ||
+                (EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning))
+            {
+                Log.Warning("Finish Recording and calibration before changing the save folder. Active files keep their original folder.");
+                return;
+            }
             string initialPath = HasConfiguredSavePath()
                 ? m_SavedPathText.text
                 : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
@@ -225,16 +231,19 @@ namespace GameLogic
         private void OnStartStopRecord(bool isOn)
         {
             string savePath = string.Empty;
+            EyeMotionCalibrationManager calibration = EyeMotionCalibrationManager.Instance;
+            bool calibrationRunning = calibration != null && calibration.IsRunning;
 
             // 开始录制
             if (isOn)
             {
 #if MANAGER_SERVER
-                if (EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning)
+                if (m_HandStopPending || (m_HandRigidPoseWriter != null && m_HandRigidPoseWriter.IsRecording))
                 {
-                    Log.Warning("Finish or cancel Eye / Motion Calibration before starting formal recording.");
+                    const string reason = "Previous Palm/Wrist recording is still closing. Wait before starting the next Recording.";
+                    Log.Warning(reason);
                     m_RecordToggle.SetIsOnWithoutNotify(false);
-                    m_EyeMotionCalibrationPanel?.ShowRecordingBlocked();
+                    m_EyeMotionCalibrationPanel?.ShowRecordingBlocked(reason);
                     return;
                 }
 #endif
@@ -246,6 +255,20 @@ namespace GameLogic
                     m_RecordToggle.SetIsOnWithoutNotify(false);
                     return;
                 }
+
+#if MANAGER_SERVER
+                // Calibration-first can consume its pending folder while still
+                // running. A calibration already attached to a stopped Record
+                // must finish before another Record can create a different trial.
+                if (!SchemeSys.Instance.CanBeginRecording(savePath,
+                        calibrationRunning ? calibration.RecordingDirectory : null, out string directoryProblem))
+                {
+                    Log.Warning(directoryProblem);
+                    m_RecordToggle.SetIsOnWithoutNotify(false);
+                    m_EyeMotionCalibrationPanel?.ShowRecordingBlocked(directoryProblem);
+                    return;
+                }
+#endif
 
                 m_CurrentSchemeFolderPath = string.Empty;
                 m_PerformanceRecordingPending = false;
@@ -272,8 +295,10 @@ namespace GameLogic
                 // so a fresh burst must not depend on the performance Toggle.
                 // Recording starts immediately, but mapped PC columns stay empty
                 // until the four-timestamp estimate reports Ready.
-                UDPClockSync.RequestImmediateSyncBurst();
-                Log.Info("Clock synchronization started; Quest-to-PC timestamps remain invalid until sync state is Ready.");
+                UDPClockSync.RequestImmediateSyncBurst(resetEstimate: !calibrationRunning);
+                Log.Info(calibrationRunning
+                    ? "Clock synchronization refreshed without resetting the active calibration's time mapping."
+                    : "Clock synchronization started; Quest-to-PC timestamps remain invalid until sync state is Ready.");
 
                 // 启动商品运动数据录制
                 StartProductMovementRecorder();
@@ -282,6 +307,7 @@ namespace GameLogic
             }
             else
             {
+                calibration?.AnnotateFormalRecording("RecordStopped", m_CurrentSchemeFolderPath);
                 // 停止性能监控并导出数据
                 StopPerformanceMonitorAndExport();
                 // 停止商品运动数据录制
@@ -302,6 +328,7 @@ namespace GameLogic
             if (isOn)
             {
                 schemeEvent.SaveStart(m_SavedPathText.text);
+                calibration?.AnnotateFormalRecording("RecordStarted", m_CurrentSchemeFolderPath);
 
                 // SchemeSys normally creates a timestamped session folder and
                 // synchronously invokes OnSchemeFolderCreated. Keep a direct
@@ -1097,6 +1124,15 @@ namespace GameLogic
 #if MANAGER_SERVER
         private string ResolveCalibrationRecordingDirectory()
         {
+            if (m_RecordToggle != null && m_RecordToggle.isOn)
+            {
+                // Use the actual folder opened by SchemeSys, never a future
+                // reservation or the Browse root while Record is active.
+                if (!string.IsNullOrEmpty(m_CurrentSchemeFolderPath) && Directory.Exists(m_CurrentSchemeFolderPath))
+                    return m_CurrentSchemeFolderPath;
+                Log.Error("Current Recording folder is unavailable; calibration was not started.");
+                return null;
+            }
             if (!TryResolveSavePath(out string saveRoot)) return null;
             try
             {
@@ -1241,8 +1277,7 @@ namespace GameLogic
             m_EyeMotionCalibrationPanel.Open(
                 m_RecordTime != null ? m_RecordTime.font : m_UserName.font,
                 ResolveCalibrationRecordingDirectory,
-                () => (m_RecordToggle != null && m_RecordToggle.isOn) || m_HandStopPending
-                    || (m_HandRigidPoseWriter != null && m_HandRigidPoseWriter.IsRecording));
+                () => m_RecordToggle != null && m_RecordToggle.isOn);
 #endif
             // 添加监听
             m_CollectButton.onClick.AddListener(OnEnterCollectMode);
@@ -1295,6 +1330,9 @@ namespace GameLogic
         public override void OnUpdate(float elapseSeconds, float realElapseSeconds)
         {
             UpdateHandRigidPoseRecording();
+            if (m_SelectSavePathButton != null)
+                m_SelectSavePathButton.interactable = !m_RecordToggle.isOn &&
+                    !(EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning);
 
             if (m_PerformanceRecordingPending && m_RecordToggle.isOn)
             {
