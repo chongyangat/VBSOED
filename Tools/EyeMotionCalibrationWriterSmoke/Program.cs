@@ -38,7 +38,13 @@ internal static class Program
             ("unavailable raw pose stays blank while render-only data survives", TestRenderOnly),
             ("protocol v2 timing, wire values and explicit stage classification", TestProtocolStages),
             ("instruction and measurement samples retain distinct CSV stages", TestInstructionRows),
-            ("native callback snapshots isolate stopped and newly started sessions", TestNokovSubscriberSnapshot)
+            ("native callback snapshots isolate stopped and newly started sessions", TestNokovSubscriberSnapshot),
+            ("head projection composes tracking translation, rotation and non-unit scale", ProjectionTests.HeadTrackingTransform),
+            ("head projection never falls back to raw pose", ProjectionTests.RenderPoseOnly),
+            ("head projection rejects invalid values without leaking partial outputs", ProjectionTests.InvalidHeadValues),
+            ("scientific target error reproduces known zero and ten-degree rays", ProjectionTests.KnownTargetAngles),
+            ("target error rejects invalid rays, confidence and targets", ProjectionTests.InvalidTargetValues),
+            ("target error ignores physics hit and unrelated legacy or head data", ProjectionTests.IndependentScientificRay)
         };
         int failures = 0;
         foreach (var test in tests)

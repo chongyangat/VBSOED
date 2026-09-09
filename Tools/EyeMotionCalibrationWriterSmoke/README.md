@@ -63,3 +63,11 @@ These tests exercise host-side storage, **not** timing accuracy, Quest sampling,
 measurement-only valid-eye counting in the Unity collector, Mirror serialization,
 native SDK callback correctness, or Unity compilation.
 The two timeout cases intentionally take about ten seconds in total.
+
+## PC first-person reconstruction geometry (2026-09-09)
+
+The project also links the production `EyeMotionCalibrationProjection` helper.
+Six extra host tests cover tracking TRS composition, render-only head selection,
+finite/quaternion validation, known angular target errors, confidence/flag gates,
+and independence from legacy/physics hits. Total: 20 tests. This does not execute
+the Unity camera, UI, RenderTexture or headset optics.

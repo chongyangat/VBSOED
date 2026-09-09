@@ -26,7 +26,7 @@ namespace GameLogic
         private Button m_Start;
         private Button m_Cancel;
         private Button m_EyesOnly;
-        private EyeMotionCalibrationView m_Preview;
+        private EyeMotionCalibrationFirstPersonPreview m_Preview;
         private Func<string> m_ResolveRoot;
         private Func<bool> m_IsRecording;
         private bool m_Open;
@@ -60,6 +60,7 @@ namespace GameLogic
             m_ResolveRoot = null;
             m_IsRecording = null;
             if (m_Root != null) m_Root.SetActive(false);
+            if (m_Preview != null) m_Preview.StopPreview();
 #endif
         }
 
@@ -88,6 +89,9 @@ namespace GameLogic
             FitToAvailableSpace();
             EyeMotionCalibrationManager manager = EyeMotionCalibrationManager.Instance;
             bool running = manager != null && manager.IsRunning;
+            // The large first-person monitor remains live when this control
+            // panel is collapsed. Rendering/SDK work is not driven by UI visibility.
+            if (m_Preview != null) m_Preview.Refresh(manager);
             // The optional collapsed panel should not keep formatting status,
             // paths and counters throughout every unrelated formal experiment.
             SetText(m_Title, running
@@ -136,12 +140,6 @@ namespace GameLogic
             SetText(m_Output, string.IsNullOrEmpty(manager.OutputPath)
                 ? "Output: a new Calibration_date_time subfolder under the selected save folder."
                 : "Output: " + manager.OutputPath);
-            if (m_Expanded)
-            {
-                if (manager.HasSample) m_Preview.ShowSample(manager.LatestSample);
-                // Apply terminal status last, so a retained final sample cannot show a live marker.
-                m_Preview.ShowStatus(status);
-            }
         }
 
         private void StartCalibration()
@@ -279,7 +277,7 @@ namespace GameLogic
             previewRect.anchorMin = previewRect.anchorMax = previewRect.pivot = Vector2.zero;
             previewRect.anchoredPosition = new Vector2(18f, 106f);
             previewRect.sizeDelta = new Vector2(724f, 286f);
-            m_Preview = EyeMotionCalibrationView.Create(previewRect, false, m_Font);
+            m_Preview = EyeMotionCalibrationFirstPersonPreview.Create(transform, previewRect, m_Font);
             m_Output = MakeText(m_Content.transform, "Output", "A new folder is created for every calibration.",
                 new Vector2(18f, 55f), new Vector2(724f, 46f), 18f);
             m_Output.overflowMode = TextOverflowModes.Ellipsis;

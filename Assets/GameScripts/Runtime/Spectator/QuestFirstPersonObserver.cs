@@ -690,7 +690,12 @@ namespace GameMain
 
         private void OnGUI()
         {
-            if (m_IsObserving && m_HasReceivedPose && m_OutputTexture != null && Event.current.type == EventType.Repaint)
+            bool calibrating = EyeMotionCalibrationManager.Instance != null
+                && EyeMotionCalibrationManager.Instance.IsRunning;
+            // IMGUI draws above UGUI. Do not paint the ordinary observer's old
+            // UDP hit/trail (or fallback image) onto the paired calibration view.
+            // Keep its on/off preference intact so it resumes after the task.
+            if (!calibrating && m_IsObserving && m_HasReceivedPose && m_OutputTexture != null && Event.current.type == EventType.Repaint)
             {
                 if (m_OutputSurface == null)
                 {
@@ -717,7 +722,7 @@ namespace GameMain
                 16f,
                 collapsedWidth,
                 menuButtonHeight);
-            string activeView = QuestCompleteViewMirror.IsRunning
+            string activeView = calibrating ? "Calibration" : QuestCompleteViewMirror.IsRunning
                 ? "Full"
                 : m_IsObserving ? "1P" : "3P";
             string menuButtonText = m_IsControlPanelExpanded

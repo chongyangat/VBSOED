@@ -28,6 +28,8 @@ namespace GameMain
         private RectTransform m_CombinedMarker;
         private bool m_HasSample;
         private bool m_IsWorldSpace;
+        private bool m_OperatorReconstruction;
+        private double m_OperatorFreshSourceReceivedAt = double.NegativeInfinity;
         private bool m_TargetPoseSet;
         private uint m_Session;
         private ulong m_Sequence;
@@ -61,6 +63,24 @@ namespace GameMain
                 throw;
             }
         }
+
+#if MANAGER_SERVER
+        // A PC-only clone of the participant view. Never enable moving feedback
+        // on the actual Quest view: it would change the fixation task.
+        public static EyeMotionCalibrationView CreateOperatorReconstruction(Transform parent, TMP_FontAsset font)
+        {
+            var view = Create(parent, true, font);
+            view.m_OperatorReconstruction = true;
+            return view;
+        }
+
+        public void ShowOperatorSample(EyeMotionCalibrationSample sample, double lastUniqueEyeReceivedAt)
+        {
+            if (!m_OperatorReconstruction) return;
+            m_OperatorFreshSourceReceivedAt = lastUniqueEyeReceivedAt;
+            ShowSample(sample);
+        }
+#endif
 
         /// <summary>Quest placement is fixed for the lifetime of this view, never head-locked.</summary>
         public void SetTargetPose(Vector3 position, Quaternion rotation)
@@ -132,14 +152,18 @@ namespace GameMain
                 && Finite(eye.RightConfidence) && eye.RightConfidence >= threshold;
             bool combined = left && right && eye.Has(EyeGeometryFlags.CombinedRay);
             bool sourceValid = eye.Has(EyeGeometryFlags.SdkRead) && eye.Has(EyeGeometryFlags.WorldTransform);
-            if (sourceValid && (left || right) && !sample.EyeSourceRepeated)
+            if (m_OperatorReconstruction)
+                m_LastFreshSampleAt = Time.unscaledTime - (float)System.Math.Max(0d,
+                    Time.realtimeSinceStartupAsDouble - m_OperatorFreshSourceReceivedAt);
+            else if (sourceValid && (left || right) && !sample.EyeSourceRepeated)
                 m_LastFreshSampleAt = Time.unscaledTime;
             bool fresh = Time.unscaledTime - m_LastFreshSampleAt <= FreshnessSeconds;
 
             // Participant feedback stays FIXED: moving gaze dots could encourage
             // chasing one's own feedback and contaminate the head-motion task.
             // Only the PC task preview overlays the scientific gaze projections.
-            bool showMeasurement = !m_IsWorldSpace && EyeMotionCalibrationProtocol.IsMeasurement(sample.Stage);
+            bool showMeasurement = (!m_IsWorldSpace || m_OperatorReconstruction)
+                && EyeMotionCalibrationProtocol.IsMeasurement(sample.Stage);
             PositionMarker(m_LeftMarker, showMeasurement && sourceValid && left && fresh,
                 eye.LeftOrigin, eye.LeftDirection, sample.TargetPosition, sample.TargetRotation);
             PositionMarker(m_RightMarker, showMeasurement && sourceValid && right && fresh,

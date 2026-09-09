@@ -14,6 +14,8 @@ namespace GameMain
         public EyeMotionCalibrationStatus Status { get; private set; }
         public EyeMotionCalibrationSample LatestSample { get; private set; }
         public bool HasSample { get; private set; }
+        public double LastSampleReceivedRealtime { get; private set; } = double.NegativeInfinity;
+        public double LastUniqueEyeReceivedRealtime { get; private set; } = double.NegativeInfinity;
         public string OutputPath { get; private set; } = "";
         public string DisplayMessage { get; private set; } = "Ready. Calibration is separate from Start Recording.";
         public long NokovSampleCount => Interlocked.Read(ref m_Native.Count);
@@ -84,6 +86,8 @@ namespace GameMain
                 m_RigidBodyId = rigidBodyId;
                 m_Native = new NativeCounters();
                 ReceivedEyeCount = 0; m_LastSequence = 0; HasSample = false;
+                LastSampleReceivedRealtime = double.NegativeInfinity;
+                LastUniqueEyeReceivedRealtime = double.NegativeInfinity;
                 m_HasAcknowledgement = false;
                 m_StartedAt = m_LastContactAt = Time.realtimeSinceStartupAsDouble;
                 Status = new EyeMotionCalibrationStatus { Version = EyeMotionCalibrationProtocol.Version,
@@ -196,6 +200,11 @@ namespace GameMain
             { Finish(EyeMotionCalibrationStage.Failed, "Calibration sample could not be queued.", true); return; }
             ReceivedEyeCount++;
             LatestSample = sample; HasSample = true;
+            LastSampleReceivedRealtime = Time.realtimeSinceStartupAsDouble;
+            // Update at the full receive cadence, not the 10 Hz UI poll. The
+            // latest polled sample may repeat an eye source first seen between polls.
+            if (!sample.EyeSourceRepeated && sample.Eye.Has(GameLogic.EyeGeometryFlags.SdkRead))
+                LastUniqueEyeReceivedRealtime = LastSampleReceivedRealtime;
             m_LastContactAt = Time.realtimeSinceStartupAsDouble;
         }
 

@@ -65,7 +65,7 @@ namespace GameLogic
 
             m_IntensitySlider.minValue = 0f;
             m_IntensitySlider.maxValue = 5f;
-            m_IntensitySlider.value = m_LightController.globalIntensity;
+            m_IntensitySlider.SetValueWithoutNotify(m_LightController.globalIntensity);
             m_IntensitySlider.onValueChanged.AddListener(OnIntensityChanged);
 
             var panelRect = GetComponent<RectTransform>();

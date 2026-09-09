@@ -79,7 +79,8 @@ try {
             if ($generated.Count -ne 1) { throw 'GeneratedNetworkCode was not found in the woven assembly.' }
             $methodNames = @($generated[0].Methods | ForEach-Object { $_.Name })
             $requiredTypes = @('EyeMotionCalibrationControl', 'EyeMotionCalibrationStatus',
-                'EyeMotionCalibrationBatch', 'EyeMotionCalibrationSample')
+                'EyeMotionCalibrationBatch', 'EyeMotionCalibrationSample',
+                'SceneLightIntensityRequest', 'SceneLightIntensityState')
             $verified = New-Object System.Collections.Generic.List[string]
             foreach ($typeName in $requiredTypes) {
                 foreach ($direction in @('Read', 'Write')) {
@@ -95,7 +96,7 @@ try {
                 Profile = $currentProfile; Errors = $errors.Count; VerifiedGeneratedMethods = @($verified)
                 InputAssembly = $inputAssembly; InputSha256 = $before; OutputBytes = $result.InMemoryAssembly.PeData.Length
             })
-            Write-Host "PASS ${currentProfile}: zero Weaver errors; all 8 calibration reader/writer methods generated."
+            Write-Host "PASS ${currentProfile}: zero Weaver errors; all $($verified.Count) calibration/lighting reader/writer methods generated."
         }
         finally { $woven.Dispose(); $stream.Dispose() }
     }
