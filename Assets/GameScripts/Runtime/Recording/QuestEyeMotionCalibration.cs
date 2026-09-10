@@ -103,6 +103,8 @@ namespace GameMain
                 return;
             }
             if (control.Session == m_Status.Session) { PublishStatus(); return; }
+            if (QuestEyeTrackingValidation.IsRunning)
+            { SendRejection(control.Session, "Finish/cancel the 13-point eye tracking validation first."); return; }
             if (!NetworkClient.ready) { SendRejection(control.Session, "Quest is not ready."); return; }
             var sources = FindObjectsOfType<GazeDataSender>();
             m_Source = null;

@@ -22,6 +22,8 @@ public sealed class EyeMotionCalibrationAlignmentGuard : MonoBehaviour
     {
         QuestEyeMotionCalibration.PreflightCheck += CheckStart;
         QuestEyeMotionCalibration.RunningChanged += OnRunningChanged;
+        QuestEyeTrackingValidation.PreflightCheck += CheckStart;
+        QuestEyeTrackingValidation.RunningChanged += OnRunningChanged;
     }
 
     private string CheckStart()
@@ -64,6 +66,8 @@ public sealed class EyeMotionCalibrationAlignmentGuard : MonoBehaviour
     {
         QuestEyeMotionCalibration.PreflightCheck -= CheckStart;
         QuestEyeMotionCalibration.RunningChanged -= OnRunningChanged;
+        QuestEyeTrackingValidation.PreflightCheck -= CheckStart;
+        QuestEyeTrackingValidation.RunningChanged -= OnRunningChanged;
         Restore();
     }
 }

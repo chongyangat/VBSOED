@@ -108,6 +108,13 @@ namespace VBSOED
         [ContextMenu("Pre-Calibration/1 Begin Protocol")]
         public void BeginProtocol()
         {
+            // Changing the alignment while either eye task owns its fixed world
+            // reference would invalidate the recorded target/eye relationship.
+            if (GameMain.QuestEyeTrackingValidation.IsRunning || GameMain.QuestEyeMotionCalibration.IsRunning)
+            {
+                Debug.LogWarning("[MocapQuestCalibrationProtocol] Finish/cancel the active eye task before spatial pre-calibration.", this);
+                return;
+            }
             if (!ResolveAlignment())
             {
                 Fail("MocapQuestSpatialAlignment is unavailable.");

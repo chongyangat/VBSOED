@@ -69,6 +69,25 @@ namespace GameLogic
 #endif
         }
 
+        public bool IsExpanded
+        {
+            get
+            {
+#if MANAGER_SERVER
+                return m_Open && m_Expanded;
+#else
+                return false;
+#endif
+            }
+        }
+
+        public void Collapse()
+        {
+#if MANAGER_SERVER
+            if (m_Root != null) SetExpanded(false);
+#endif
+        }
+
 #if MANAGER_SERVER
         private void OnDisable() { Close(); }
         private void OnDestroy() { Close(); }
@@ -96,9 +115,11 @@ namespace GameLogic
             if (!m_Expanded) return;
             bool recording = m_IsRecording != null && m_IsRecording();
             bool questReady = EyeMotionCalibrationManager.TryGetReadyQuest(out _, out string readinessProblem);
-            m_Start.interactable = !running && questReady;
+            bool validationRunning = EyeTrackingValidationManager.Instance != null && EyeTrackingValidationManager.Instance.IsRunning;
+            m_Start.interactable = !running && !validationRunning && questReady;
             m_Cancel.interactable = running;
-            string warning = !questReady ? readinessProblem
+            string warning = validationRunning ? "13-point validation is running. Finish or cancel it before starting the head-motion task."
+                : !questReady ? readinessProblem
                 : recording ? "Recording continues during calibration. Treat this interval as calibration, not task behavior."
                 : "Ready. Eye / Quest head recording does not require external motion capture.";
             SetText(m_Warning, warning);
@@ -136,6 +157,11 @@ namespace GameLogic
         private void StartCalibration()
         {
             if (EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning) return;
+            if (EyeTrackingValidationManager.Instance != null && EyeTrackingValidationManager.Instance.IsRunning)
+            {
+                m_LocalMessage = "Finish or cancel the 13-point validation before starting this head-motion task.";
+                return;
+            }
             if (!EyeMotionCalibrationManager.TryGetReadyQuest(out _, out string readinessProblem))
             {
                 m_LocalMessage = readinessProblem;

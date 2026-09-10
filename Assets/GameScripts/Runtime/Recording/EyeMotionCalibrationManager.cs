@@ -65,6 +65,8 @@ namespace GameMain
         {
 #if MANAGER_SERVER
             if (IsRunning) return false;
+            if (EyeTrackingValidationManager.Instance != null && EyeTrackingValidationManager.Instance.IsRunning)
+                return Refuse("Finish/cancel the 13-point eye assessment first.");
             if (!TryGetReadyQuest(out var selected, out string readinessProblem)) return Refuse(readinessProblem);
             if (string.IsNullOrWhiteSpace(recordingRoot)) return Refuse("Select a recording folder first.");
             uint session = unchecked((uint)DateTime.UtcNow.Ticks ^ (uint)Environment.TickCount);

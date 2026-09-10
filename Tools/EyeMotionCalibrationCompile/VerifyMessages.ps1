@@ -80,7 +80,9 @@ try {
             $methodNames = @($generated[0].Methods | ForEach-Object { $_.Name })
             $requiredTypes = @('EyeMotionCalibrationControl', 'EyeMotionCalibrationStatus',
                 'EyeMotionCalibrationBatch', 'EyeMotionCalibrationSample',
-                'SceneLightIntensityRequest', 'SceneLightIntensityState')
+                'SceneLightIntensityRequest', 'SceneLightIntensityState',
+                'EyeTrackingValidationControl', 'EyeTrackingValidationStatus',
+                'EyeTrackingValidationBatch', 'EyeTrackingValidationSample')
             $verified = New-Object System.Collections.Generic.List[string]
             foreach ($typeName in $requiredTypes) {
                 foreach ($direction in @('Read', 'Write')) {
