@@ -17,19 +17,32 @@ namespace GameMain
     /// </summary>
     public static class EyeTrackingValidationProtocol
     {
-        public const int Version = 1;
+        // Same wire layout, new stimulus/analysis semantics. Reject v1 clients so
+        // a PC cannot label an old 0.7-degree stimulus as the v2 high-visibility one.
+        public const int Version = 2;
         public const string FileName = "EyeTrackingValidation.csv";
         public const int TargetCount = 13;
         public const int DefaultSeed = 13013;
         public const int DefaultRepetitions = 3;
         public const int MaximumRepetitions = 10;
         public const float DefaultDistanceMeters = 1f;
-        public const float TargetDiameterDegrees = 0.7f;
+        public const float TargetDiameterDegrees = 1.5f;
+        public const float TargetStrokeDegrees = 0.18f;
+        public const float TargetRingDiameterDegrees = 1.0f;
+        public const float TargetRingStrokeDegrees = 0.12f;
+        public const float TargetCenterDiameterDegrees = 0.20f;
+        public const float TargetCenterGapDiameterDegrees = 0.40f;
+        public const string TargetShapeId = "cross-ring-dot-v2";
         public const double PreparationSeconds = 10d;
         public const double SettlingSeconds = 1d;
         public const double MeasurementSeconds = 4d;
         public const double TrialSeconds = SettlingSeconds + MeasurementSeconds;
         public const string LayoutId = "MOSAIC-13-azimuth-elevation-outer15-inner5-v1";
+
+        /// <summary>Size of a front-facing planar feature at the initial reference eye.
+        /// This is rendered geometry, not the headset's physical optical focal plane.</summary>
+        public static float AngularSizeMeters(float degrees, float distanceMeters) =>
+            (float)(2d * distanceMeters * Math.Tan(degrees * Math.PI / 360d));
 
         public static bool IsActive(EyeTrackingValidationStage stage) =>
             stage == EyeTrackingValidationStage.Preparing || stage == EyeTrackingValidationStage.Settling ||

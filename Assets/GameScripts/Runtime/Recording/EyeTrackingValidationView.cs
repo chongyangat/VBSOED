@@ -13,7 +13,7 @@ namespace GameMain
         private TextMeshProUGUI m_Countdown;
         private bool m_Chinese;
         private int m_Seconds = -1;
-        private const string ChineseGlyphs = "。不个估位保停先共准出到前动十即取右后和备头如始字它完将尚左己并开成持按换无显有未标校止段每注消点现白的目直眼秒移稳立站系线统续置自色若落视评请踪轮追适部阶需，：";
+        private const string ChineseGlyphs = "。不个估位保停先共准出到前动十即取右后和备头如始字它完将尚左己并开成持按换无显有未标校止段每注消点现白的目直眼秒移稳立站系线统续置自色若落视评请踪轮追适部阶需中小心圆环臂粗要盯或，：";
 
         public static EyeTrackingValidationView Create(Transform parent, Vector3 referencePosition,
             Quaternion referenceRotation, float distanceMeters)
@@ -63,8 +63,8 @@ namespace GameMain
             MakeText(instruction, "Title", m_Chinese ? "眼动追踪评估" : "13 POINT EYE TRACKING VALIDATION",
                 new Vector2(0, 265), new Vector2(960, 60), 37, font);
             string instructions = m_Chinese
-                ? "开始前请先完成头显系统眼动校准。\n若尚未校准，请按 B / Y 取消。\n\n站稳，保持头部不动。\n将视线移到白色十字，并持续注视直到它换位置。\n每个目标出现 5 秒。无需追自己的眼动落点。\n如有不适，立即按 B / Y 停止。"
-                : "Complete the headset's system eye calibration first.\nIf not yet calibrated, press B / Y to cancel.\n\nStand still and keep your head still.\nLook at the white cross until it changes position.\nEach target lasts 5 seconds.\nPress B / Y to stop if uncomfortable.";
+                ? "开始前请先完成头显系统眼动校准。\n若尚未校准，请按 B / Y 取消。\n\n站稳，保持头部不动。\n注视十字中心的白色小点，直到它换位置。\n不要盯粗臂或圆环，无需追自己的眼动落点。\n每个目标出现 5 秒。\n如有不适，立即按 B / Y 停止。"
+                : "Complete the headset's system eye calibration first.\nIf not yet calibrated, press B / Y to cancel.\n\nStand still and keep your head still.\nFixate the small white CENTRAL DOT until it moves.\nDo not look at the thick arms or ring.\nEach target lasts 5 seconds.\nPress B / Y to stop if uncomfortable.";
             MakeText(instruction, "InstructionsText", instructions, new Vector2(0, 0), new Vector2(970, 425), 32, font);
             m_Countdown = MakeText(instruction, "Countdown", "", new Vector2(0, -275), new Vector2(960, 55), 32, font);
 
@@ -72,8 +72,13 @@ namespace GameMain
             // reference eye. Head translation changes actual angle and is recorded.
             float diameter = 2f * distance * Mathf.Tan(EyeTrackingValidationProtocol.TargetDiameterDegrees * Mathf.Deg2Rad * 0.5f);
             m_Target = MakeCanvas("ValidationTarget", Vector2.one * diameter);
-            MakeImage(m_Target, "Horizontal", Vector2.zero, new Vector2(diameter, diameter * 0.12f), Color.white);
-            MakeImage(m_Target, "Vertical", Vector2.zero, new Vector2(diameter * 0.12f, diameter), Color.white);
+            var fixation = new GameObject("CrossRingDot", typeof(RectTransform), typeof(CanvasRenderer),
+                typeof(EyeTrackingValidationTargetGraphic));
+            fixation.transform.SetParent(m_Target, false);
+            var fixationRect = (RectTransform)fixation.transform;
+            fixationRect.anchorMin = fixationRect.anchorMax = fixationRect.pivot = new Vector2(0.5f, 0.5f);
+            fixationRect.sizeDelta = Vector2.one * diameter;
+            fixation.GetComponent<EyeTrackingValidationTargetGraphic>().Configure(distance);
             m_Target.gameObject.SetActive(false);
             ShowPresentation(EyeTrackingValidationStage.Preparing, default, Quaternion.identity,
                 EyeTrackingValidationProtocol.PreparationSeconds);

@@ -19,6 +19,7 @@ namespace GameMain
         private OVRDisplay m_Display;
         private EyeTrackingValidationView m_View;
         private EyeMotionCalibrationVisualIsolation m_VisualIsolation;
+        private EyeTrackingValidationRenderQualityScope m_RenderQuality;
         private EyeTrackingValidationStatus m_Status;
         private EyeTrackingValidationBatch m_Batch;
         private Vector3 m_TrackingPosition, m_TrackingScale, m_ReferencePosition;
@@ -177,6 +178,7 @@ namespace GameMain
                 m_LastEyePoseTime = double.NaN; m_Batch = default; m_ValidMeasurementSamples = 0;
                 m_View = EyeTrackingValidationView.Create(transform, m_ReferencePosition, m_ReferenceRotation, distance);
                 m_VisualIsolation = EyeMotionCalibrationVisualIsolation.Begin(m_Rig, m_View.gameObject);
+                m_RenderQuality = EyeTrackingValidationRenderQualityScope.Begin();
                 m_Display = OVRManager.display;
                 if (m_Display != null) m_Display.RecenteredPose += OnRecentered;
                 m_StartTime = m_LastEyeAt = m_LastPresentationAt = Time.realtimeSinceStartupAsDouble;
@@ -362,28 +364,43 @@ namespace GameMain
 
         private void End(EyeTrackingValidationStage stage, string reason)
         {
-            if (!m_Running) return;
+            if (!m_Running) { RestoreRenderQuality(); return; }
             m_Running = false;
-            if (!SendBatch()) { stage = EyeTrackingValidationStage.Failed; reason += " Unsent sample batch."; }
-            RefreshStatus(Time.realtimeSinceStartupAsDouble);
-            m_Status.Stage = stage; m_Status.Reason = reason;
-            PublishStatus(); // Same reliable channel AFTER the final samples.
-            if (m_Display != null) m_Display.RecenteredPose -= OnRecentered;
-            m_Display = null;
-            try { m_VisualIsolation?.Dispose(); }
-            catch (Exception e) { Debug.LogError("[EyeTrackingValidation] Display restore failed: " + e.Message); }
-            finally { m_VisualIsolation = null; }
-            try { RunningChanged?.Invoke(false); }
-            catch (Exception e) { Debug.LogError("[EyeTrackingValidation] Alignment restore failed: " + e.Message); }
-            try { if (m_View != null) m_View.Close(); }
-            catch (Exception e) { Debug.LogError("[EyeTrackingValidation] View cleanup failed: " + e.Message); }
-            finally { m_View = null; m_Batch = default; }
+            try
+            {
+                if (!SendBatch()) { stage = EyeTrackingValidationStage.Failed; reason += " Unsent sample batch."; }
+                RefreshStatus(Time.realtimeSinceStartupAsDouble);
+                m_Status.Stage = stage; m_Status.Reason = reason;
+                PublishStatus(); // Same reliable channel AFTER the final samples.
+            }
+            finally
+            {
+                RestoreRenderQuality();
+                if (m_Display != null) m_Display.RecenteredPose -= OnRecentered;
+                m_Display = null;
+                try { m_VisualIsolation?.Dispose(); }
+                catch (Exception e) { Debug.LogError("[EyeTrackingValidation] Display restore failed: " + e.Message); }
+                finally { m_VisualIsolation = null; }
+                try { RunningChanged?.Invoke(false); }
+                catch (Exception e) { Debug.LogError("[EyeTrackingValidation] Alignment restore failed: " + e.Message); }
+                try { if (m_View != null) m_View.Close(); }
+                catch (Exception e) { Debug.LogError("[EyeTrackingValidation] View cleanup failed: " + e.Message); }
+                finally { m_View = null; m_Batch = default; }
+            }
+        }
+
+        private void RestoreRenderQuality()
+        {
+            try { m_RenderQuality?.Dispose(); }
+            catch (Exception e) { Debug.LogError("[EyeTrackingValidation] Render quality restore failed: " + e.Message); }
+            finally { m_RenderQuality = null; }
         }
 
         private void OnRecentered() => End(EyeTrackingValidationStage.Failed, "Headset recentered; do not mix tracking origins.");
         private void OnSceneChanged(Scene previous, Scene current) => End(EyeTrackingValidationStage.Failed, "Active scene changed.");
         private void OnApplicationPause(bool paused) { if (paused) End(EyeTrackingValidationStage.Failed, "Quest application paused."); }
         private void OnApplicationFocus(bool focused) { if (!focused) End(EyeTrackingValidationStage.Failed, "Quest application lost focus."); }
+        private void OnApplicationQuit() => End(EyeTrackingValidationStage.Cancelled, "Quest application is quitting.");
         private void OnDisable()
         {
             End(EyeTrackingValidationStage.Cancelled, "Quest validation module disabled.");
@@ -393,6 +410,10 @@ namespace GameMain
             if (m_RegisteredConnection != null && NetworkClient.active) NetworkClient.UnregisterHandler<EyeTrackingValidationControl>();
             m_RegisteredConnection = null;
         }
-        private void OnDestroy() { if (s_Instance == this) s_Instance = null; }
+        private void OnDestroy()
+        {
+            End(EyeTrackingValidationStage.Cancelled, "Quest validation module destroyed.");
+            if (s_Instance == this) s_Instance = null;
+        }
     }
 }

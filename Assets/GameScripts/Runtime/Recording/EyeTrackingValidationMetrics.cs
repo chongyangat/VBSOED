@@ -13,9 +13,11 @@ namespace GameMain
         public string Eye;
         public int SampleCount, ValidSamples, InvalidSamples, DuplicateSamples, UntimedSamples, UniqueTimedSamples;
         public double Coverage, ValidContinuousSeconds;
-        public bool HasMetrics, HasPrecision, HasRms, QualitySufficient;
+        public bool HasMetrics, HasBias, HasPrecision, HasRms, HasSphericalSpread, QualitySufficient;
+        public bool PrecisionCoordinateAmbiguous;
         public double AccuracyMeanDegrees, AccuracyMedianDegrees, AccuracyP95Degrees;
         public double HorizontalBiasDegrees, VerticalBiasDegrees, PrecisionSdDegrees, PrecisionRmsS2SDegrees;
+        public double BiasMagnitudeDegrees, PrecisionSphericalRmsDegrees, PrecisionPlanarRmsS2SDegrees;
         public int AdjacentPairs;
         public int IntervalCount, LargeGapCount, NonMonotonicTimestampCount;
         public double TimeIntervalMeanMs, TimeIntervalMedianMs, TimeIntervalP95Ms, TimeIntervalMaxMs;
@@ -37,11 +39,14 @@ namespace GameMain
     public sealed class EyeTrackingValidationEyeAggregate
     {
         public string Eye;
-        public bool HasMetrics, QualitySufficient;
+        public bool HasMetrics, HasBias, HasPrecision, HasRms, HasSphericalSpread, QualitySufficient;
         public int ContributingTrials, ContributingTargets;
+        public int BiasContributingTrials, BiasContributingTargets, PrecisionContributingTrials, PrecisionContributingTargets;
+        public int RmsContributingTrials, RmsContributingTargets, SphericalContributingTrials, SphericalContributingTargets;
         // Trial medians and P95 values are averaged, never presented as pooled quantiles.
         public double AccuracyMeanDegrees, MeanTrialMedianDegrees, MeanTrialP95Degrees;
         public double PrecisionSdDegrees, PrecisionRmsS2SDegrees;
+        public double BiasMagnitudeDegrees, PrecisionSphericalRmsDegrees, PrecisionPlanarRmsS2SDegrees;
     }
 
     [Serializable]
@@ -54,10 +59,10 @@ namespace GameMain
     [Serializable]
     public sealed class EyeTrackingValidationReport
     {
-        public int Version = 1;
+        public int Version = 2;
         public bool Completed, QualitySufficient;
         public int ExpectedTrials, ObservedTrials, MissingTrials, AllRows, MeasuringRows;
-        public string QualityRule, MetricDefinition, Aggregation, MissingValueConvention;
+        public string MetricMethodId, QualityRule, MetricDefinition, Aggregation, MissingValueConvention;
         public EyeTrackingValidationTrialReport[] Trials;
         public EyeTrackingValidationTargetReport[] Targets;
         public EyeTrackingValidationEyeAggregate[] Eyes;
@@ -70,6 +75,7 @@ namespace GameMain
     /// </summary>
     public sealed class EyeTrackingValidationMetrics
     {
+        public const string MethodId = "MOSAIC-target-relative-spherical-metrics-v2";
         public const double MaximumPairGapSeconds = 0.050;
         public const double MinimumValidSeconds = 2;
         public const int MinimumUniqueTimes = 20;
@@ -136,13 +142,14 @@ namespace GameMain
             for (int eye = 0; eye < 3; eye++) eyes[eye] = AggregateTargets(targets, eye,
                 completed && expectedLayout && trials.Count == expectedTrials);
             return new EyeTrackingValidationReport {
+                MetricMethodId = MethodId,
                 Completed = completed, ExpectedTrials = expectedTrials, ObservedTrials = trials.Count,
                 MissingTrials = Math.Max(0, expectedTrials - trials.Count), AllRows = m_AllRows, MeasuringRows = m_MeasuringRows,
                 QualitySufficient = eyes[0].QualitySufficient && eyes[1].QualitySufficient && eyes[2].QualitySufficient,
                 QualityRule = "Software data sufficiency, not hardware certification: each trial/eye needs >=20 distinct SDK expression timestamps, >=2 s summed consecutive valid intervals (0<dt<=50 ms), and unique timed valid samples / measurement rows >=0.5. All 13 targets and all expected trials must be sufficient; session must complete.",
-                MetricDefinition = "Measuring stage only; SDK/world/ray validity required; confidence is not an accuracy probability and is not thresholded. Duplicate expression timestamps/explicit repeats and untimed rows do not enter metrics. Accuracy is acos(normalized gaze dot normalized(target-eyeOrigin)). Precision SD=sqrt(sampleVar(horizontal residual)+sampleVar(vertical residual)); RMS-S2S=sqrt(mean(deltaHorizontal^2+deltaVertical^2)) in degrees, only within a continuous valid unique timed segment. Residual basis: horizontal right=normalize(worldUp cross targetDirection), vertical=targetDirection cross right; horizontal=atan2(gazeRight,gazeForward), vertical=atan2(gazeUp,sqrt(gazeRight^2+gazeForward^2)). Head render pose movement is reported relative to the first valid measurement pose in Quest TrackingSpace (not as synchronized eye exposure), not automatically rejected. SDK output may already be smoothed; distinct expression times are not independent sensor frames.",
-                Aggregation = "Within-trial estimates use accepted samples. Only sufficient, identity-consistent trials contribute to target means; repetitions are equally weighted. Overall estimates equally weight available targets, not sample counts. Missing targets make overall QualitySufficient false. MeanTrialMedian/P95 are means of trial quantiles, not pooled quantiles.",
-                MissingValueConvention = "HasMetrics/HasPrecision/HasRms=false means unavailable; numeric defaults are not measurements. CSV metrics are blank when unavailable. Preliminary partial aggregates must be read with QualitySufficient and contributing counts.",
+                MetricDefinition = "Measuring stage only; SDK/world/ray validity required; confidence is not an accuracy probability and is not thresholded. Duplicate expression timestamps/explicit repeats and untimed rows do not enter metrics. Accuracy is the per-sample 3D angle between normalized gaze and normalized(target-eyeOrigin), computed with atan2(cross length,dot), then mean/median/P95. Target-relative unit directions use right=normalize(worldUp cross targetDirection), up=targetDirection cross right, and forward=targetDirection. BiasMagnitude is the angle of their normalized vector mean from forward, NOT mean angular error; HorizontalBias/VerticalBias describe this same vector mean. A mean resultant length <=1e-6 is directionally undefined. PrecisionSphericalRms=sqrt(mean(angle(sample,normalized vector mean)^2)) with denominator n; it is spherical RMS dispersion, NOT conventional sample SD. PrecisionRmsS2S=sqrt(mean(angle(consecutive target-relative unit directions)^2)); PrecisionPlanarRmsS2S retains the legacy wrapped azimuth/elevation difference RMS for comparison. Only consecutive valid unique timed samples with both SDK and read intervals in (0,50 ms] form pairs. PrecisionSd is the legacy local sqrt(sampleVar(azimuth)+sampleVar(elevation)), denominator n-1; unavailable when horizontal coordinates span more than 180 degrees (PrecisionCoordinateAmbiguous), not silently unwrapped or filtered. These are target-relative gaze quality metrics, including eye/head tracking, not isolated eye-camera noise. Head render movement is reported in Quest TrackingSpace, not as synchronized eye exposure, and is not automatically rejected. SDK output may already be smoothed; distinct expression times are not independent sensor frames.",
+                Aggregation = "Only sufficient, identity-consistent trials contribute to target means; repetitions are equally weighted. Overall estimates equally weight available targets, not sample counts. Every metric uses its own availability flag and contributing trial/target counts; an unavailable metric never contributes zero. Missing targets make overall QualitySufficient false; this is data sufficiency, not proof that all metric coordinate representations are defined. MeanTrialMedian/P95 are means of trial quantiles, not pooled quantiles; aggregated spherical spread and RMS are means of trial estimates, not pooled RMS.",
+                MissingValueConvention = "HasMetrics/HasBias/HasPrecision/HasRms/HasSphericalSpread=false means unavailable; numeric defaults are not measurements. CSV metrics are blank when unavailable. PrecisionCoordinateAmbiguous marks an unusable local angular SD; spherical metrics can still be available. Read partial aggregates with QualitySufficient and each metric's contributing counts.",
                 Trials = trials.ToArray(), Targets = targets, Eyes = eyes
             };
         }
@@ -154,14 +161,18 @@ namespace GameMain
             string prefix = !report.Completed ? "任务未完成；" : report.QualitySufficient ? "评估完成；" : "评估完成，部分数据不足；";
             if (combined == null || !combined.HasMetrics) return prefix + "尚无足够的融合眼测量数据";
             return prefix + string.Format(CultureInfo.InvariantCulture,
-                "融合眼平均角误差 {0:F2}°，precision SD {1:F2}°，RMS-S2S {2:F2}°（{3}/13 点）",
-                combined.AccuracyMeanDegrees, combined.PrecisionSdDegrees, combined.PrecisionRmsS2SDegrees,
+                "融合眼平均角误差 {0:F2}°，球面散布 {1}，RMS-S2S {2}（{3}/13 点）",
+                combined.AccuracyMeanDegrees, DisplayDegrees(combined.PrecisionSphericalRmsDegrees, combined.HasSphericalSpread),
+                DisplayDegrees(combined.PrecisionRmsS2SDegrees, combined.HasRms),
                 combined.ContributingTargets);
         }
 
+        private static string DisplayDegrees(double value, bool available) =>
+            available ? value.ToString("F2", CultureInfo.InvariantCulture) + "°" : "不可用";
+
         public static string ToCsv(EyeTrackingValidationReport report)
         {
-            var b = new StringBuilder("TrialIndex,TargetIndex,Repetition,Eye,IdentityConsistent,QualitySufficient,SampleCount,ValidSamples,InvalidSamples,DuplicateSamples,UntimedSamples,UniqueTimedSamples,Coverage,ValidContinuousSeconds,AccuracyMeanDegrees,AccuracyMedianDegrees,AccuracyP95Degrees,HorizontalBiasDegrees,VerticalBiasDegrees,PrecisionSdDegrees,PrecisionRmsS2SDegrees,AdjacentPairs,TimeIntervalMeanMs,TimeIntervalMedianMs,TimeIntervalP95Ms,TimeIntervalMaxMs,HeadRenderSamples,HeadMaxDisplacementTrackingMeters,HeadMaxRotationDegrees,IntervalCount,LargeGapCount,NonMonotonicTimestampCount,ApplicationIntervalMaxMs\n");
+            var b = new StringBuilder("TrialIndex,TargetIndex,Repetition,Eye,IdentityConsistent,QualitySufficient,SampleCount,ValidSamples,InvalidSamples,DuplicateSamples,UntimedSamples,UniqueTimedSamples,Coverage,ValidContinuousSeconds,AccuracyMeanDegrees,AccuracyMedianDegrees,AccuracyP95Degrees,HorizontalBiasDegrees,VerticalBiasDegrees,PrecisionSdDegrees,PrecisionRmsS2SDegrees,AdjacentPairs,TimeIntervalMeanMs,TimeIntervalMedianMs,TimeIntervalP95Ms,TimeIntervalMaxMs,HeadRenderSamples,HeadMaxDisplacementTrackingMeters,HeadMaxRotationDegrees,IntervalCount,LargeGapCount,NonMonotonicTimestampCount,ApplicationIntervalMaxMs,MetricMethodId,HasMetrics,HasBias,HasPrecision,HasRms,HasSphericalSpread,PrecisionCoordinateAmbiguous,BiasMagnitudeDegrees,PrecisionSphericalRmsDegrees,PrecisionPlanarRmsS2SDegrees\n");
             if (report == null || report.Trials == null) return b.ToString();
             foreach (var t in report.Trials)
             foreach (var e in new[] { t.Left, t.Right, t.Combined })
@@ -172,8 +183,8 @@ namespace GameMain
                     .Append(',').Append(e.DuplicateSamples).Append(',').Append(e.UntimedSamples).Append(',').Append(e.UniqueTimedSamples);
                 Append(b, e.Coverage); Append(b, e.ValidContinuousSeconds);
                 Append(b, e.AccuracyMeanDegrees, e.HasMetrics); Append(b, e.AccuracyMedianDegrees, e.HasMetrics);
-                Append(b, e.AccuracyP95Degrees, e.HasMetrics); Append(b, e.HorizontalBiasDegrees, e.HasMetrics);
-                Append(b, e.VerticalBiasDegrees, e.HasMetrics); Append(b, e.PrecisionSdDegrees, e.HasPrecision);
+                Append(b, e.AccuracyP95Degrees, e.HasMetrics); Append(b, e.HorizontalBiasDegrees, e.HasBias);
+                Append(b, e.VerticalBiasDegrees, e.HasBias); Append(b, e.PrecisionSdDegrees, e.HasPrecision);
                 Append(b, e.PrecisionRmsS2SDegrees, e.HasRms); b.Append(',').Append(e.AdjacentPairs);
                 Append(b, e.TimeIntervalMeanMs, e.IntervalCount > 0); Append(b, e.TimeIntervalMedianMs, e.IntervalCount > 0);
                 Append(b, e.TimeIntervalP95Ms, e.IntervalCount > 0); Append(b, e.TimeIntervalMaxMs, e.IntervalCount > 0);
@@ -182,6 +193,11 @@ namespace GameMain
                 Append(b, t.HeadMaxRotationDegrees, t.HeadRenderSamples > 0);
                 b.Append(',').Append(e.IntervalCount).Append(',').Append(e.LargeGapCount).Append(',').Append(e.NonMonotonicTimestampCount);
                 Append(b, e.ApplicationIntervalMaxMs, e.IntervalCount > 0);
+                b.Append(',').Append(MethodId).Append(',').Append(e.HasMetrics).Append(',').Append(e.HasBias)
+                    .Append(',').Append(e.HasPrecision).Append(',').Append(e.HasRms).Append(',').Append(e.HasSphericalSpread)
+                    .Append(',').Append(e.PrecisionCoordinateAmbiguous);
+                Append(b, e.BiasMagnitudeDegrees, e.HasBias); Append(b, e.PrecisionSphericalRmsDegrees, e.HasSphericalSpread);
+                Append(b, e.PrecisionPlanarRmsS2SDegrees, e.HasRms);
                 b.Append('\n');
             }
             return b.ToString();
@@ -232,9 +248,12 @@ namespace GameMain
         {
             private readonly string m_Name;
             private readonly List<double> m_Angles = new List<double>(), m_Intervals = new List<double>();
+            private readonly List<V> m_Directions = new List<V>();
+            private V m_DirectionSum, m_PreviousDirection;
             private int m_Rows, m_Valid, m_Invalid, m_Duplicates, m_Untimed;
             private int m_Pairs, m_LargeGaps, m_NonMonotonic;
-            private double m_HorizontalMean, m_VerticalMean, m_HorizontalM2, m_VerticalM2, m_PairSquared, m_Duration;
+            private double m_HorizontalMean, m_VerticalMean, m_HorizontalM2, m_VerticalM2, m_PairSquared, m_PlanarPairSquared, m_Duration;
+            private double m_MinHorizontal = double.PositiveInfinity, m_MaxHorizontal = double.NegativeInfinity;
             private bool m_HavePrevious;
             private double m_PreviousTime, m_PreviousReadTime, m_PreviousH, m_PreviousV;
             private bool m_HaveReturnTime;
@@ -281,7 +300,11 @@ namespace GameMain
                 double forward = V.Dot(gaze, direction), horizontal = V.Dot(gaze, right), vertical = V.Dot(gaze, up);
                 double h = Math.Atan2(horizontal, forward) * Degrees;
                 double v = Math.Atan2(vertical, Math.Sqrt(horizontal * horizontal + forward * forward)) * Degrees;
-                m_Angles.Add(Math.Acos(Clamp(forward, -1, 1)) * Degrees);
+                V relative = new V(horizontal, vertical, forward);
+                relative = relative / relative.Length;
+                m_Angles.Add(Angle(relative, new V(0, 0, 1)));
+                m_Directions.Add(relative); m_DirectionSum += relative;
+                m_MinHorizontal = Math.Min(m_MinHorizontal, h); m_MaxHorizontal = Math.Max(m_MaxHorizontal, h);
                 int n = m_Angles.Count;
                 double dh = h - m_HorizontalMean, dv = v - m_VerticalMean;
                 m_HorizontalMean += dh / n; m_VerticalMean += dv / n;
@@ -292,27 +315,42 @@ namespace GameMain
                 {
                     // Signed angle wrap: +179 to -179 is a 2-degree step.
                     double stepH = Wrap(h - m_PreviousH), stepV = Wrap(v - m_PreviousV);
-                    m_PairSquared += stepH * stepH + stepV * stepV;
+                    m_PlanarPairSquared += stepH * stepH + stepV * stepV;
+                    double sphericalStep = Angle(relative, m_PreviousDirection);
+                    m_PairSquared += sphericalStep * sphericalStep;
                     m_Duration += Math.Min(dt, readDt);
                     m_Pairs++;
                 }
                 m_PreviousTime = s.PoseOvrSeconds; m_PreviousReadTime = s.ReadOvrSeconds;
-                m_PreviousH = h; m_PreviousV = v; m_HavePrevious = true;
+                m_PreviousH = h; m_PreviousV = v; m_PreviousDirection = relative; m_HavePrevious = true;
             }
             public EyeTrackingValidationEyeMetrics Report(bool consistent)
             {
                 int n = m_Angles.Count;
                 double coverage = m_Rows > 0 ? n / (double)m_Rows : 0;
+                double sumLength = m_DirectionSum.Length;
+                bool hasBias = n > 0 && Finite(sumLength) && sumLength / n > 0.000001;
+                bool coordinateAmbiguous = n > 1 && m_MaxHorizontal - m_MinHorizontal > 180;
+                V center = hasBias ? m_DirectionSum / sumLength : default;
+                double sphericalSquared = 0;
+                if (hasBias && n > 1)
+                    foreach (V value in m_Directions) { double angle = Angle(value, center); sphericalSquared += angle * angle; }
                 return new EyeTrackingValidationEyeMetrics {
                     Eye = m_Name, SampleCount = m_Rows, ValidSamples = m_Valid, InvalidSamples = m_Invalid,
                     DuplicateSamples = m_Duplicates, UntimedSamples = m_Untimed, UniqueTimedSamples = n,
                     Coverage = coverage, ValidContinuousSeconds = m_Duration,
-                    HasMetrics = n > 0, HasPrecision = n > 1, HasRms = m_Pairs > 0,
+                    HasMetrics = n > 0, HasBias = hasBias, HasPrecision = n > 1 && !coordinateAmbiguous,
+                    HasRms = m_Pairs > 0, HasSphericalSpread = hasBias && n > 1,
+                    PrecisionCoordinateAmbiguous = coordinateAmbiguous,
                     QualitySufficient = consistent && n >= MinimumUniqueTimes && m_Duration + 1e-9 >= MinimumValidSeconds && coverage >= MinimumCoverage,
                     AccuracyMeanDegrees = Mean(m_Angles), AccuracyMedianDegrees = Quantile(m_Angles, 0.5), AccuracyP95Degrees = Quantile(m_Angles, 0.95),
-                    HorizontalBiasDegrees = m_HorizontalMean, VerticalBiasDegrees = m_VerticalMean,
-                    PrecisionSdDegrees = n > 1 ? Math.Sqrt(Math.Max(0, (m_HorizontalM2 + m_VerticalM2) / (n - 1))) : 0,
+                    HorizontalBiasDegrees = hasBias ? Math.Atan2(center.X, center.Z) * Degrees : 0,
+                    VerticalBiasDegrees = hasBias ? Math.Atan2(center.Y, Math.Sqrt(center.X * center.X + center.Z * center.Z)) * Degrees : 0,
+                    BiasMagnitudeDegrees = hasBias ? Angle(center, new V(0, 0, 1)) : 0,
+                    PrecisionSphericalRmsDegrees = hasBias && n > 1 ? Math.Sqrt(sphericalSquared / n) : 0,
+                    PrecisionSdDegrees = n > 1 && !coordinateAmbiguous ? Math.Sqrt(Math.Max(0, (m_HorizontalM2 + m_VerticalM2) / (n - 1))) : 0,
                     PrecisionRmsS2SDegrees = m_Pairs > 0 ? Math.Sqrt(m_PairSquared / m_Pairs) : 0,
+                    PrecisionPlanarRmsS2SDegrees = m_Pairs > 0 ? Math.Sqrt(m_PlanarPairSquared / m_Pairs) : 0,
                     AdjacentPairs = m_Pairs, IntervalCount = m_Intervals.Count, LargeGapCount = m_LargeGaps,
                     NonMonotonicTimestampCount = m_NonMonotonic, ApplicationIntervalMaxMs = m_MaxReadInterval,
                     TimeIntervalMeanMs = Mean(m_Intervals),
@@ -336,12 +374,24 @@ namespace GameMain
                 result.AccuracyMeanDegrees += value.AccuracyMeanDegrees;
                 result.MeanTrialMedianDegrees += value.AccuracyMedianDegrees;
                 result.MeanTrialP95Degrees += value.AccuracyP95Degrees;
-                result.PrecisionSdDegrees += value.PrecisionSdDegrees;
-                result.PrecisionRmsS2SDegrees += value.PrecisionRmsS2SDegrees;
+                if (value.HasBias) { result.BiasMagnitudeDegrees += value.BiasMagnitudeDegrees; result.BiasContributingTrials++; }
+                if (value.HasPrecision) { result.PrecisionSdDegrees += value.PrecisionSdDegrees; result.PrecisionContributingTrials++; }
+                if (value.HasSphericalSpread) { result.PrecisionSphericalRmsDegrees += value.PrecisionSphericalRmsDegrees; result.SphericalContributingTrials++; }
+                if (value.HasRms)
+                {
+                    result.PrecisionRmsS2SDegrees += value.PrecisionRmsS2SDegrees;
+                    result.PrecisionPlanarRmsS2SDegrees += value.PrecisionPlanarRmsS2SDegrees;
+                    result.RmsContributingTrials++;
+                }
             }
             result.HasMetrics = result.ContributingTrials > 0;
             result.ContributingTargets = result.HasMetrics ? 1 : 0;
-            Divide(result, result.ContributingTrials);
+            result.HasBias = result.BiasContributingTrials > 0; result.BiasContributingTargets = result.HasBias ? 1 : 0;
+            result.HasPrecision = result.PrecisionContributingTrials > 0; result.PrecisionContributingTargets = result.HasPrecision ? 1 : 0;
+            result.HasRms = result.RmsContributingTrials > 0; result.RmsContributingTargets = result.HasRms ? 1 : 0;
+            result.HasSphericalSpread = result.SphericalContributingTrials > 0; result.SphericalContributingTargets = result.HasSphericalSpread ? 1 : 0;
+            Divide(result, result.ContributingTrials, result.BiasContributingTrials, result.PrecisionContributingTrials,
+                result.RmsContributingTrials, result.SphericalContributingTrials);
             result.QualitySufficient = uniqueRepetitions && expected > 0 && trials.Count == expected && result.ContributingTrials == expected;
             return result;
         }
@@ -357,18 +407,42 @@ namespace GameMain
                 result.AccuracyMeanDegrees += value.AccuracyMeanDegrees;
                 result.MeanTrialMedianDegrees += value.MeanTrialMedianDegrees;
                 result.MeanTrialP95Degrees += value.MeanTrialP95Degrees;
-                result.PrecisionSdDegrees += value.PrecisionSdDegrees;
-                result.PrecisionRmsS2SDegrees += value.PrecisionRmsS2SDegrees;
+                if (value.HasBias)
+                {
+                    result.BiasMagnitudeDegrees += value.BiasMagnitudeDegrees; result.BiasContributingTargets++;
+                    result.BiasContributingTrials += value.BiasContributingTrials;
+                }
+                if (value.HasPrecision)
+                {
+                    result.PrecisionSdDegrees += value.PrecisionSdDegrees; result.PrecisionContributingTargets++;
+                    result.PrecisionContributingTrials += value.PrecisionContributingTrials;
+                }
+                if (value.HasSphericalSpread)
+                {
+                    result.PrecisionSphericalRmsDegrees += value.PrecisionSphericalRmsDegrees; result.SphericalContributingTargets++;
+                    result.SphericalContributingTrials += value.SphericalContributingTrials;
+                }
+                if (value.HasRms)
+                {
+                    result.PrecisionRmsS2SDegrees += value.PrecisionRmsS2SDegrees;
+                    result.PrecisionPlanarRmsS2SDegrees += value.PrecisionPlanarRmsS2SDegrees; result.RmsContributingTargets++;
+                    result.RmsContributingTrials += value.RmsContributingTrials;
+                }
             }
             result.HasMetrics = result.ContributingTargets > 0;
-            Divide(result, result.ContributingTargets);
+            result.HasBias = result.BiasContributingTargets > 0; result.HasPrecision = result.PrecisionContributingTargets > 0;
+            result.HasRms = result.RmsContributingTargets > 0; result.HasSphericalSpread = result.SphericalContributingTargets > 0;
+            Divide(result, result.ContributingTargets, result.BiasContributingTargets, result.PrecisionContributingTargets,
+                result.RmsContributingTargets, result.SphericalContributingTargets);
             return result;
         }
-        private static void Divide(EyeTrackingValidationEyeAggregate value, int count)
+        private static void Divide(EyeTrackingValidationEyeAggregate value, int count, int biasCount, int sdCount, int rmsCount, int sphericalCount)
         {
-            if (count == 0) return;
-            value.AccuracyMeanDegrees /= count; value.MeanTrialMedianDegrees /= count; value.MeanTrialP95Degrees /= count;
-            value.PrecisionSdDegrees /= count; value.PrecisionRmsS2SDegrees /= count;
+            if (count > 0) { value.AccuracyMeanDegrees /= count; value.MeanTrialMedianDegrees /= count; value.MeanTrialP95Degrees /= count; }
+            if (biasCount > 0) value.BiasMagnitudeDegrees /= biasCount;
+            if (sdCount > 0) value.PrecisionSdDegrees /= sdCount;
+            if (rmsCount > 0) { value.PrecisionRmsS2SDegrees /= rmsCount; value.PrecisionPlanarRmsS2SDegrees /= rmsCount; }
+            if (sphericalCount > 0) value.PrecisionSphericalRmsDegrees /= sphericalCount;
         }
         private static string EyeName(int eye) => eye == 0 ? "Left" : eye == 1 ? "Right" : "Combined";
         private static bool Ray(EyeGeometrySample s, int eye, out V origin, out V direction)
@@ -384,6 +458,7 @@ namespace GameMain
         }
         private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
         private static double Clamp(double value, double min, double max) => Math.Max(min, Math.Min(max, value));
+        private static double Angle(V a, V b) => Math.Atan2(V.Cross(a, b).Length, Clamp(V.Dot(a, b), -1, 1)) * Degrees;
         private static double Wrap(double angle) { while (angle > 180) angle -= 360; while (angle < -180) angle += 360; return angle; }
         private static double Mean(List<double> values) { double sum = 0; foreach (double v in values) sum += v; return values.Count == 0 ? 0 : sum / values.Count; }
         private static double Quantile(List<double> values, double p)
@@ -401,6 +476,7 @@ namespace GameMain
             public V(Vector3 v) : this(v.x, v.y, v.z) { }
             public bool IsFinite => Finite(X) && Finite(Y) && Finite(Z);
             public double Length => Math.Sqrt(X * X + Y * Y + Z * Z);
+            public static V operator +(V a, V b) => new V(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
             public static V operator -(V a, V b) => new V(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
             public static V operator /(V a, double b) => new V(a.X / b, a.Y / b, a.Z / b);
             public static double Dot(V a, V b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;

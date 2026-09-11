@@ -22,6 +22,14 @@ internal static class Program
         var tests = new (string Name, Action Run)[] {
             ("known angular bias, SDK confidence 0.5 and independent origins", Bias),
             ("known noise precision and linear quantiles", Noise),
+            ("symmetric errors distinguish angular accuracy, vector bias, sample SD and spherical RMS", SymmetricBias),
+            ("directions across the azimuth branch retain spherical metrics but not a false local SD", CircularBranch),
+            ("oblique directions use exact spherical S2S and retain legacy planar S2S", SphericalPair),
+            ("moving eye origins fixating a fixed target do not manufacture target-relative noise", MovingOrigins),
+            ("opposing directions have no invented vector mean or spherical spread", UndefinedVectorMean),
+            ("new aggregates omit undefined metrics independently instead of averaging placeholder zero", MetricAvailabilityAggregation),
+            ("timestamp reversal breaks S2S without discarding valid angular observations", TimeReversal),
+            ("v2 metric CSV traces method and flags while leaving unavailable values blank", NewMetricCsv),
             ("invalid samples break RMS continuity", InvalidBreak),
             ("explicit SDK repeated sample breaks RMS continuity", RepeatedBreak),
             ("actual duplicate expression timestamp breaks RMS continuity", TimestampRepeatBreak),
@@ -101,6 +109,110 @@ internal static class Program
         var m = new EyeTrackingValidationMetrics(); m.Observe(Sample(100, 1)); m.Observe(Sample(100.02, 3)); m.Observe(Sample(100.04, 1));
         var e = Eye(m); Near(e.AccuracyMeanDegrees, 5.0 / 3, 1e-5); Near(e.AccuracyMedianDegrees, 1, 1e-5);
         Near(e.AccuracyP95Degrees, 2.8, 1e-5); Near(e.PrecisionSdDegrees, Math.Sqrt(4.0 / 3), 1e-5); Near(e.PrecisionRmsS2SDegrees, 2, 1e-5);
+    }
+    private static EyeTrackingValidationSample AngularSample(double time, double horizontal, double vertical = 0,
+        int trial = 0, int target = 0, int repetition = 0)
+    {
+        var s = Sample(time, 0, trial, target, repetition);
+        double h = horizontal * Math.PI / 180, v = vertical * Math.PI / 180;
+        var direction = new Vector3((float)(Math.Sin(h) * Math.Cos(v)), (float)Math.Sin(v), (float)(Math.Cos(h) * Math.Cos(v)));
+        s.Capture.Eye.LeftDirection = s.Capture.Eye.RightDirection = s.Capture.Eye.CombinedDirection = direction;
+        return s;
+    }
+    private static void SymmetricBias()
+    {
+        var m = new EyeTrackingValidationMetrics(); m.Observe(AngularSample(100, -1)); m.Observe(AngularSample(100.02, 1));
+        var e = Eye(m);
+        Check(e.HasBias && e.HasSphericalSpread && e.HasPrecision && e.HasRms, "metric availability");
+        Near(e.AccuracyMeanDegrees, 1, 1e-5); Near(e.BiasMagnitudeDegrees, 0); Near(e.HorizontalBiasDegrees, 0);
+        Near(e.PrecisionSphericalRmsDegrees, 1, 1e-5); Near(e.PrecisionSdDegrees, Math.Sqrt(2), 1e-5);
+        Near(e.PrecisionRmsS2SDegrees, 2, 1e-5); Near(e.PrecisionPlanarRmsS2SDegrees, 2, 1e-5);
+    }
+    private static void CircularBranch()
+    {
+        var m = new EyeTrackingValidationMetrics(); m.Observe(AngularSample(100, 179)); m.Observe(AngularSample(100.02, -179));
+        var e = Eye(m);
+        Check(e.PrecisionCoordinateAmbiguous && !e.HasPrecision && e.HasBias && e.HasSphericalSpread, "branch disables only local SD");
+        Near(e.AccuracyMeanDegrees, 179, 1e-5); Near(e.BiasMagnitudeDegrees, 180); Near(Math.Abs(e.HorizontalBiasDegrees), 180);
+        Near(e.PrecisionSphericalRmsDegrees, 1, 1e-5); Near(e.PrecisionRmsS2SDegrees, 2, 1e-5);
+        Near(e.PrecisionPlanarRmsS2SDegrees, 2, 1e-5);
+    }
+    private static void SphericalPair()
+    {
+        var m = new EyeTrackingValidationMetrics(); m.Observe(AngularSample(100, -1, 60)); m.Observe(AngularSample(100.02, 1, 60));
+        var e = Eye(m);
+        double expected = Math.Acos(.75 + .25 * Math.Cos(2 * Math.PI / 180)) * 180 / Math.PI;
+        Near(e.PrecisionRmsS2SDegrees, expected, 1e-5); Near(e.PrecisionPlanarRmsS2SDegrees, 2, 1e-5);
+        Check(e.PrecisionRmsS2SDegrees < e.PrecisionPlanarRmsS2SDegrees * .51, "spherical geometry, not coordinate subtraction");
+    }
+    private static void MovingOrigins()
+    {
+        var m = new EyeTrackingValidationMetrics();
+        for (int i = 0; i < 121; i++)
+        {
+            var s = Sample(100 + i * .02);
+            var origin = new Vector3(-.3f + i * .005f, (float)(.05 * Math.Sin(i * .1)), .1f);
+            var direction = new Vector3(-origin.x, -origin.y, 1 - origin.z);
+            s.Capture.Eye.LeftOrigin = s.Capture.Eye.RightOrigin = s.Capture.Eye.CombinedOrigin = origin;
+            s.Capture.Eye.LeftDirection = s.Capture.Eye.RightDirection = s.Capture.Eye.CombinedDirection = direction;
+            s.Capture.HeadRender.Px = origin.x; s.Capture.HeadRender.Py = origin.y;
+            m.Observe(s);
+        }
+        var t = m.BuildReport(39, false).Trials[0]; var e = t.Combined;
+        Check(e.QualitySufficient && t.HeadMaxDisplacementTrackingMeters > .59, "head motion remains descriptive");
+        Near(e.AccuracyMeanDegrees, 0, 1e-5); Near(e.BiasMagnitudeDegrees, 0, 1e-5);
+        Near(e.PrecisionSphericalRmsDegrees, 0, 1e-5); Near(e.PrecisionRmsS2SDegrees, 0, 1e-5);
+    }
+    private static void UndefinedVectorMean()
+    {
+        var m = new EyeTrackingValidationMetrics(); m.Observe(AngularSample(100, -90)); m.Observe(AngularSample(100.02, 90));
+        var e = Eye(m);
+        Check(e.HasMetrics && e.HasRms && !e.HasBias && !e.HasSphericalSpread, "opposed vectors have no stable direction centroid");
+        Near(e.AccuracyMeanDegrees, 90); Near(e.PrecisionRmsS2SDegrees, 180);
+        m = new EyeTrackingValidationMetrics(); m.Observe(AngularSample(100, 0));
+        Check(Eye(m).HasBias && !Eye(m).HasSphericalSpread && !Eye(m).HasRms, "one sample has direction but no dispersion estimate");
+    }
+    private static void MetricAvailabilityAggregation()
+    {
+        var m = new EyeTrackingValidationMetrics();
+        Observe(m, 0, 0, 0, 3, 122); Observe(m, 1, 1, 0, 7, 122);
+        for (int i = 0; i < 122; i++) m.Observe(AngularSample(230 + i * .02, i % 2 == 0 ? -90 : 90, 0, 13, 0, 1));
+        var r = m.BuildReport(39, false); var target = r.Targets[0].Combined; var total = r.Eyes[2];
+        Check(r.Trials[2].Combined.QualitySufficient && !r.Trials[2].Combined.HasBias, "data sufficiency independent from undefined vector mean");
+        Near(target.AccuracyMeanDegrees, 46.5, 1e-5); Near(target.BiasMagnitudeDegrees, 3, 1e-5);
+        Near(total.AccuracyMeanDegrees, 26.75, 1e-5); Near(total.BiasMagnitudeDegrees, 5, 1e-5);
+        Check(target.ContributingTrials == 2 && target.BiasContributingTrials == 1 && target.SphericalContributingTrials == 1, "target denominators separate");
+        Check(total.ContributingTrials == 3 && total.BiasContributingTrials == 2 && total.BiasContributingTargets == 2 &&
+            total.SphericalContributingTrials == 2 && total.SphericalContributingTargets == 2, "overall denominators separate");
+        m = new EyeTrackingValidationMetrics();
+        for (int i = 0; i < 122; i++) m.Observe(AngularSample(100 + i * .02, i % 2 == 0 ? 179 : -179));
+        total = m.BuildReport(39, false).Eyes[2];
+        Check(total.HasMetrics && total.HasBias && total.HasSphericalSpread && !total.HasPrecision && total.PrecisionContributingTrials == 0,
+            "undefined local SD not presented as an available zero aggregate");
+    }
+    private static void TimeReversal()
+    {
+        var m = new EyeTrackingValidationMetrics(); m.Observe(Sample(100, 1));
+        var reversed = Sample(99.9, 80); reversed.Capture.Eye.ReadOvrSeconds = 100.025; m.Observe(reversed);
+        var next = Sample(99.92, 81); next.Capture.Eye.ReadOvrSeconds = 100.045; m.Observe(next);
+        var e = Eye(m);
+        Check(e.NonMonotonicTimestampCount == 1 && e.AdjacentPairs == 1 && e.UniqueTimedSamples == 3, "reversal is a discontinuity, not a gaze-error filter");
+        Near(e.PrecisionRmsS2SDegrees, 1, 1e-5); Near(e.AccuracyMeanDegrees, 54, 1e-5);
+    }
+    private static void NewMetricCsv()
+    {
+        var m = new EyeTrackingValidationMetrics(); m.Observe(AngularSample(100, -90)); m.Observe(AngularSample(100.02, 90));
+        var report = m.BuildReport(39, false); var rows = ParseCsv(EyeTrackingValidationMetrics.ToCsv(report));
+        Check(report.Version == 2 && report.MetricMethodId == EyeTrackingValidationMetrics.MethodId, "versioned method");
+        var header = rows[0]; var row = rows[3];
+        Check(row[header.IndexOf("MetricMethodId")] == EyeTrackingValidationMetrics.MethodId && row[header.IndexOf("HasBias")] == "False", "CSV flags/method");
+        foreach (string field in new[] { "BiasMagnitudeDegrees", "HorizontalBiasDegrees", "VerticalBiasDegrees", "PrecisionSphericalRmsDegrees" })
+            Check(row[header.IndexOf(field)] == "", "undefined " + field + " blank");
+        m = new EyeTrackingValidationMetrics(); m.Observe(AngularSample(100, 179)); m.Observe(AngularSample(100.02, -179));
+        rows = ParseCsv(EyeTrackingValidationMetrics.ToCsv(m.BuildReport(39, false))); row = rows[3];
+        Check(row[header.IndexOf("HasPrecision")] == "False" && row[header.IndexOf("PrecisionCoordinateAmbiguous")] == "True" &&
+            row[header.IndexOf("PrecisionSdDegrees")] == "", "ambiguous SD not serialized as zero or huge variance");
+        Check(rows.All(r => r.Count == header.Count), "extended CSV shape");
     }
     private static void InvalidBreak()
     {

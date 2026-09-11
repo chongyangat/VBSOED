@@ -32,11 +32,28 @@ namespace GameMain
 
         [Serializable] private sealed class SessionMetadata
         {
-            public int SchemaVersion = 1;
+            public int SchemaVersion = 2;
+            public int ProtocolVersion = EyeTrackingValidationProtocol.Version;
             public string Task = "EyeTrackingValidation13";
             public uint Session;
             public int Seed, Repetitions, TargetCount;
             public float DistanceMeters, TargetDiameterDegrees;
+            public string LayoutId = EyeTrackingValidationProtocol.LayoutId;
+            public string TargetShapeId = EyeTrackingValidationProtocol.TargetShapeId;
+            public string MetricMethodId = EyeTrackingValidationMetrics.MethodId;
+            public float TargetStrokeDegrees = EyeTrackingValidationProtocol.TargetStrokeDegrees;
+            public float TargetRingDiameterDegrees = EyeTrackingValidationProtocol.TargetRingDiameterDegrees;
+            public float TargetRingStrokeDegrees = EyeTrackingValidationProtocol.TargetRingStrokeDegrees;
+            public float TargetCenterDiameterDegrees = EyeTrackingValidationProtocol.TargetCenterDiameterDegrees;
+            public float TargetCenterGapDiameterDegrees = EyeTrackingValidationProtocol.TargetCenterGapDiameterDegrees;
+            public float TargetDiameterMeters, TargetStrokeMeters, TargetRingDiameterMeters,
+                TargetRingStrokeMeters, TargetCenterDiameterMeters, TargetCenterGapDiameterMeters;
+            public float[] TargetRgba = { 1f, 1f, 1f, 1f };
+            public float[] BackgroundRgba = { 0f, 0f, 0f, 1f };
+            public string Contrast = "Unlit opaque white features against black camera clear; digital RGB endpoints only, not measured luminance/physical contrast. No HDR, bloom or tone mapping during the task.";
+            public string TargetPlane = "Each target is planar and tangent-facing the initial HMD reference on a fixed-radius world sphere; there is no shared flat screen. Exact target centre/rotation are recorded per sample. Diameter metres = 2 * distance * tan(diameter degrees / 2).";
+            public string FixationInstruction = "Fixate the small central dot, not the large cross arms or ring. Target extent never defines an accuracy acceptance region.";
+            public string RenderingPolicy = "During this task request full allocated XR viewport, disable dynamic resolution and fixed/dynamic/eye-tracked foveation; restore prior state on exit. No physical display luminance or optical sharpness guarantee.";
             public double PreparationSeconds, SettlingSeconds, MeasurementSeconds;
             public int[] TrialOrder;
             public Vector2[] TargetYawElevationDegrees;
@@ -44,7 +61,7 @@ namespace GameMain
             public string CoordinateConvention = "Unity world-locked sphere established from initial HMD; per-eye SDK world rays; 1 Unity unit = 1 metre.";
             public string Sampling = "Application SDK snapshots; Step.Render pose-expression time is not eye-camera exposure time. SDK output may already be smoothed.";
             public string Calibration = "Operator instructed to complete Quest system calibration; its actual completion is not programmatically verified.";
-            public string MissingMetrics = "HasMetrics=false means unavailable; use flags, not placeholder zero values. CSV metrics remain empty.";
+            public string MissingMetrics = "HasMetrics/HasBias/HasPrecision/HasRms/HasSphericalSpread independently mark availability; unavailable CSV metrics remain empty, not zero. QualitySufficient describes data sufficiency, not guaranteed metric definability or hardware accuracy.";
             public string CreatedUtc, PcApplicationVersion, PcUnityVersion;
             public string DeviceModel, OperatingSystem, ApplicationVersion, RuntimeVersion;
             public string FinalStage, Reason;
@@ -124,8 +141,14 @@ namespace GameMain
         }
         private void OnStatus(NetworkConnectionToClient connection, EyeTrackingValidationStatus status)
         {
-            if (!IsRunning || !ReferenceEquals(connection,m_Connection) || status.Session != Status.Session ||
-                status.Version != EyeTrackingValidationProtocol.Version || !Enum.IsDefined(typeof(EyeTrackingValidationStage),status.Stage)) return;
+            if (!IsRunning || !ReferenceEquals(connection,m_Connection) || status.Session != Status.Session) return;
+            if (status.Version != EyeTrackingValidationProtocol.Version)
+            {
+                Finish(EyeTrackingValidationStage.Failed,
+                    "PC与Quest的13点评估协议不同，请更新Quest APK及PC代码后重试；未接受旧目标条件。", true);
+                return;
+            }
+            if (!Enum.IsDefined(typeof(EyeTrackingValidationStage),status.Stage)) return;
             m_Acknowledged = true; m_LastContact = Time.realtimeSinceStartupAsDouble; Status = status;
             m_Writer.EnqueueEvent("QuestStatus", JsonUtility.ToJson(status), UDPClockSync.GetLocalUnixTimeMsD(),m_Sequence);
             DisplayMessage = status.Reason;
@@ -221,6 +244,12 @@ namespace GameMain
             return new SessionMetadata { Session=Status.Session,Seed=m_Seed,Repetitions=EyeTrackingValidationProtocol.DefaultRepetitions,
                 TargetCount=EyeTrackingValidationProtocol.TargetCount,DistanceMeters=EyeTrackingValidationProtocol.DefaultDistanceMeters,
                 TargetDiameterDegrees=EyeTrackingValidationProtocol.TargetDiameterDegrees,PreparationSeconds=EyeTrackingValidationProtocol.PreparationSeconds,
+                TargetDiameterMeters=EyeTrackingValidationProtocol.AngularSizeMeters(EyeTrackingValidationProtocol.TargetDiameterDegrees,EyeTrackingValidationProtocol.DefaultDistanceMeters),
+                TargetStrokeMeters=EyeTrackingValidationProtocol.AngularSizeMeters(EyeTrackingValidationProtocol.TargetStrokeDegrees,EyeTrackingValidationProtocol.DefaultDistanceMeters),
+                TargetRingDiameterMeters=EyeTrackingValidationProtocol.AngularSizeMeters(EyeTrackingValidationProtocol.TargetRingDiameterDegrees,EyeTrackingValidationProtocol.DefaultDistanceMeters),
+                TargetRingStrokeMeters=EyeTrackingValidationProtocol.AngularSizeMeters(EyeTrackingValidationProtocol.TargetRingStrokeDegrees,EyeTrackingValidationProtocol.DefaultDistanceMeters),
+                TargetCenterDiameterMeters=EyeTrackingValidationProtocol.AngularSizeMeters(EyeTrackingValidationProtocol.TargetCenterDiameterDegrees,EyeTrackingValidationProtocol.DefaultDistanceMeters),
+                TargetCenterGapDiameterMeters=EyeTrackingValidationProtocol.AngularSizeMeters(EyeTrackingValidationProtocol.TargetCenterGapDiameterDegrees,EyeTrackingValidationProtocol.DefaultDistanceMeters),
                 SettlingSeconds=EyeTrackingValidationProtocol.SettlingSeconds,MeasurementSeconds=EyeTrackingValidationProtocol.MeasurementSeconds,
                 TrialOrder=m_Order,TargetYawElevationDegrees=angles,CreatedUtc=DateTime.UtcNow.ToString("O"),
                 PcApplicationVersion=Application.version,PcUnityVersion=Application.unityVersion,

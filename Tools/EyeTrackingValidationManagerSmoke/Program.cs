@@ -23,7 +23,8 @@ internal static class Program
             ("both tasks exclude each other using production managers", MutualExclusion),
             ("server, one ready Quest, clock and directory remain required", Readiness),
             ("full 39-trial sequence flushes samples and stores reproducible metadata", CompleteTask),
-            ("foreign session, connection and version messages cannot terminate or append", ForeignMessages),
+            ("foreign sessions/connections and incompatible sample batches cannot append", ForeignMessages),
+            ("same-session old Quest stimulus protocol fails explicitly", IncompatibleQuest),
             ("sequence gap fails without inventing samples", () => BadSample(s => { s.Sequence += 1; s.Capture.Sequence += 1; return s; })),
             ("nested capture sequence mismatch fails", () => BadSample(s => { s.Capture.Sequence += 1; return s; })),
             ("wrong target identity fails", () => BadSample(s => { s.TargetIndex = (s.TargetIndex + 1) % 13; return s; })),
@@ -94,6 +95,20 @@ internal static class Program
             var order = metadata.RootElement.GetProperty("TrialOrder").EnumerateArray().Select(v => v.GetInt32()).ToArray();
             Check(order.SequenceEqual(h.Order), "saved seed/order equals transmitted protocol order");
             for (int r = 0; r < 3; r++) Check(order.Skip(r * 13).Take(13).OrderBy(v => v).SequenceEqual(Enumerable.Range(0,13)), "complete random coverage");
+            var m = metadata.RootElement;
+            Check(m.GetProperty("SchemaVersion").GetInt32() == 2 && m.GetProperty("ProtocolVersion").GetInt32() == 2, "v2 metadata cannot silently describe the old stimulus");
+            Check(m.GetProperty("TargetShapeId").GetString() == EyeTrackingValidationProtocol.TargetShapeId &&
+                m.GetProperty("LayoutId").GetString() == EyeTrackingValidationProtocol.LayoutId, "shape and layout independently traceable");
+            Check(m.GetProperty("MetricMethodId").GetString() == EyeTrackingValidationMetrics.MethodId, "analysis method recorded");
+            Check(m.GetProperty("TargetDiameterDegrees").GetDouble() == 1.5 &&
+                Math.Abs(m.GetProperty("TargetStrokeDegrees").GetDouble() - 0.18) < 1e-6 &&
+                Math.Abs(m.GetProperty("TargetCenterDiameterDegrees").GetDouble() - 0.2) < 1e-6, "explicit total, stroke and central angular sizes");
+            double expected = 2 * Math.Tan(1.5 * Math.PI / 360);
+            Check(Math.Abs(m.GetProperty("TargetDiameterMeters").GetDouble() - expected) < 1e-7, "metric size matches 1m angular geometry");
+            Check(m.GetProperty("TargetRgba").EnumerateArray().All(v => v.GetDouble() == 1) &&
+                m.GetProperty("BackgroundRgba").EnumerateArray().Take(3).All(v => v.GetDouble() == 0), "digital contrast endpoints saved");
+            Check(m.GetProperty("Contrast").GetString().Contains("not measured") &&
+                m.GetProperty("TargetPlane").GetString().Contains("no shared flat screen"), "photometric and geometric limits explicit");
         }
         h.Deliver(h.Sample(1, -1));
         ulong sequence = 2;
@@ -123,13 +138,24 @@ internal static class Program
         var status = h.Manager.Status; status.Stage = EyeTrackingValidationStage.Failed;
         NetworkServer.Deliver(other, status);
         status.Session++; NetworkServer.Deliver(h.Quest, status);
-        status.Session = h.Manager.Status.Session; status.Version++; NetworkServer.Deliver(h.Quest, status);
+        status.Version++; NetworkServer.Deliver(h.Quest, status); // still a foreign session
         var batch = h.Batch(h.Sample(1, -1));
         NetworkServer.Deliver(other, batch);
         batch.Session++; NetworkServer.Deliver(h.Quest, batch);
         batch.Session = h.Manager.Status.Session; batch.Version++; NetworkServer.Deliver(h.Quest, batch);
         Check(h.Manager.IsRunning && h.Manager.ReceivedSampleCount == 0, "foreign traffic ignored");
         h.Deliver(h.Sample(1,-1)); Check(h.Manager.ReceivedSampleCount == 1, "legitimate traffic still accepted");
+    }
+
+    private static void IncompatibleQuest()
+    {
+        using var h = new Harness(); h.Start();
+        var status = h.Manager.Status; status.Version = 1;
+        status.Stage = EyeTrackingValidationStage.Failed;
+        NetworkServer.Deliver(h.Quest, status);
+        CheckFailed(h, "old APK cannot run unnoticed with the old 0.7 degree stimulus");
+        Check(h.Manager.DisplayMessage.Contains("协议不同") && h.Manager.DisplayMessage.Contains("APK"), "actionable update message without waiting for timeout");
+        Check(h.Manager.ReceivedSampleCount == 0 && File.ReadAllLines(h.Manager.OutputPath).Length == 1, "no old-condition samples admitted");
     }
 
     private static void BadSample(Func<EyeTrackingValidationSample, EyeTrackingValidationSample> mutate)

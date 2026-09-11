@@ -144,7 +144,7 @@ namespace GameLogic
                 : m_IsRecording != null && m_IsRecording()
                     ? "正式 Record 继续记录；评估起止及重叠区间会另行标注。"
                     : "与当前或下一次 Record 共用实验目录；本按钮仅控制评估任务。");
-            string statusText = "1 m · 13点 × 3轮 · 约205秒\n请先完成 Quest 系统眼动校准，任务中尽量保持头部稳定。";
+            string statusText = "1 m · 13点 × 3轮 · 约205秒\n高对比十字 1.5° / 中心点 0.2°；请先系统校准，保持头稳并注视中心小点。";
             if (manager != null)
             {
                 EyeTrackingValidationStatus status = manager.Status;

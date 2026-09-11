@@ -145,6 +145,12 @@ namespace GameMain
 
             OVRManager.suggestedCpuPerfLevel = OVRManager.ProcessorPerformanceLevel.SustainedHigh;
             OVRManager.suggestedGpuPerfLevel = OVRManager.ProcessorPerformanceLevel.SustainedHigh;
+            // The independent 13-point task owns only resolution/foveation. A late
+            // runtime initialization must not overwrite its captured render scope.
+            while (EyeTrackingValidationRenderQualityScope.IsActive)
+            {
+                yield return null;
+            }
             OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.Medium;
             OVRManager.useDynamicFoveatedRendering = true;
 
@@ -187,6 +193,16 @@ namespace GameMain
 
         private void EvaluateAdaptiveQuality()
         {
+            if (EyeTrackingValidationRenderQualityScope.IsActive)
+            {
+                // Do not let the light-weight black-field task change the tier
+                // subsequently applied to the experiment, or accumulate a stale FPS window.
+                m_AdaptiveElapsed = 0f;
+                m_AdaptiveFrames = 0;
+                m_BelowMinimumElapsed = 0f;
+                m_AboveRecoveryElapsed = 0f;
+                return;
+            }
             if (m_AdaptiveElapsed < AdaptiveSampleSeconds)
             {
                 return;
@@ -255,6 +271,7 @@ namespace GameMain
 
         private static void TryEnableEyeTrackedFoveation()
         {
+            if (EyeTrackingValidationRenderQualityScope.IsActive) return;
             if (OVRManager.eyeTrackedFoveatedRenderingSupported &&
                 !OVRManager.eyeTrackedFoveatedRenderingEnabled)
             {
