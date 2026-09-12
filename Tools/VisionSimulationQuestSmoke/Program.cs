@@ -1,0 +1,383 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using GameLogic;
+using GameMain;
+using Mirror;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+internal static class Program
+{
+    private static readonly List<object> Results = new List<object>();
+    private static int failures;
+    private static void Require(bool value, string reason) { if (!value) throw new InvalidOperationException(reason); }
+    private static object Invoke(object target, string name, params object[] args)
+        => target.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(target, args);
+
+    private sealed class Fixture : IDisposable
+    {
+        public readonly QuestVisionSimulation Controller;
+        public readonly GazeDataSender Source;
+        public readonly OVRDisplay Display;
+        public int OtherGaze, OtherScenes, OtherValidation, OtherRecenter, OtherMessages;
+        public Fixture(bool firstUpdate = true)
+        {
+            NetworkClient.Reset(); UnityEngine.Object.Instances.Clear();
+            Time.realtimeSinceStartupAsDouble = 0; Time.frameCount = 100;
+            FrameTimingManager.Available = true; FrameTimingManager.CpuMs = 8; FrameTimingManager.GpuMs = 6;
+            QuestEyeTrackingValidation.IsRunning = QuestEyeMotionCalibration.IsRunning = false;
+            VisionSimulationRenderState.Reset();
+            Source = new GazeDataSender { ScientificRig = new OVRCameraRig() };
+            UnityEngine.Object.Instances.Add(Source);
+            Display = OVRManager.display = new OVRDisplay();
+            GazeDataSender.ScientificSampleCaptured += OnOtherGaze;
+            SceneManager.activeSceneChanged += OnOtherScene;
+            QuestEyeTrackingValidation.RunningChanged += OnOtherValidation;
+            Display.RecenteredPose += OnOtherRecenter;
+            NetworkClient.ReplaceHandler<int>(_ => OtherMessages++);
+            Controller = new QuestVisionSimulation();
+            Invoke(Controller, "Awake"); Invoke(Controller, "OnEnable");
+            if (firstUpdate) Tick(0);
+        }
+        private void OnOtherGaze(GazeDataSender source, EyeGeometrySample sample, OVRCameraRig rig) => OtherGaze++;
+        private void OnOtherScene(Scene before, Scene after) => OtherScenes++;
+        private void OnOtherValidation(bool running) => OtherValidation++;
+        private void OnOtherRecenter() => OtherRecenter++;
+        public void Tick(double time) { Time.realtimeSinceStartupAsDouble = time; Time.frameCount++; Invoke(Controller, "Update"); }
+        public void Frames(int count, double fps = 72)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                double next = Time.realtimeSinceStartupAsDouble + 1d / fps;
+                if (i % 30 == 0) Send(VisionSimulationCommand.Heartbeat);
+                Tick(next);
+            }
+        }
+        public void Send(VisionSimulationCommand command, uint session = 17, uint revision = 3, string json = null)
+        {
+            NetworkClient.Receive(new VisionSimulationControl { Version = VisionSimulationProtocol.Version,
+                Session = session, Revision = revision, Command = command, ProfileJson = json });
+        }
+        public void Apply(uint session = 17, uint revision = 3, VisionSimulationQuality quality = VisionSimulationQuality.Economy)
+        {
+            var profile = VisionSimulationProtocol.CreatePreset(VisionSimulationPreset.DiffuseBlur); profile.Quality = quality;
+            Send(VisionSimulationCommand.Apply, session, revision, JsonUtility.ToJson(profile));
+        }
+        public VisionSimulationStatus Status => (VisionSimulationStatus)Invoke(Controller, "Status");
+        public VisionSimulationStatus Last => (VisionSimulationStatus)NetworkClient.Sent.Last();
+        public void Dispose()
+        {
+            Invoke(Controller, "OnDisable"); Invoke(Controller, "OnDestroy");
+            Require(!NetworkClient.Handlers.ContainsKey(typeof(VisionSimulationControl)), "own handler leaked");
+            Require(NetworkClient.Handlers.ContainsKey(typeof(int)), "unrelated network handler removed");
+            Require(GazeDataSender.SubscriberCount == 1 && SceneManager.SubscriberCount == 1
+                && QuestEyeTrackingValidation.SubscriberCount == 1 && Display.SubscriberCount == 1, "event isolation failed");
+            GazeDataSender.Raise(Source, new EyeGeometrySample(), Source.ScientificRig);
+            SceneManager.Raise(); QuestEyeTrackingValidation.SetRunning(false); Display.Raise(); NetworkClient.Receive(1);
+            Require(OtherGaze > 0 && OtherScenes > 0 && OtherValidation > 0 && OtherRecenter > 0 && OtherMessages > 0,
+                "other module stopped receiving events");
+            GazeDataSender.ScientificSampleCaptured -= OnOtherGaze;
+            SceneManager.activeSceneChanged -= OnOtherScene;
+            QuestEyeTrackingValidation.RunningChanged -= OnOtherValidation;
+            Display.RecenteredPose -= OnOtherRecenter;
+            Require(QuestVisionSimulation.Instance == null, "singleton leaked");
+        }
+    }
+
+    private static void Case(string name, Action<Fixture> test, bool firstUpdate = true)
+    {
+        try
+        {
+            using (var f = new Fixture(firstUpdate)) test(f);
+            Results.Add(new { name, passed = true });
+        }
+        catch (Exception error)
+        { failures++; Results.Add(new { name, passed = false, error = error.GetBaseException().Message }); }
+    }
+
+    private static void Main()
+    {
+        Case("startup is disabled; own handler installed without touching another handler", f =>
+        {
+            Require(!QuestVisionSimulation.IsEnabled && VisionSimulationRenderState.Profile == null, "default enabled");
+            Require(VisionSimulationRenderState.ApplyCount == 0, "startup applied profile");
+            Require(NetworkClient.Handlers.Count == 2, "handler registration mismatch");
+        });
+        Case("first Apply can arrive before the first Unity Update", f =>
+        {
+            Require(NetworkClient.Handlers.ContainsKey(typeof(VisionSimulationControl)), "handler absent before Update");
+            f.Apply(); Require(f.Last.Accepted && f.Last.Enabled && f.Last.Session == 17, "first message was lost or epoch unavailable");
+            f.Tick(.01); Require(f.Status.Enabled && VisionSimulationRenderState.ApplyCount == 1, "first Update erased already applied command");
+        }, firstUpdate: false);
+        Case("Apply acknowledges while rendering is suspended for a measured baseline", f =>
+        {
+            f.Apply(); Require(f.Last.Accepted && f.Last.Enabled && f.Last.Suspended && !f.Last.Rendering, "incorrect initial acknowledgement");
+            Require(VisionSimulationRenderState.ApplyCount == 1 && VisionSimulationRenderState.Rig == f.Source.ScientificRig, "render bridge missing");
+            Require(f.Display.SubscriberCount == 2, "recenter not attached once");
+        });
+        Case("duplicate Apply is idempotent even with a changed payload", f =>
+        {
+            f.Apply(); int clear = VisionSimulationRenderState.ClearCount;
+            f.Send(VisionSimulationCommand.Apply, json: "malformed duplicate payload");
+            Require(f.Last.Accepted && VisionSimulationRenderState.ApplyCount == 1 && VisionSimulationRenderState.ClearCount == clear,
+                "duplicate reset scene/baseline");
+            Require(f.Display.SubscriberCount == 2, "duplicate display subscription");
+        });
+        Case("old revision and foreign active session cannot replace an applied profile", f =>
+        {
+            f.Apply(); f.Apply(revision: 2);
+            Require(!f.Last.Accepted && f.Status.Revision == 3, "old revision accepted");
+            f.Apply(session: 18, revision: 4);
+            Require(!f.Last.Accepted && f.Status.Session == 17 && VisionSimulationRenderState.ApplyCount == 1, "foreign session replaced active profile");
+        });
+        Case("Stop requires current session and nonstale revision; cannot replay stopped Apply", f =>
+        {
+            f.Apply(); f.Send(VisionSimulationCommand.Stop, session: 18);
+            Require(!f.Last.Accepted && f.Status.Enabled, "foreign Stop accepted");
+            f.Send(VisionSimulationCommand.Stop, revision: 2);
+            Require(!f.Last.Accepted && f.Status.Enabled, "stale Stop accepted");
+            f.Send(VisionSimulationCommand.Stop);
+            Require(!f.Status.Enabled && VisionSimulationRenderState.Profile == null && f.Display.SubscriberCount == 1, "Stop left effect active");
+            f.Apply(); Require(!f.Status.Enabled && VisionSimulationRenderState.ApplyCount == 1, "old Apply resurrected stopped effect");
+            f.Apply(revision: 4); Require(f.Status.Enabled && f.Status.Revision == 4, "new revision could not restart");
+        });
+        Case("zero session/revision, wrong version, unknown command and malformed JSON leave profile intact", f =>
+        {
+            f.Apply(); f.Apply(session: 0); f.Apply(revision: 0);
+            NetworkClient.Receive(new VisionSimulationControl { Session = 17, Revision = 4, Version = 999, Command = VisionSimulationCommand.Stop });
+            Require(!f.Last.Accepted && f.Status.Enabled, "bad version changed state");
+            f.Send((VisionSimulationCommand)255, revision: 4); Require(!f.Last.Accepted, "unknown command accepted");
+            f.Send(VisionSimulationCommand.Apply, revision: 4, json: "{");
+            Require(!f.Last.Accepted && f.Status.Revision == 3 && VisionSimulationRenderState.ApplyCount == 1, "bad payload changed state");
+        });
+        Case("missing, ambiguous and unready eye source reject Apply", f =>
+        {
+            UnityEngine.Object.Instances.Clear(); f.Apply(); Require(!f.Last.Accepted && !f.Status.Enabled, "missing source accepted");
+            UnityEngine.Object.Instances.Add(f.Source);
+            UnityEngine.Object.Instances.Add(new GazeDataSender { ScientificRig = new OVRCameraRig() });
+            f.Apply(); Require(!f.Last.Accepted && !f.Status.Enabled, "ambiguous source accepted");
+            UnityEngine.Object.Instances.RemoveAt(1); NetworkClient.ready = false;
+            f.Apply(); Require(!f.Last.Accepted && !f.Status.Enabled, "unready client accepted");
+        });
+        Case("normal profile applies without a scientific source", f =>
+        {
+            UnityEngine.Object.Instances.Clear();
+            f.Send(VisionSimulationCommand.Apply, json: JsonUtility.ToJson(VisionSimulationProtocol.CreatePreset(VisionSimulationPreset.Normal)));
+            Require(f.Last.Accepted && !f.Last.Enabled && VisionSimulationRenderState.Profile == null, "normal profile rejected or enabled renderer");
+        });
+        Case("matching heartbeat extends authority; mismatched heartbeat cannot", f =>
+        {
+            f.Apply(); Time.realtimeSinceStartupAsDouble = 4; f.Send(VisionSimulationCommand.Heartbeat);
+            f.Tick(8); Require(f.Status.Enabled, "matching heartbeat did not extend authority");
+            f.Send(VisionSimulationCommand.Heartbeat, session: 18);
+            f.Send(VisionSimulationCommand.Heartbeat, revision: 2);
+            f.Tick(9.001); Require(!f.Status.Enabled && VisionSimulationRenderState.Profile == null, "mismatched heartbeat extended authority");
+        });
+        Case("heartbeat timeout restores normal scene", f =>
+        {
+            f.Apply(); f.Tick(5.001);
+            Require(!f.Status.Enabled && f.Status.Reason.Contains("超时") && f.Display.SubscriberCount == 1, "timeout did not disable");
+        });
+        Case("connection replacement disables and starts a new revision epoch", f =>
+        {
+            f.Apply(); NetworkClient.connection = new NetworkConnectionToServer(); f.Tick(.1);
+            Require(!f.Status.Enabled && f.Status.Session == 0 && f.Status.Revision == 0, "new connection retained old authority");
+            f.Apply(session: 17, revision: 1);
+            Require(f.Status.Enabled && f.Status.Revision == 1 && f.Display.SubscriberCount == 2, "new connection could not start new epoch");
+        });
+        Case("a replacement connection may send its Apply before the next Unity Update", f =>
+        {
+            f.Apply(); NetworkClient.connection = new NetworkConnectionToServer();
+            f.Apply(session: 18, revision: 1);
+            Require(f.Last.Accepted && f.Status.Enabled && f.Status.Session == 18 && f.Status.Revision == 1,
+                "new connection's first command used old authority epoch");
+            f.Tick(.1); Require(f.Status.Enabled && f.Status.Session == 18, "Update erased new connection command");
+        });
+        Case("Mirror Shutdown clears handlers; client-start hook reinstalls control before first Apply", f =>
+        {
+            f.Apply(); var otherHandler = NetworkClient.Handlers[typeof(int)];
+            // Mirror NetworkClient.Shutdown clears every handler and its connection.
+            // The persistent MonoBehaviour stays enabled; OnEnable is not repeated.
+            NetworkClient.Handlers.Clear(); NetworkClient.connection = null;
+            NetworkClient.active = NetworkClient.ready = false;
+            f.Tick(.1); Require(!f.Status.Enabled, "shutdown retained active effect");
+            NetworkClient.connection = new NetworkConnectionToServer(); NetworkClient.active = NetworkClient.ready = true;
+            NetworkClient.Handlers[typeof(int)] = otherHandler;
+            QuestVisionSimulation.RegisterNetworkHandler(); // ASUNetworkRoomManager.OnStartClient entry point
+            Require(NetworkClient.Handlers.Count == 2 && ReferenceEquals(NetworkClient.Handlers[typeof(int)], otherHandler),
+                "reinstallation removed or replaced unrelated handler");
+            f.Apply(session: 18, revision: 1);
+            Require(f.Last.Accepted && f.Status.Enabled && f.Status.Session == 18 && f.Status.Revision == 1,
+                "first Apply after Shutdown was lost");
+            f.Tick(.2); Require(f.Status.Enabled && f.Display.SubscriberCount == 2, "post-reconnect Update reset or duplicated control");
+        });
+        Case("Shutdown and restart within one frame do not require a controller Update or OnEnable", f =>
+        {
+            f.Apply(); var otherHandler = NetworkClient.Handlers[typeof(int)];
+            NetworkClient.Handlers.Clear(); NetworkClient.connection = null;
+            NetworkClient.active = NetworkClient.ready = false;
+            // No Update between old and new transport connections.
+            NetworkClient.connection = new NetworkConnectionToServer(); NetworkClient.active = NetworkClient.ready = true;
+            NetworkClient.Handlers[typeof(int)] = otherHandler;
+            QuestVisionSimulation.RegisterNetworkHandler();
+            Require(!f.Status.Enabled && f.Status.Session == 0 && f.Status.Revision == 0, "start hook retained old authority");
+            f.Apply(session: 18, revision: 1);
+            Require(f.Last.Accepted && f.Status.Enabled && f.Status.Session == 18, "same-frame restart did not reinstall handler");
+            QuestVisionSimulation.RegisterNetworkHandler();
+            Require(f.Status.Enabled && VisionSimulationRenderState.ApplyCount == 2 && f.Display.SubscriberCount == 2,
+                "repeated startup registration reset active configuration");
+            Require(ReferenceEquals(NetworkClient.Handlers[typeof(int)], otherHandler), "same-frame restart replaced unrelated handler");
+        });
+        Case("disconnect and not-ready state disable without affecting another message handler", f =>
+        {
+            f.Apply(); NetworkClient.ready = false; f.Tick(.1);
+            Require(!f.Status.Enabled, "not-ready did not disable");
+            NetworkClient.ready = true; f.Apply(revision: 4);
+            NetworkClient.active = false; f.Tick(.2);
+            Require(!f.Status.Enabled && NetworkClient.Handlers.ContainsKey(typeof(int)), "disconnect damaged handler isolation");
+            NetworkClient.active = true;
+        });
+        Case("only chosen source and rig forward raw eye samples; unrelated observer receives all", f =>
+        {
+            f.Apply(); var sample = new EyeGeometrySample { Sequence = 77, PoseOvrSeconds = 123.45 };
+            GazeDataSender.Raise(new GazeDataSender(), sample, f.Source.ScientificRig);
+            GazeDataSender.Raise(f.Source, sample, new OVRCameraRig());
+            Require(VisionSimulationRenderState.GazeCount == 0, "foreign gaze forwarded");
+            GazeDataSender.Raise(f.Source, sample, f.Source.ScientificRig);
+            Require(VisionSimulationRenderState.GazeCount == 1 && VisionSimulationRenderState.AppliedGazeSequence == 77
+                && VisionSimulationRenderState.AppliedSdkTime == 123.45 && sample.Sequence == 77 && f.OtherGaze == 3, "raw eye identity/isolation failed");
+            f.Send(VisionSimulationCommand.Stop);
+            GazeDataSender.Raise(f.Source, sample, f.Source.ScientificRig);
+            Require(VisionSimulationRenderState.GazeCount == 1 && f.OtherGaze == 4, "stopped effect still consumed gaze or blocked other observer");
+        });
+        Case("healthy baseline resumes optional effect; accepted state does not claim unrendered output", f =>
+        {
+            f.Apply(); f.Frames(120);
+            Require(f.Status.Enabled && !f.Status.Suspended && !VisionSimulationRenderState.Suspended, "healthy baseline remained paused");
+            Require(!f.Status.Rendering, "acknowledgement falsely claimed render");
+            VisionSimulationRenderState.LastRenderedFrame = Time.frameCount;
+            Require(f.Status.Rendering, "real render marker was not accepted");
+        });
+        Case("weak baseline suspends only visual simulation", f =>
+        {
+            FrameTimingManager.GpuMs = 14; f.Apply(); f.Frames(100);
+            Require(f.Status.Enabled && f.Status.BudgetSuspended && VisionSimulationRenderState.Suspended, "weak baseline not protected");
+            Require(f.Source.isActiveAndEnabled && f.Source.ScientificRig.isActiveAndEnabled, "budget guard disabled source/rig");
+        });
+        Case("severe FPS drop suspends Balanced during its first warmup window before the global adapter delay", f =>
+        {
+            f.Apply(quality: VisionSimulationQuality.Balanced);
+            for (int i = 0; i < 100 && f.Status.Suspended; i++) f.Frames(1);
+            Require(!f.Status.Suspended, "healthy baseline did not finish");
+            double started = Time.realtimeSinceStartupAsDouble;
+            for (int i = 0; i < 60 && !f.Status.BudgetSuspended; i++) f.Tick(Time.realtimeSinceStartupAsDouble + 1d / 48);
+            double delay = Time.realtimeSinceStartupAsDouble - started;
+            Require(f.Status.Enabled && f.Status.BudgetSuspended && VisionSimulationRenderState.Suspended,
+                "severe load did not suspend only the optional effect");
+            Require(delay <= .55 && delay < 1.5 && f.Status.EffectiveQuality == VisionSimulationQuality.Balanced,
+                "severe load waited for warmup/tier downgrade or the global adapter threshold");
+            Require(f.Source.isActiveAndEnabled && f.Source.ScientificRig.isActiveAndEnabled, "severe guard disabled another module");
+            GazeDataSender.Raise(f.Source, new EyeGeometrySample { Sequence = 88, PoseOvrSeconds = 9 }, f.Source.ScientificRig);
+            Require(f.OtherGaze == 1 && VisionSimulationRenderState.AppliedGazeSequence == 88, "severe guard stopped raw eye distribution");
+        });
+        Case("severe GPU load at maintained 72 FPS suspends in the first post-baseline warmup window", f =>
+        {
+            f.Apply(quality: VisionSimulationQuality.Balanced);
+            for (int i = 0; i < 100 && f.Status.Suspended; i++) f.Frames(1);
+            Require(!f.Status.Suspended, "healthy baseline did not finish");
+            FrameTimingManager.GpuMs = 16;
+            double started = Time.realtimeSinceStartupAsDouble;
+            for (int i = 0; i < 45 && !f.Status.BudgetSuspended; i++) f.Tick(Time.realtimeSinceStartupAsDouble + 1d / 72);
+            Require(f.Status.BudgetSuspended && VisionSimulationRenderState.Suspended
+                && Time.realtimeSinceStartupAsDouble - started <= .55, "GPU severe load was hidden by steady FPS or warmup");
+            Require(f.Status.Fps > 70 && f.Source.isActiveAndEnabled, "GPU protection changed unrelated source or frame cadence");
+        });
+        Case("moderate 66 FPS pressure still downgrades Balanced before suspending Economy", f =>
+        {
+            f.Apply(quality: VisionSimulationQuality.Balanced);
+            for (int i = 0; i < 100 && f.Status.Suspended; i++) f.Frames(1);
+            Require(!f.Status.Suspended, "healthy baseline did not finish");
+            for (int i = 0; i < 150 && f.Status.EffectiveQuality == VisionSimulationQuality.Balanced; i++)
+                f.Tick(Time.realtimeSinceStartupAsDouble + 1d / 66);
+            Require(!f.Status.BudgetSuspended && f.Status.EffectiveQuality == VisionSimulationQuality.Economy,
+                "moderate pressure skipped the optional quality downgrade");
+            for (int i = 0; i < 150 && !f.Status.BudgetSuspended; i++) f.Tick(Time.realtimeSinceStartupAsDouble + 1d / 66);
+            Require(f.Status.BudgetSuspended && f.Status.Enabled && f.Source.isActiveAndEnabled,
+                "sustained moderate pressure failed to suspend only visual simulation");
+        });
+        Case("left and right rendering reports remain independent", f =>
+        {
+            f.Apply(); f.Frames(120);
+            VisionSimulationRenderState.LastRenderedFrame = VisionSimulationRenderState.LeftLastRenderedFrame = Time.frameCount;
+            VisionSimulationRenderState.RightLastRenderedFrame = -1;
+            VisionSimulationRenderState.LeftDiagnostic = "left rendered";
+            VisionSimulationRenderState.RightDiagnostic = "right gaze stale";
+            var status = f.Status;
+            Require(status.LeftRendering && !status.RightRendering && status.LeftReason == "left rendered"
+                && status.RightReason == "right gaze stale", "one eye masked the other eye's bypass");
+        });
+        Case("missing GPU timing is unavailable and does not invent a measured GPU cost", f =>
+        {
+            FrameTimingManager.Available = false; f.Apply(); f.Frames(120);
+            Require(!f.Status.Suspended && f.Status.GpuFrameMs == 0 && f.Status.CpuFrameMs == 0, "missing timing changed policy or fabricated cost");
+        });
+        Case("13-point event pauses immediately and restarts baseline on exit", f =>
+        {
+            f.Apply(); f.Frames(120);
+            QuestEyeTrackingValidation.SetRunning(true);
+            Require(VisionSimulationRenderState.Suspended && f.Status.Suspended, "13-point start was not immediate");
+            f.Frames(30); QuestEyeTrackingValidation.SetRunning(false); f.Tick(Time.realtimeSinceStartupAsDouble + .01);
+            Require(VisionSimulationRenderState.Suspended && f.Status.Suspended, "exit skipped fresh baseline");
+            f.Frames(120); Require(!f.Status.Suspended && f.Status.Enabled, "post-validation did not recover");
+        });
+        Case("motion calibration suspends and restarts baseline without changing source", f =>
+        {
+            f.Apply(); f.Frames(120); QuestEyeMotionCalibration.IsRunning = true; f.Tick(Time.realtimeSinceStartupAsDouble + .01);
+            Require(f.Status.Suspended && VisionSimulationRenderState.Suspended, "motion calibration not gated");
+            QuestEyeMotionCalibration.IsRunning = false; f.Tick(Time.realtimeSinceStartupAsDouble + .01);
+            Require(f.Status.Suspended && f.Source.isActiveAndEnabled, "calibration exit changed unrelated source or skipped baseline");
+            f.Frames(120); Require(!f.Status.Suspended, "motion calibration recovery failed");
+        });
+        Case("focus loss pauses; focus return re-baselines; application pause disables", f =>
+        {
+            f.Apply(); f.Frames(120); Invoke(f.Controller, "OnApplicationFocus", false);
+            Require(VisionSimulationRenderState.Suspended && f.Status.Suspended, "focus loss not gated");
+            Invoke(f.Controller, "OnApplicationFocus", true);
+            Require(f.Status.Suspended, "focus return skipped baseline"); f.Frames(120);
+            Require(!f.Status.Suspended, "focus recovery failed"); Invoke(f.Controller, "OnApplicationPause", true);
+            Require(!f.Status.Enabled && VisionSimulationRenderState.Profile == null, "pause left simulation active");
+        });
+        Case("recenter and scene transition stop effects and preserve unrelated subscriptions", f =>
+        {
+            f.Apply(); f.Display.Raise(); Require(!f.Status.Enabled && f.OtherRecenter == 1 && f.Display.SubscriberCount == 1, "recenter did not isolate disable");
+            f.Apply(revision: 4); SceneManager.Raise();
+            Require(!f.Status.Enabled && f.OtherScenes == 1 && f.Display.SubscriberCount == 1, "scene transition damaged lifecycle");
+        });
+        Case("deactivating source or rig stops effect", f =>
+        {
+            f.Apply(); f.Source.isActiveAndEnabled = false; f.Tick(.1);
+            Require(!f.Status.Enabled, "inactive source ignored"); f.Source.isActiveAndEnabled = true;
+            f.Apply(revision: 4); f.Source.ScientificRig.isActiveAndEnabled = false; f.Tick(.2);
+            Require(!f.Status.Enabled, "inactive rig ignored");
+        });
+        Case("component disable and re-enable register exactly once and start a fresh epoch", f =>
+        {
+            f.Apply(); Invoke(f.Controller, "OnDisable");
+            Require(!f.Status.Enabled && !NetworkClient.Handlers.ContainsKey(typeof(VisionSimulationControl)), "disable left controller active");
+            Require(GazeDataSender.SubscriberCount == 1 && SceneManager.SubscriberCount == 1
+                && QuestEyeTrackingValidation.SubscriberCount == 1 && f.Display.SubscriberCount == 1, "disable left subscriptions");
+            Invoke(f.Controller, "OnEnable");
+            Require(GazeDataSender.SubscriberCount == 2 && SceneManager.SubscriberCount == 2
+                && QuestEyeTrackingValidation.SubscriberCount == 2, "re-enable subscriptions incorrect");
+            f.Apply(revision: 1);
+            Require(f.Status.Enabled && f.Status.Revision == 1 && f.Display.SubscriberCount == 2, "re-enable did not accept fresh epoch before Update");
+        });
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        { suite = "QuestVisionSimulation production lifecycle / deterministic host adapters", tests = Results.Count,
+            passed = Results.Count - failures, failed = failures,
+            nativeUnityXrNetworkGpuValidated = false, checks = Results }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        Environment.ExitCode = failures == 0 ? 0 : 1;
+    }
+}

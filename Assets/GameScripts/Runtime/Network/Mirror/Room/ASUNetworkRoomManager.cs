@@ -14,6 +14,15 @@ namespace GameMain
     {
         public static new ASUNetworkRoomManager singleton => NetworkManager.singleton as ASUNetworkRoomManager;
 
+        public override void OnStartClient()
+        {
+#if !MANAGER_SERVER
+            // Reinstall the optional module's handler before incoming messages after Mirror Shutdown/reconnect.
+            QuestVisionSimulation.RegisterNetworkHandler();
+#endif
+            base.OnStartClient();
+        }
+
         #region 场景切换
 
         public override void OnServerChangeScene(string newSceneName)

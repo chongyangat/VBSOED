@@ -32,6 +32,7 @@ namespace GameLogic
         private ManagerMocapAlignmentControlPanel m_MocapAlignmentControlPanel;
         private ManagerEyeMotionCalibrationPanel m_EyeMotionCalibrationPanel;
         private ManagerEyeTrackingValidationPanel m_EyeTrackingValidationPanel;
+        private ManagerVisionSimulationPanel m_VisionSimulationPanel;
 #endif
 
         private void OnReturnLastInSS()
@@ -1299,6 +1300,15 @@ namespace GameLogic
                 ResolveCalibrationRecordingDirectory,
                 () => m_RecordToggle != null && m_RecordToggle.isOn,
                 m_EyeMotionCalibrationPanel);
+            if (m_VisionSimulationPanel == null)
+            {
+                m_VisionSimulationPanel = GetComponent<ManagerVisionSimulationPanel>();
+                if (m_VisionSimulationPanel == null)
+                    m_VisionSimulationPanel = gameObject.AddComponent<ManagerVisionSimulationPanel>();
+            }
+            m_VisionSimulationPanel.Open(
+                m_RecordTime != null ? m_RecordTime.font : m_UserName.font,
+                ResolveCalibrationRecordingDirectory);
 #endif
             // 添加监听
             m_CollectButton.onClick.AddListener(OnEnterCollectMode);
@@ -1322,6 +1332,7 @@ namespace GameLogic
             m_MocapAlignmentControlPanel?.Close();
             m_EyeMotionCalibrationPanel?.Close();
             m_EyeTrackingValidationPanel?.Close();
+            m_VisionSimulationPanel?.Close();
             // Leaving this trial must not attach its unconsumed calibration to
             // a different participant/trial. Files already captured stay intact.
             SchemeSys.Instance.ClearPendingCalibrationDirectory();

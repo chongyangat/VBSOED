@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>../../Library/PackageCache/com.unity.nuget.newtonsoft-json@3.2.2/Runtime/Newtonsoft.Json.dll</HintPath>
+    </Reference>
+    <Compile Include="../../Assets/GameScripts/Runtime/VisionSimulation/QuestVisionSimulation.cs" Link="Production/QuestVisionSimulation.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/VisionSimulation/VisionSimulationProtocol.cs" Link="Production/VisionSimulationProtocol.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/VisionSimulation/VisionSimulationBudgetGuard.cs" Link="Production/VisionSimulationBudgetGuard.cs" />
+  </ItemGroup>
+</Project>

@@ -82,7 +82,8 @@ try {
                 'EyeMotionCalibrationBatch', 'EyeMotionCalibrationSample',
                 'SceneLightIntensityRequest', 'SceneLightIntensityState',
                 'EyeTrackingValidationControl', 'EyeTrackingValidationStatus',
-                'EyeTrackingValidationBatch', 'EyeTrackingValidationSample')
+                'EyeTrackingValidationBatch', 'EyeTrackingValidationSample',
+                'VisionSimulationControl', 'VisionSimulationStatus')
             $verified = New-Object System.Collections.Generic.List[string]
             foreach ($typeName in $requiredTypes) {
                 foreach ($direction in @('Read', 'Write')) {
@@ -98,7 +99,7 @@ try {
                 Profile = $currentProfile; Errors = $errors.Count; VerifiedGeneratedMethods = @($verified)
                 InputAssembly = $inputAssembly; InputSha256 = $before; OutputBytes = $result.InMemoryAssembly.PeData.Length
             })
-            Write-Host "PASS ${currentProfile}: zero Weaver errors; all $($verified.Count) calibration/lighting reader/writer methods generated."
+            Write-Host "PASS ${currentProfile}: zero Weaver errors; all $($verified.Count) calibration/lighting/vision reader/writer methods generated."
         }
         finally { $woven.Dispose(); $stream.Dispose() }
     }

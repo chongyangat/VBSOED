@@ -78,6 +78,13 @@ try {
                 if (!(Test-Path -LiteralPath $urpReference)) { throw "Missing cached URP reference: $urpReference" }
                 $responseLines.Add('-r:"' + $urpReference + '"')
             }
+            # VisionSimulation uses URP's public RTHandle/Blitter/XR types from Core Runtime.
+            if ($assemblyName -eq 'GameMain.Runtime' -and
+                !($responseLines | Where-Object { $_ -match '^[-/](?:r|reference):.*Unity\.RenderPipelines\.Core\.Runtime(?:\.ref)?\.dll' })) {
+                $coreReference = Join-Path $cachedResponse.DirectoryName 'Unity.RenderPipelines.Core.Runtime.ref.dll'
+                if (!(Test-Path -LiteralPath $coreReference)) { throw "Missing cached Core reference: $coreReference" }
+                $responseLines.Add('-r:"' + $coreReference + '"')
+            }
             $sourceRoot = Join-Path $projectRoot $assemblyRoots[$assemblyName]
             $nestedAsmdefs = @(Get-ChildItem -LiteralPath $sourceRoot -Recurse -Filter '*.asmdef' |
                 Where-Object { $_.DirectoryName -ne $sourceRoot })

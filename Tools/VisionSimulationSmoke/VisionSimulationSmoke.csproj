@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <CaptureProject Condition="'$(CaptureProject)' == '' and Exists('$(MSBuildProjectDirectory)/../../Assets/GameScripts')">$(MSBuildProjectDirectory)/../..</CaptureProject>
+    <CaptureProject Condition="'$(CaptureProject)' == ''">D:/vrcontent/MOSAIC-VR/VR_project/VBSOED</CaptureProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(CaptureProject)/Library/PackageCache/com.unity.nuget.newtonsoft-json@3.2.2/Runtime/Newtonsoft.Json.dll</HintPath></Reference>
+    <Compile Include="$(CaptureProject)/Assets/GameScripts/Runtime/VisionSimulation/VisionSimulationProtocol.cs" Link="Production/VisionSimulationProtocol.cs" />
+    <Compile Include="$(CaptureProject)/Assets/GameScripts/Runtime/VisionSimulation/VisionSimulationBudgetGuard.cs" Link="Production/VisionSimulationBudgetGuard.cs" />
+    <AssemblyMetadata Include="CaptureProject" Value="$(CaptureProject)" />
+  </ItemGroup>
+</Project>

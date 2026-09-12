@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <DefineConstants>$(DefineConstants);MANAGER_SERVER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>../../Library/PackageCache/com.unity.nuget.newtonsoft-json@3.2.2/Runtime/Newtonsoft.Json.dll</HintPath>
+    </Reference>
+    <Compile Include="../../Assets/GameScripts/Runtime/VisionSimulation/VisionSimulationProtocol.cs" Link="Production/VisionSimulationProtocol.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/VisionSimulation/VisionSimulationManager.cs" Link="Production/VisionSimulationManager.cs" />
+  </ItemGroup>
+</Project>
