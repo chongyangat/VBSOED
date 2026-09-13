@@ -7,7 +7,10 @@ Links the actual profile protocol and PC manager. Covers frozen settings, monoto
 stale acknowledgments, hash mismatch, baseline/no-render acceptance, heartbeat-only operation,
 confirmation timeout, connection replacement, multiple remote clients, explicit stop, Normal,
 13-point task exclusion, finite-value validation and independent event files.
-Also checks that disabling the component ends pending control and unregisters its callback.
+Also checks server-start registration before any Apply, safe receipt with no optional manager,
+re-registration after Mirror Shutdown, and safe disposal of unsolicited or late status after
+the component is disabled/destroyed. The static receiver must remain registered for the server
+lifetime. Unknown-message delivery throws instead of silently hiding a Mirror disconnect.
 
 Unity clock/JSON and Mirror delivery are host substitutes. This does not verify native Unity UI,
 shader compilation, Mirror Weaver, Quest GPU performance or device rendering.

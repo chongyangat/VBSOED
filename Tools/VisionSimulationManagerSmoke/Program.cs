@@ -15,11 +15,16 @@ internal static class Program
     private static void Invoke(object target, string method) => target.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(target, null);
     private static VisionSimulationManager Setup(out NetworkConnectionToClient quest)
     {
+        if (VisionSimulationManager.Instance != null) Invoke(VisionSimulationManager.Instance, "OnDestroy");
         NetworkServer.Reset(); Time.realtimeSinceStartupAsDouble = 0; UDPClockSync.Ready = true;
         EyeMotionCalibrationManager.Instance = null; EyeTrackingValidationManager.Instance = null;
         quest = new NetworkConnectionToClient { connectionId = 1, isReady = true };
         NetworkServer.connections.Add(1, quest);
-        return new VisionSimulationManager();
+        var manager = new VisionSimulationManager();
+        Invoke(manager, "Awake");
+        // Mirrors ASUNetworkRoomManager.OnStartServer, before any optional Apply.
+        VisionSimulationManager.RegisterNetworkHandler();
+        return manager;
     }
     private static VisionSimulationControl Last(NetworkConnectionToClient quest) => (VisionSimulationControl)quest.Sent.Last();
     private static VisionSimulationStatus Ack(VisionSimulationControl control, bool enabled = true, bool rendering = false) =>
@@ -34,7 +39,26 @@ internal static class Program
     {
         root = Path.Combine(Path.GetTempPath(), "VisionSimulationManagerSmoke", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
+        NetworkServer.Reset();
+        int unrelatedMessages = 0;
+        NetworkServer.ReplaceHandler<VisionSimulationControl>((_, __) => unrelatedMessages++);
+        VisionSimulationManager.RegisterNetworkHandler();
+        var preApplyQuest = new NetworkConnectionToClient { connectionId = 1, isReady = true };
+        var startupStatus = new VisionSimulationStatus { Version = VisionSimulationProtocol.Version, Accepted = true };
+        NetworkServer.Deliver(preApplyQuest, startupStatus);
+        NetworkServer.Deliver(preApplyQuest, new VisionSimulationControl());
+        Check(VisionSimulationManager.Instance == null && preApplyQuest.Sent.Count == 0 && unrelatedMessages == 1,
+            "Server startup consumes unsolicited status without creating a manager or affecting another handler");
+        NetworkServer.Reset(); // Mirror Shutdown clears all handlers; next server start reinstalls the safe receiver.
+        Check(!NetworkServer.HasHandler<VisionSimulationStatus>(), "Shutdown model clears status handler");
+        VisionSimulationManager.RegisterNetworkHandler();
+        NetworkServer.Deliver(preApplyQuest, startupStatus);
+        Check(NetworkServer.HasHandler<VisionSimulationStatus>() && VisionSimulationManager.Instance == null,
+            "Restart receives status before Apply even while no optional manager exists");
         var manager = Setup(out var quest);
+        NetworkServer.Deliver(quest, startupStatus);
+        Check(!manager.HasStatus && !manager.IsPending && !manager.IsActive && manager.OutputPath == "",
+            "Unsolicited pre-Apply status cannot activate control or create an experiment log");
         var profile = Blur();
         Check(manager.Apply(profile, root), "Apply sends valid reviewed profile");
         var apply = Last(quest); string folder = manager.OutputPath;
@@ -94,13 +118,18 @@ internal static class Program
         Check(manager.Apply(normal, root), "Explicit Normal is still a logged control");
         NetworkServer.Deliver(quest, Ack(Last(quest), false));
         Check(!manager.IsActive && !manager.IsPending && manager.HasStatus, "Normal obtains a confirmed Off state");
-        manager = Setup(out quest); Invoke(manager, "Awake");
+        manager = Setup(out quest);
         Check(manager.Apply(Blur(), root), "Component disable setup"); apply = Last(quest);
+        manager.isActiveAndEnabled = false;
         Invoke(manager, "OnDisable");
         Check(!manager.IsPending && !manager.IsActive && Last(quest).Command == VisionSimulationCommand.Stop, "Disabled component cannot retain a pending timeout");
+        Check(NetworkServer.HasHandler<VisionSimulationStatus>(), "Disabling optional manager keeps a safe transport receiver");
         NetworkServer.Deliver(quest, Ack(apply));
-        Check(!manager.HasStatus && !manager.IsActive, "Disabled manager unregisters its status handler");
+        Check(!manager.HasStatus && !manager.IsActive, "Disabled manager discards late status without a missing-handler disconnect");
         Invoke(manager, "OnDestroy");
+        NetworkServer.Deliver(quest, Ack(apply));
+        Check(VisionSimulationManager.Instance == null && NetworkServer.HasHandler<VisionSimulationStatus>(),
+            "Destroyed manager leaves late messages safe without retaining its instance");
         Console.WriteLine("PASS " + checks + " lifecycle checks; logs: " + root);
     }
 }

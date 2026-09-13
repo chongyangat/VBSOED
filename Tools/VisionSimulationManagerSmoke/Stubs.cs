@@ -18,8 +18,13 @@ namespace Mirror
         private static readonly Dictionary<Type, Delegate> handlers = new Dictionary<Type, Delegate>();
         public static void ReplaceHandler<T>(Action<NetworkConnectionToClient, T> handler) where T : struct, NetworkMessage => handlers[typeof(T)] = handler;
         public static void UnregisterHandler<T>() where T : struct, NetworkMessage => handlers.Remove(typeof(T));
+        public static bool HasHandler<T>() where T : struct, NetworkMessage => handlers.ContainsKey(typeof(T));
         public static void Deliver<T>(NetworkConnectionToClient connection, T message) where T : struct, NetworkMessage
-        { if (handlers.TryGetValue(typeof(T), out var handler)) ((Action<NetworkConnectionToClient, T>)handler)(connection, message); }
+        {
+            if (!handlers.TryGetValue(typeof(T), out var handler))
+                throw new InvalidOperationException("Mirror would disconnect on unknown message: " + typeof(T).Name);
+            ((Action<NetworkConnectionToClient, T>)handler)(connection, message);
+        }
         public static void Reset() { active = true; connections.Clear(); handlers.Clear(); }
     }
 }
@@ -27,6 +32,7 @@ namespace UnityEngine
 {
     public class MonoBehaviour
     {
+        public bool isActiveAndEnabled = true;
         public GameObject gameObject;
         protected static void DontDestroyOnLoad(object value) { }
         protected static void Destroy(object value) { }

@@ -126,7 +126,7 @@ namespace GameMain
             { Reject(control, "视觉模拟协议版本不同，请更新PC与Quest程序。"); return; }
             if (!Enum.IsDefined(typeof(VisionSimulationCommand), control.Command))
             { Reject(control, "未知视觉控制命令。"); return; }
-            if (control.Command == VisionSimulationCommand.Query) { PublishStatus(); return; }
+            if (control.Command == VisionSimulationCommand.Query) { ReplyToQuery(control); return; }
             if (control.Command == VisionSimulationCommand.Heartbeat)
             {
                 if (control.Session == m_Session && control.Revision == m_Revision)
@@ -255,14 +255,31 @@ namespace GameMain
         private void PublishStatus()
         {
             m_LastStatus = Time.realtimeSinceStartupAsDouble;
-            if (m_Connection == null || !NetworkClient.active) return;
+            // Initial room loading is not a visual-simulation session. Do not send unsolicited
+            // status before the PC has ever applied a configuration (including explicit Normal).
+            if (m_Session == 0 || m_Revision == 0 || !CanSendStatus()) return;
             try { NetworkClient.Send(Status(), Channels.Reliable); }
             catch (Exception e) { Debug.LogWarning("[VisionSimulation] Status failed: " + e.Message); }
         }
 
+        private bool CanSendStatus()
+        {
+            return NetworkClient.isConnected && m_Connection != null &&
+                ReferenceEquals(m_Connection, NetworkClient.connection);
+        }
+
+        private void ReplyToQuery(VisionSimulationControl control)
+        {
+            if (!CanSendStatus()) return;
+            // An explicit query may inspect Off before Apply without creating an authority epoch.
+            var status = Status(); status.Session = control.Session; status.Revision = control.Revision;
+            try { NetworkClient.Send(status, Channels.Reliable); }
+            catch (Exception e) { Debug.LogWarning("[VisionSimulation] Query failed: " + e.Message); }
+        }
+
         private void Reject(VisionSimulationControl control, string reason)
         {
-            if (!NetworkClient.active) return;
+            if (!CanSendStatus()) return;
             var status = Status(); status.Session = control.Session; status.Revision = control.Revision;
             status.Accepted = false; status.Reason = reason;
             try { NetworkClient.Send(status, Channels.Reliable); }

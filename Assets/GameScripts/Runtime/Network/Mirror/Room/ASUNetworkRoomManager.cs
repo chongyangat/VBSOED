@@ -117,6 +117,11 @@ namespace GameMain
 
         public override void OnStartServer()
         {
+#if MANAGER_SERVER
+            // Register optional wire messages before any Quest can report a scene change.
+            // Mirror clears these handlers on shutdown, so repeat this on every server start.
+            VisionSimulationManager.RegisterNetworkHandler();
+#endif
             base.OnStartServer();
             // 激活网络链路
             var monitor = GameMain.NetworkPerformanceMonitor.Instance;
@@ -133,6 +138,10 @@ namespace GameMain
         /// </summary>
         public override void OnServerConnect(Mirror.NetworkConnectionToClient conn)
         {
+#if MANAGER_SERVER
+            // StartHost may still be loading its room scene before OnStartServer runs.
+            VisionSimulationManager.RegisterNetworkHandler();
+#endif
             base.OnServerConnect(conn);
 
             // 跳过本机 host 连接（connectionId=0，address="localhost"）

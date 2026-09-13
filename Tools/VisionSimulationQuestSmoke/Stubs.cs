@@ -63,15 +63,23 @@ namespace Mirror
     public static class Channels { public const int Reliable = 0; }
     public static class NetworkClient
     {
-        public static bool active = true, ready = true;
+        public static bool active = true, ready = true, isConnected = true;
         public static NetworkConnectionToServer connection;
         public static readonly Dictionary<Type, Delegate> Handlers = new Dictionary<Type, Delegate>();
         public static readonly List<object> Sent = new List<object>();
+        public static int SendAttempts;
         public static void ReplaceHandler<T>(Action<T> handler) => Handlers[typeof(T)] = handler;
         public static void UnregisterHandler<T>() => Handlers.Remove(typeof(T));
-        public static void Send<T>(T value, int channel) => Sent.Add(value);
+        public static void Send<T>(T value, int channel)
+        {
+            SendAttempts++;
+            if (!active || !isConnected || connection == null)
+                throw new InvalidOperationException("NetworkClient Send when not connected to a server");
+            Sent.Add(value);
+        }
         public static void Receive<T>(T value) => ((Action<T>)Handlers[typeof(T)])(value);
-        public static void Reset() { Handlers.Clear(); Sent.Clear(); connection = new NetworkConnectionToServer(); active = ready = true; }
+        public static void Reset() { Handlers.Clear(); Sent.Clear(); SendAttempts = 0;
+            connection = new NetworkConnectionToServer(); active = ready = isConnected = true; }
     }
 }
 public sealed class OVRCameraRig : UnityEngine.MonoBehaviour { }

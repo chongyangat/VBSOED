@@ -52,6 +52,24 @@ namespace GameMain
             Instance = this;
         }
 
+        public static void RegisterNetworkHandler()
+        {
+#if MANAGER_SERVER
+            // Message lifetime belongs to the server, not the optional UI/controller.
+            // Even an unsolicited Off status must be consumed: Mirror disconnects on unknown IDs.
+            NetworkServer.ReplaceHandler<VisionSimulationStatus>(ReceiveStatus);
+#endif
+        }
+
+#if MANAGER_SERVER
+        private static void ReceiveStatus(NetworkConnectionToClient connection, VisionSimulationStatus status)
+        {
+            var manager = Instance;
+            if (manager != null && manager.isActiveAndEnabled)
+                manager.OnStatus(connection, status);
+        }
+#endif
+
         public bool Apply(VisionSimulationProfile profile, string recordingDirectory)
         {
 #if MANAGER_SERVER
@@ -96,7 +114,7 @@ namespace GameMain
                 IsPending = true; HasStatus = false;
                 m_RequestedAt = m_LastContact = Time.realtimeSinceStartupAsDouble;
                 m_NextHeartbeat = m_LastContact + 1;
-                NetworkServer.ReplaceHandler<VisionSimulationStatus>(OnStatus);
+                RegisterNetworkHandler();
                 DisplayMessage = "已发送配置，等待Quest确认；PC编辑值尚不代表实际显示。";
                 Append("ApplyRequested", DisplayMessage);
                 quest.Send(new VisionSimulationControl { Version = VisionSimulationProtocol.Version,
@@ -226,9 +244,8 @@ namespace GameMain
             // send Stop once, and record that its confirmation may be unavailable during shutdown.
             if (IsActive || IsPending) Fail("PC视觉管理组件已禁用，已请求停止；关闭确认不可用。", true);
             else CloseLog();
-#if MANAGER_SERVER
-            NetworkServer.UnregisterHandler<VisionSimulationStatus>();
-#endif
+            // Keep the static receiver until Mirror shuts down. Late acknowledgements or
+            // scene-change status packets must not disconnect the underlying experiment.
         }
         private void OnDestroy()
         {

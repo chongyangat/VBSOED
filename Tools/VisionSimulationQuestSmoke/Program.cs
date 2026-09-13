@@ -104,6 +104,70 @@ internal static class Program
             Require(!QuestVisionSimulation.IsEnabled && VisionSimulationRenderState.Profile == null, "default enabled");
             Require(VisionSimulationRenderState.ApplyCount == 0, "startup applied profile");
             Require(NetworkClient.Handlers.Count == 2, "handler registration mismatch");
+            Require(NetworkClient.SendAttempts == 0, "optional module sent status before any command");
+        });
+        Case("initial scene transitions do not send unsolicited status before Apply", f =>
+        {
+            SceneManager.Raise(); SceneManager.Raise();
+            Require(NetworkClient.SendAttempts == 0 && NetworkClient.Sent.Count == 0,
+                "initial room transition sent unknown optional status to the PC");
+            Require(f.OtherScenes == 2 && f.Status.Session == 0 && f.Status.Revision == 0,
+                "startup scene transition altered authority or another subscriber");
+        });
+        Case("connecting is active but not connected; scene status and rejection never attempt Send", f =>
+        {
+            NetworkClient.isConnected = false;
+            SceneManager.Raise();
+            f.Send(VisionSimulationCommand.Apply, json: "invalid JSON");
+            f.Send(VisionSimulationCommand.Query);
+            Require(NetworkClient.SendAttempts == 0, "active connecting client attempted a status, rejection or query send");
+            Require(!f.Status.Enabled, "connecting client enabled optional rendering");
+        });
+        Case("an explicit Query before Apply replies with request identifiers but creates no authority", f =>
+        {
+            f.Send(VisionSimulationCommand.Query, session: 29, revision: 8);
+            Require(NetworkClient.Sent.Count == 1 && f.Last.Accepted && !f.Last.Enabled
+                && f.Last.Session == 29 && f.Last.Revision == 8, "valid explicit query did not receive correlated Off status");
+            Require(f.Status.Session == 0 && f.Status.Revision == 0 && VisionSimulationRenderState.ApplyCount == 0,
+                "Query established an applied session");
+            SceneManager.Raise();
+            Require(NetworkClient.Sent.Count == 1, "Query caused later unsolicited sessionless scene status");
+        });
+        Case("invalid first Apply still receives a rejection without requiring an accepted session", f =>
+        {
+            f.Send(VisionSimulationCommand.Apply, session: 29, revision: 8, json: "invalid JSON");
+            Require(NetworkClient.Sent.Count == 1 && !f.Last.Accepted && f.Last.Session == 29 && f.Last.Revision == 8,
+                "first invalid configuration was silently dropped instead of rejected");
+            Require(f.Status.Session == 0 && f.Status.Revision == 0 && !f.Status.Enabled,
+                "rejection established authority");
+        });
+        Case("active-session scene transition sends confirmed Off with its session identifiers", f =>
+        {
+            f.Apply(); int sent = NetworkClient.Sent.Count;
+            SceneManager.Raise();
+            Require(NetworkClient.Sent.Count == sent + 1 && f.Last.Accepted && !f.Last.Enabled
+                && f.Last.Session == 17 && f.Last.Revision == 3 && !f.Status.Enabled,
+                "scene transition lost the active session's explicit Off confirmation");
+        });
+        Case("disconnected scene transition never attempts to send old session status", f =>
+        {
+            f.Apply(); int attempted = NetworkClient.SendAttempts;
+            // Mirror remains active while transitioning out of a connection.
+            NetworkClient.isConnected = false;
+            SceneManager.Raise(); f.Tick(.1);
+            Require(NetworkClient.SendAttempts == attempted && !f.Status.Enabled,
+                "disconnected callback attempted stale status despite a retained connection object");
+        });
+        Case("replacement connection cannot receive stale session status before controller Update", f =>
+        {
+            f.Apply(); int sent = NetworkClient.Sent.Count;
+            NetworkClient.connection = new NetworkConnectionToServer();
+            SceneManager.Raise();
+            Require(NetworkClient.Sent.Count == sent && !f.Status.Enabled,
+                "old scene callback sent previous session status on a new connection");
+            f.Tick(.1); SceneManager.Raise();
+            Require(NetworkClient.Sent.Count == sent && f.Status.Session == 0 && f.Status.Revision == 0,
+                "connection refresh emitted status without a new explicit session");
         });
         Case("first Apply can arrive before the first Unity Update", f =>
         {
@@ -201,9 +265,9 @@ internal static class Program
             // Mirror NetworkClient.Shutdown clears every handler and its connection.
             // The persistent MonoBehaviour stays enabled; OnEnable is not repeated.
             NetworkClient.Handlers.Clear(); NetworkClient.connection = null;
-            NetworkClient.active = NetworkClient.ready = false;
+            NetworkClient.active = NetworkClient.ready = NetworkClient.isConnected = false;
             f.Tick(.1); Require(!f.Status.Enabled, "shutdown retained active effect");
-            NetworkClient.connection = new NetworkConnectionToServer(); NetworkClient.active = NetworkClient.ready = true;
+            NetworkClient.connection = new NetworkConnectionToServer(); NetworkClient.active = NetworkClient.ready = NetworkClient.isConnected = true;
             NetworkClient.Handlers[typeof(int)] = otherHandler;
             QuestVisionSimulation.RegisterNetworkHandler(); // ASUNetworkRoomManager.OnStartClient entry point
             Require(NetworkClient.Handlers.Count == 2 && ReferenceEquals(NetworkClient.Handlers[typeof(int)], otherHandler),
@@ -217,9 +281,9 @@ internal static class Program
         {
             f.Apply(); var otherHandler = NetworkClient.Handlers[typeof(int)];
             NetworkClient.Handlers.Clear(); NetworkClient.connection = null;
-            NetworkClient.active = NetworkClient.ready = false;
+            NetworkClient.active = NetworkClient.ready = NetworkClient.isConnected = false;
             // No Update between old and new transport connections.
-            NetworkClient.connection = new NetworkConnectionToServer(); NetworkClient.active = NetworkClient.ready = true;
+            NetworkClient.connection = new NetworkConnectionToServer(); NetworkClient.active = NetworkClient.ready = NetworkClient.isConnected = true;
             NetworkClient.Handlers[typeof(int)] = otherHandler;
             QuestVisionSimulation.RegisterNetworkHandler();
             Require(!f.Status.Enabled && f.Status.Session == 0 && f.Status.Revision == 0, "start hook retained old authority");
@@ -235,9 +299,9 @@ internal static class Program
             f.Apply(); NetworkClient.ready = false; f.Tick(.1);
             Require(!f.Status.Enabled, "not-ready did not disable");
             NetworkClient.ready = true; f.Apply(revision: 4);
-            NetworkClient.active = false; f.Tick(.2);
+            NetworkClient.active = NetworkClient.isConnected = false; f.Tick(.2);
             Require(!f.Status.Enabled && NetworkClient.Handlers.ContainsKey(typeof(int)), "disconnect damaged handler isolation");
-            NetworkClient.active = true;
+            NetworkClient.active = NetworkClient.isConnected = true;
         });
         Case("only chosen source and rig forward raw eye samples; unrelated observer receives all", f =>
         {
