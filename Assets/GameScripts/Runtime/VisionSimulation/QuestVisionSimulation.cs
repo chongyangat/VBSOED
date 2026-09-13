@@ -69,7 +69,7 @@ namespace GameMain
             var connection = m_Connection;
             if (!m_Enabled) return;
             double now = Time.realtimeSinceStartupAsDouble;
-            if (!NetworkClient.active || !NetworkClient.ready || connection == null)
+            if (!NetworkClient.isConnected || !NetworkClient.ready || connection == null)
             { Disable("Quest连接未就绪，视觉模拟已关闭。", false); return; }
             if (now - m_LastHeartbeat > VisionSimulationProtocol.HeartbeatTimeoutSeconds)
             { Disable("PC控制心跳超时，视觉模拟已关闭。", true); return; }
@@ -79,11 +79,11 @@ namespace GameMain
             if (calibration != m_CalibrationSuspended)
             {
                 m_CalibrationSuspended = calibration;
-                // Restart the baseline after a controlled task, never carry its cheap black-field timing into the experiment.
-                if (!calibration) { m_Budget.Begin(m_Profile.Quality); ResetWindow(now); }
+                // Discard calibration timing; resume the fixed effect immediately, with no baseline veto.
+                if (!calibration) RestartPerformanceMonitoring(now);
                 m_LastStatus = -1;
             }
-            VisionSimulationRenderState.Suspended = calibration || !m_Focused || m_Budget.Baselining || m_Budget.Suspended;
+            VisionSimulationRenderState.Suspended = calibration || !m_Focused;
             if (m_Focused && !calibration)
             {
                 m_WindowFrames++;
@@ -94,7 +94,6 @@ namespace GameMain
                     ReadFrameTiming();
                     m_Budget.Observe(duration, m_WindowFrames, m_GpuMs, true);
                     VisionSimulationRenderState.EffectiveQuality = m_Budget.EffectiveQuality;
-                    VisionSimulationRenderState.Suspended = m_Budget.Baselining || m_Budget.Suspended;
                     ResetWindow(now);
                 }
             }
@@ -173,10 +172,10 @@ namespace GameMain
                     VisionSimulationRenderState.Apply(m_Profile, m_Revision);
                     VisionSimulationRenderState.SetRig(m_Rig);
                     VisionSimulationRenderState.EffectiveQuality = profile.Quality;
-                    VisionSimulationRenderState.Suspended = true;
+                    VisionSimulationRenderState.Suspended = m_CalibrationSuspended || !m_Focused;
                     m_Display = OVRManager.display;
                     if (m_Display != null) m_Display.RecenteredPose += OnRecentered;
-                    m_Reason = "Quest已接受视觉配置，正在采样帧率基线。";
+                    m_Reason = "Quest已接受手动持续叠加配置；不等待性能基线，性能不足仅告警。";
                 }
                 else m_Reason = "正常视野：视觉模拟已关闭。";
                 PublishStatus();
@@ -217,22 +216,20 @@ namespace GameMain
                     if (gpu > 0 && gpu < 1000) m_GpuMs = (float)gpu;
                 }
             }
-            catch (Exception) { /* Some runtimes do not expose frame timing. FPS protection remains active. */ }
+            catch (Exception) { /* Some runtimes lack frame timing. FPS monitoring still reports warnings. */ }
         }
 
         private VisionSimulationStatus Status()
         {
             bool recent = VisionSimulationRenderState.LastRenderedFrame >= Time.frameCount - 2;
-            bool suspended = m_Enabled && (m_Budget.Baselining || m_Budget.Suspended ||
-                m_CalibrationSuspended || !m_Focused);
+            bool suspended = m_Enabled && (m_CalibrationSuspended || !m_Focused);
             string reason = m_Reason;
             if (m_Enabled)
             {
-                if (m_CalibrationSuspended) reason = "校准/13点评估期间暂停视觉模拟；结束后重新测量帧率基线。";
+                if (m_CalibrationSuspended) reason = "校准/13点评估期间暂停视觉模拟；结束后恢复手动持续叠加，不等待性能基线。";
                 else if (!m_Focused) reason = "Quest失焦，视觉模拟暂挂。";
-                else if (m_Budget.Baselining || m_Budget.Suspended) reason = m_Budget.Reason;
                 else if (!recent && Time.realtimeSinceStartupAsDouble - m_EnabledAt > 2)
-                    reason = "效果未渲染：" + VisionSimulationRenderState.Diagnostic;
+                    reason = m_Budget.Reason + " 效果未渲染：" + VisionSimulationRenderState.Diagnostic;
                 else reason = m_Budget.Reason + " " + VisionSimulationRenderState.Diagnostic;
             }
             return new VisionSimulationStatus { Version = VisionSimulationProtocol.Version,
@@ -242,7 +239,8 @@ namespace GameMain
                 RightRendering = m_Enabled && !suspended && VisionSimulationRenderState.RightLastRenderedFrame >= Time.frameCount - 2,
                 LeftReason = VisionSimulationRenderState.LeftDiagnostic,
                 RightReason = VisionSimulationRenderState.RightDiagnostic,
-                Suspended = suspended, BudgetSuspended = m_Enabled && m_Budget.Suspended,
+                // Retained for wire compatibility. v2 never suspends for performance.
+                Suspended = suspended, BudgetSuspended = false,
                 EffectiveQuality = m_Budget.EffectiveQuality, Reason = reason, ProfileHash = m_Hash,
                 Fps = m_Fps, CpuFrameMs = m_CpuMs, GpuFrameMs = m_GpuMs,
                 RenderPassCount = VisionSimulationRenderState.EstimatedPassCount,
@@ -294,6 +292,12 @@ namespace GameMain
         }
 
         private void ResetWindow(double now) { m_WindowAt = now; m_WindowFrames = 0; }
+        private void RestartPerformanceMonitoring(double now)
+        {
+            m_Budget.Begin(m_Profile.Quality);
+            m_Fps = m_CpuMs = m_GpuMs = 0;
+            ResetWindow(now);
+        }
         private void DetachDisplay()
         { if (m_Display != null) m_Display.RecenteredPose -= OnRecentered; m_Display = null; }
         private void OnRecentered() => Disable("Quest原点已重置，请重新应用视觉配置。", true);
@@ -304,8 +308,8 @@ namespace GameMain
         {
             m_Focused = focus;
             if (!m_Enabled) return;
-            VisionSimulationRenderState.Suspended = true;
-            if (focus) { m_Budget.Begin(m_Profile.Quality); ResetWindow(Time.realtimeSinceStartupAsDouble); }
+            VisionSimulationRenderState.Suspended = !focus || m_CalibrationSuspended;
+            if (focus) RestartPerformanceMonitoring(Time.realtimeSinceStartupAsDouble);
         }
         private void OnApplicationPause(bool paused)
         { if (paused && m_Enabled) Disable("Quest应用已暂停，视觉模拟已关闭。", true); }

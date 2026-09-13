@@ -175,9 +175,11 @@ internal static class Program
             f.Apply(); Require(f.Last.Accepted && f.Last.Enabled && f.Last.Session == 17, "first message was lost or epoch unavailable");
             f.Tick(.01); Require(f.Status.Enabled && VisionSimulationRenderState.ApplyCount == 1, "first Update erased already applied command");
         }, firstUpdate: false);
-        Case("Apply acknowledges while rendering is suspended for a measured baseline", f =>
+        Case("Apply acknowledges immediate eligibility without claiming a rendered frame", f =>
         {
-            f.Apply(); Require(f.Last.Accepted && f.Last.Enabled && f.Last.Suspended && !f.Last.Rendering, "incorrect initial acknowledgement");
+            FrameTimingManager.GpuMs = 25;
+            f.Apply(); Require(f.Last.Accepted && f.Last.Enabled && !f.Last.Suspended && !f.Last.BudgetSuspended && !f.Last.Rendering, "incorrect immediate acknowledgement");
+            Require(!VisionSimulationRenderState.Suspended, "Apply waits for a performance baseline");
             Require(VisionSimulationRenderState.ApplyCount == 1 && VisionSimulationRenderState.Rig == f.Source.ScientificRig, "render bridge missing");
             Require(f.Display.SubscriberCount == 2, "recenter not attached once");
         });
@@ -186,7 +188,7 @@ internal static class Program
             f.Apply(); int clear = VisionSimulationRenderState.ClearCount;
             f.Send(VisionSimulationCommand.Apply, json: "malformed duplicate payload");
             Require(f.Last.Accepted && VisionSimulationRenderState.ApplyCount == 1 && VisionSimulationRenderState.ClearCount == clear,
-                "duplicate reset scene/baseline");
+                "duplicate reset scene/render state");
             Require(f.Display.SubscriberCount == 2, "duplicate display subscription");
         });
         Case("old revision and foreign active session cannot replace an applied profile", f =>
@@ -215,6 +217,23 @@ internal static class Program
             f.Send((VisionSimulationCommand)255, revision: 4); Require(!f.Last.Accepted, "unknown command accepted");
             f.Send(VisionSimulationCommand.Apply, revision: 4, json: "{");
             Require(!f.Last.Accepted && f.Status.Revision == 3 && VisionSimulationRenderState.ApplyCount == 1, "bad payload changed state");
+        });
+        Case("version 1 controls and legacy profiles cannot silently enable the new manual policy", f =>
+        {
+            var profile = VisionSimulationProtocol.CreatePreset(VisionSimulationPreset.DiffuseBlur);
+            NetworkClient.Receive(new VisionSimulationControl { Version = 1, Session = 17, Revision = 3,
+                Command = VisionSimulationCommand.Apply, ProfileJson = JsonUtility.ToJson(profile) });
+            Require(!f.Last.Accepted && !f.Status.Enabled && VisionSimulationRenderState.ApplyCount == 0, "legacy command enabled manual overlay");
+            string current = JsonUtility.ToJson(profile);
+            foreach (string json in new[] {
+                current.Replace("\"Version\":2", "\"Version\":1"),
+                current.Replace("\"PerformancePolicy\":\"ManualContinuous\",", "") })
+            {
+                Require(json != current, "test mutation did not create a legacy profile");
+                f.Send(VisionSimulationCommand.Apply, json: json);
+                Require(!f.Last.Accepted && !f.Status.Enabled && VisionSimulationRenderState.ApplyCount == 0, "legacy profile accepted new policy implicitly");
+            }
+            f.Apply(); Require(f.Last.Accepted && f.Status.Enabled && !f.Status.Suspended, "rejected legacy attempt blocked valid current Apply");
         });
         Case("missing, ambiguous and unready eye source reject Apply", f =>
         {
@@ -316,61 +335,44 @@ internal static class Program
             GazeDataSender.Raise(f.Source, sample, f.Source.ScientificRig);
             Require(VisionSimulationRenderState.GazeCount == 1 && f.OtherGaze == 4, "stopped effect still consumed gaze or blocked other observer");
         });
-        Case("healthy baseline resumes optional effect; accepted state does not claim unrendered output", f =>
+        Case("immediate acceptance and sustained rendering eligibility do not claim unrendered output", f =>
         {
-            f.Apply(); f.Frames(120);
-            Require(f.Status.Enabled && !f.Status.Suspended && !VisionSimulationRenderState.Suspended, "healthy baseline remained paused");
+            f.Apply();
+            Require(f.Status.Enabled && !f.Status.Suspended && !VisionSimulationRenderState.Suspended, "manual effect was not immediately eligible");
+            f.Frames(120);
+            Require(!f.Status.Suspended && !f.Status.BudgetSuspended, "healthy observation changed manual activation");
             Require(!f.Status.Rendering, "acknowledgement falsely claimed render");
             VisionSimulationRenderState.LastRenderedFrame = Time.frameCount;
             Require(f.Status.Rendering, "real render marker was not accepted");
         });
-        Case("weak baseline suspends only visual simulation", f =>
-        {
-            FrameTimingManager.GpuMs = 14; f.Apply(); f.Frames(100);
-            Require(f.Status.Enabled && f.Status.BudgetSuspended && VisionSimulationRenderState.Suspended, "weak baseline not protected");
-            Require(f.Source.isActiveAndEnabled && f.Source.ScientificRig.isActiveAndEnabled, "budget guard disabled source/rig");
-        });
-        Case("severe FPS drop suspends Balanced during its first warmup window before the global adapter delay", f =>
-        {
-            f.Apply(quality: VisionSimulationQuality.Balanced);
-            for (int i = 0; i < 100 && f.Status.Suspended; i++) f.Frames(1);
-            Require(!f.Status.Suspended, "healthy baseline did not finish");
-            double started = Time.realtimeSinceStartupAsDouble;
-            for (int i = 0; i < 60 && !f.Status.BudgetSuspended; i++) f.Tick(Time.realtimeSinceStartupAsDouble + 1d / 48);
-            double delay = Time.realtimeSinceStartupAsDouble - started;
-            Require(f.Status.Enabled && f.Status.BudgetSuspended && VisionSimulationRenderState.Suspended,
-                "severe load did not suspend only the optional effect");
-            Require(delay <= .55 && delay < 1.5 && f.Status.EffectiveQuality == VisionSimulationQuality.Balanced,
-                "severe load waited for warmup/tier downgrade or the global adapter threshold");
-            Require(f.Source.isActiveAndEnabled && f.Source.ScientificRig.isActiveAndEnabled, "severe guard disabled another module");
-            GazeDataSender.Raise(f.Source, new EyeGeometrySample { Sequence = 88, PoseOvrSeconds = 9 }, f.Source.ScientificRig);
-            Require(f.OtherGaze == 1 && VisionSimulationRenderState.AppliedGazeSequence == 88, "severe guard stopped raw eye distribution");
-        });
-        Case("severe GPU load at maintained 72 FPS suspends in the first post-baseline warmup window", f =>
-        {
-            f.Apply(quality: VisionSimulationQuality.Balanced);
-            for (int i = 0; i < 100 && f.Status.Suspended; i++) f.Frames(1);
-            Require(!f.Status.Suspended, "healthy baseline did not finish");
-            FrameTimingManager.GpuMs = 16;
-            double started = Time.realtimeSinceStartupAsDouble;
-            for (int i = 0; i < 45 && !f.Status.BudgetSuspended; i++) f.Tick(Time.realtimeSinceStartupAsDouble + 1d / 72);
-            Require(f.Status.BudgetSuspended && VisionSimulationRenderState.Suspended
-                && Time.realtimeSinceStartupAsDouble - started <= .55, "GPU severe load was hidden by steady FPS or warmup");
-            Require(f.Status.Fps > 70 && f.Source.isActiveAndEnabled, "GPU protection changed unrelated source or frame cadence");
-        });
-        Case("moderate 66 FPS pressure still downgrades Balanced before suspending Economy", f =>
-        {
-            f.Apply(quality: VisionSimulationQuality.Balanced);
-            for (int i = 0; i < 100 && f.Status.Suspended; i++) f.Frames(1);
-            Require(!f.Status.Suspended, "healthy baseline did not finish");
-            for (int i = 0; i < 150 && f.Status.EffectiveQuality == VisionSimulationQuality.Balanced; i++)
-                f.Tick(Time.realtimeSinceStartupAsDouble + 1d / 66);
-            Require(!f.Status.BudgetSuspended && f.Status.EffectiveQuality == VisionSimulationQuality.Economy,
-                "moderate pressure skipped the optional quality downgrade");
-            for (int i = 0; i < 150 && !f.Status.BudgetSuspended; i++) f.Tick(Time.realtimeSinceStartupAsDouble + 1d / 66);
-            Require(f.Status.BudgetSuspended && f.Status.Enabled && f.Source.isActiveAndEnabled,
-                "sustained moderate pressure failed to suspend only visual simulation");
-        });
+        foreach (VisionSimulationQuality quality in Enum.GetValues(typeof(VisionSimulationQuality)))
+            foreach (var load in new[] { (fps:36d,gpu:25d), (fps:72d,gpu:25d), (fps:66d,gpu:14d) })
+                Case("manual fixed " + quality + " survives startup and sustained " + load.fps + " FPS / " + load.gpu + " ms GPU", f =>
+                {
+                    FrameTimingManager.GpuMs = load.gpu;
+                    f.Apply(quality: quality);
+                    Require(!f.Last.Suspended && !f.Last.BudgetSuspended && !VisionSimulationRenderState.Suspended, "startup load delayed activation");
+                    string initial = f.Status.Reason;
+                    f.Frames(18, load.fps);
+                    Require(f.Status.Enabled && !f.Status.Suspended && !f.Status.BudgetSuspended && !VisionSimulationRenderState.Suspended,
+                        "first observation or warmup disabled manual effect");
+                    f.Frames(360, load.fps);
+                    Require(f.Status.Enabled && !f.Status.Suspended && !f.Status.BudgetSuspended && !VisionSimulationRenderState.Suspended,
+                        "sustained load disabled manual effect");
+                    Require(f.Status.EffectiveQuality == quality && VisionSimulationRenderState.EffectiveQuality == quality,
+                        "performance observation changed the selected fixed quality");
+                    Require(f.Status.Reason != initial && f.Status.Fps > 0 && f.Status.GpuFrameMs == load.gpu,
+                        "performance warning/telemetry unavailable while effect continues");
+                    Require(f.Source.isActiveAndEnabled && f.Source.ScientificRig.isActiveAndEnabled, "monitor disabled unrelated source/rig");
+                    GazeDataSender.Raise(f.Source, new EyeGeometrySample { Sequence = 88, PoseOvrSeconds = 9 }, f.Source.ScientificRig);
+                    Require(f.OtherGaze == 1 && VisionSimulationRenderState.AppliedGazeSequence == 88 && VisionSimulationRenderState.AppliedSdkTime == 9,
+                        "performance warning changed raw eye distribution");
+                    FrameTimingManager.GpuMs = 6; f.Frames(120);
+                    Require(f.Status.Enabled && !f.Status.Suspended && f.Status.EffectiveQuality == quality && f.Status.Fps > 70,
+                        "healthy recovery changed manual activation/quality");
+                    f.Send(VisionSimulationCommand.Stop);
+                    Require(!f.Status.Enabled && VisionSimulationRenderState.Profile == null, "operator Stop could not remove loaded effect");
+                });
         Case("left and right rendering reports remain independent", f =>
         {
             f.Apply(); f.Frames(120);
@@ -387,30 +389,40 @@ internal static class Program
             FrameTimingManager.Available = false; f.Apply(); f.Frames(120);
             Require(!f.Status.Suspended && f.Status.GpuFrameMs == 0 && f.Status.CpuFrameMs == 0, "missing timing changed policy or fabricated cost");
         });
-        Case("13-point event pauses immediately and restarts baseline on exit", f =>
+        Case("13-point event pauses immediately and resumes without baseline despite severe load", f =>
         {
-            f.Apply(); f.Frames(120);
+            FrameTimingManager.GpuMs = 25; f.Apply(quality: VisionSimulationQuality.Balanced); f.Frames(30,36);
             QuestEyeTrackingValidation.SetRunning(true);
             Require(VisionSimulationRenderState.Suspended && f.Status.Suspended, "13-point start was not immediate");
             f.Frames(30); QuestEyeTrackingValidation.SetRunning(false); f.Tick(Time.realtimeSinceStartupAsDouble + .01);
-            Require(VisionSimulationRenderState.Suspended && f.Status.Suspended, "exit skipped fresh baseline");
-            f.Frames(120); Require(!f.Status.Suspended && f.Status.Enabled, "post-validation did not recover");
+            Require(!VisionSimulationRenderState.Suspended && !f.Status.Suspended && !f.Status.BudgetSuspended,
+                "validation exit unnecessarily waited for performance baseline");
+            Require(f.Status.Fps == 0 && f.Status.GpuFrameMs == 0 && f.Status.CpuFrameMs == 0,
+                "validation resume reused stale pre-calibration timing");
+            f.Frames(120,36); Require(!f.Status.Suspended && f.Status.Enabled && f.Status.EffectiveQuality == VisionSimulationQuality.Balanced, "post-validation severe load changed fixed policy");
         });
-        Case("motion calibration suspends and restarts baseline without changing source", f =>
+        Case("motion calibration suspends and immediately resumes fixed quality under severe load", f =>
         {
-            f.Apply(); f.Frames(120); QuestEyeMotionCalibration.IsRunning = true; f.Tick(Time.realtimeSinceStartupAsDouble + .01);
+            FrameTimingManager.GpuMs = 25; f.Apply(quality: VisionSimulationQuality.Balanced); f.Frames(30,36);
+            QuestEyeMotionCalibration.IsRunning = true; f.Tick(Time.realtimeSinceStartupAsDouble + .01);
             Require(f.Status.Suspended && VisionSimulationRenderState.Suspended, "motion calibration not gated");
             QuestEyeMotionCalibration.IsRunning = false; f.Tick(Time.realtimeSinceStartupAsDouble + .01);
-            Require(f.Status.Suspended && f.Source.isActiveAndEnabled, "calibration exit changed unrelated source or skipped baseline");
-            f.Frames(120); Require(!f.Status.Suspended, "motion calibration recovery failed");
+            Require(!f.Status.Suspended && !VisionSimulationRenderState.Suspended && f.Source.isActiveAndEnabled,
+                "calibration exit changed unrelated source or waited for baseline");
+            Require(f.Status.Fps == 0 && f.Status.GpuFrameMs == 0 && f.Status.CpuFrameMs == 0,
+                "motion calibration resume reused stale pre-calibration timing");
+            f.Frames(120,36); Require(!f.Status.Suspended && f.Status.EffectiveQuality == VisionSimulationQuality.Balanced, "motion calibration resume changed fixed policy");
         });
-        Case("focus loss pauses; focus return re-baselines; application pause disables", f =>
+        Case("focus loss pauses; focus return immediately resumes; application pause still disables", f =>
         {
-            f.Apply(); f.Frames(120); Invoke(f.Controller, "OnApplicationFocus", false);
+            FrameTimingManager.GpuMs = 25; f.Apply(quality: VisionSimulationQuality.Balanced); f.Frames(30,36);
+            Invoke(f.Controller, "OnApplicationFocus", false);
             Require(VisionSimulationRenderState.Suspended && f.Status.Suspended, "focus loss not gated");
             Invoke(f.Controller, "OnApplicationFocus", true);
-            Require(f.Status.Suspended, "focus return skipped baseline"); f.Frames(120);
-            Require(!f.Status.Suspended, "focus recovery failed"); Invoke(f.Controller, "OnApplicationPause", true);
+            Require(!f.Status.Suspended && !VisionSimulationRenderState.Suspended, "focus return waited for baseline");
+            Require(f.Status.Fps == 0 && f.Status.GpuFrameMs == 0 && f.Status.CpuFrameMs == 0,
+                "focus return reused stale background timing"); f.Frames(120,36);
+            Require(!f.Status.Suspended && f.Status.EffectiveQuality == VisionSimulationQuality.Balanced, "focus recovery changed fixed policy"); Invoke(f.Controller, "OnApplicationPause", true);
             Require(!f.Status.Enabled && VisionSimulationRenderState.Profile == null, "pause left simulation active");
         });
         Case("recenter and scene transition stop effects and preserve unrelated subscriptions", f =>

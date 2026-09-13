@@ -33,6 +33,7 @@ namespace GameMain
     public sealed class VisionSimulationProfile
     {
         public int Version = VisionSimulationProtocol.Version;
+        public string PerformancePolicy = VisionSimulationProtocol.PerformancePolicy;
         public string Name = "正常视野";
         public bool Enabled;
         public bool FollowGaze = true;
@@ -69,7 +70,10 @@ namespace GameMain
     /// <summary>Explicit mobile simulation settings; none of these presets is a clinical diagnosis or a fitted patient model.</summary>
     public static class VisionSimulationProtocol
     {
-        public const int Version = 1;
+        // v2 replaces performance veto/downgrade with manual continuous overlay.
+        // Keep the wire message layout unchanged so v1 peers can reject this version safely.
+        public const int Version = 2;
+        public const string PerformancePolicy = "ManualContinuous";
         public const string MethodId = "MOSAIC-VARID-inspired-mobile-angular-v1";
         public const int MaximumJsonLength = 8192;
         public const double HeartbeatTimeoutSeconds = 5;
@@ -109,8 +113,10 @@ namespace GameMain
                     if (reader.Read()) { reason = "配置只能包含一个JSON对象。"; return false; }
                 }
                 if (envelope["Version"]?.Type != JTokenType.Integer || (int)envelope["Version"] != Version ||
+                    envelope["PerformancePolicy"]?.Type != JTokenType.String ||
+                    (string)envelope["PerformancePolicy"] != PerformancePolicy ||
                     envelope["Left"]?.Type != JTokenType.Object || envelope["Right"]?.Type != JTokenType.Object)
-                { reason = "配置必须显式包含当前Version及Left、Right双眼参数。"; return false; }
+                { reason = "配置须显式包含Version=2、PerformancePolicy=ManualContinuous及Left、Right双眼参数；旧配置请确认新策略后重新导出。"; return false; }
                 profile = JsonUtility.FromJson<VisionSimulationProfile>(json);
                 if (!TryValidate(profile, out reason)) { profile = null; return false; }
                 return true;
@@ -124,6 +130,8 @@ namespace GameMain
             reason = null;
             if (profile == null || profile.Version != Version)
                 reason = "视觉配置版本不兼容。";
+            else if (!string.Equals(profile.PerformancePolicy, PerformancePolicy, StringComparison.Ordinal))
+                reason = "视觉模拟仅支持手动持续叠加策略（ManualContinuous）。";
             else if (string.IsNullOrWhiteSpace(profile.Name) || profile.Name.Length > 80)
                 reason = "配置名称应为1至80个字符。";
             else if (!Enum.IsDefined(typeof(VisionSimulationQuality), profile.Quality))

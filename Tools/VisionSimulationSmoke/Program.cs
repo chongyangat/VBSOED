@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -16,6 +17,8 @@ internal static class Program
         {
             var p = new VisionSimulationProfile();
             Assert(!p.Enabled && !p.HasEffect); Valid(p);
+            Assert(VisionSimulationProtocol.Version == 2 && p.Version == 2);
+            Assert(p.PerformancePolicy == "ManualContinuous");
         });
         foreach (VisionSimulationPreset preset in Enum.GetValues(typeof(VisionSimulationPreset)))
         {
@@ -89,6 +92,32 @@ internal static class Program
             q.Left.BlurDegrees = 1.2f; Assert(p.Left.BlurDegrees == .7f);
             Assert(VisionSimulationProtocol.Hash(p) != VisionSimulationProtocol.Hash(q));
             Assert(VisionSimulationProtocol.Hash(q).Length == 64);
+            Assert(q.PerformancePolicy == p.PerformancePolicy);
+            q.PerformancePolicy = "AutomaticBudget";
+            Assert(VisionSimulationProtocol.Hash(p) != VisionSimulationProtocol.Hash(q)); Invalid(q);
+        });
+        Check("performance policy is explicit and part of the auditable hash", () =>
+        {
+            var p = VisionSimulationProtocol.CreatePreset(VisionSimulationPreset.CentralLoss);
+            var q = VisionSimulationProtocol.Clone(p);
+            string hash = VisionSimulationProtocol.Hash(p);
+            foreach (string policy in new[] { null, "", "manualcontinuous", "AutomaticBudget" })
+            { q.PerformancePolicy = policy; Invalid(q); Assert(VisionSimulationProtocol.Hash(q) != hash); }
+            q.PerformancePolicy = "ManualContinuous"; Valid(q); Assert(VisionSimulationProtocol.Hash(q) == hash);
+            string json = UnityEngine.JsonUtility.ToJson(p);
+            Assert(json.Contains("\"PerformancePolicy\":\"ManualContinuous\""));
+            foreach (string old in new[] {
+                json.Replace("\"Version\":2", "\"Version\":1"),
+                json.Replace("\"PerformancePolicy\":\"ManualContinuous\",", ""),
+                json.Replace("\"ManualContinuous\"", "null"),
+                json.Replace("\"ManualContinuous\"", "17"),
+                json.Replace("\"ManualContinuous\"", "\"AutomaticBudget\"") })
+            { Assert(old != json); Assert(!VisionSimulationProtocol.TryParse(old, out var rejected, out var reason)); Assert(rejected == null && !string.IsNullOrWhiteSpace(reason)); }
+        });
+        Check("control and status retain their existing Mirror field order and types", () =>
+        {
+            Assert(WireFields(typeof(VisionSimulationControl)) == "Int32:Version,UInt32:Session,UInt32:Revision,VisionSimulationCommand:Command,String:ProfileJson");
+            Assert(WireFields(typeof(VisionSimulationStatus)) == "Int32:Version,UInt32:Session,UInt32:Revision,Boolean:Accepted,Boolean:Enabled,Boolean:Rendering,Boolean:Suspended,Boolean:BudgetSuspended,Boolean:LeftRendering,Boolean:RightRendering,VisionSimulationQuality:EffectiveQuality,String:Reason,String:ProfileHash,String:LeftReason,String:RightReason,Single:Fps,Single:CpuFrameMs,Single:GpuFrameMs,Int32:RenderPassCount,Int32:RenderWidth,Int32:RenderHeight,Int32:LastRenderedFrame,Double:QuestUnixMs,Double:SdkTime,UInt32:GazeSequence");
         });
         Check("parse rejects empty, oversized, malformed and invalid version", () =>
         {
@@ -105,13 +134,16 @@ internal static class Program
         });
         Check("actual JSON tokens reject duplicate, trailing root, depth and wrong envelope types", () =>
         {
+            string good = UnityEngine.JsonUtility.ToJson(VisionSimulationProtocol.CreatePreset(VisionSimulationPreset.CentralLoss));
+            Assert(VisionSimulationProtocol.TryParse(good, out _, out _));
             foreach (string json in new[] {
-                "{\"Version\":1,\"Version\":1,\"Left\":{},\"Right\":{}}",
-                "{\"Version\":1,\"Left\":{},\"Right\":{}} {}",
-                "{\"Version\":1,\"Left\":{},\"Right\":{},\"extra\":[[[[[[[[[0]]]]]]]]]}",
-                "{\"Version\":1.0,\"Left\":{},\"Right\":{}}",
-                "{\"Version\":1,\"Left\":null,\"Right\":{}}",
-                "{\"Version\":1,\"Left\":{},\"Right\":[]}"})
+                good.Replace("\"Version\":2", "\"Version\":2,\"Version\":2"),
+                good + " {}",
+                good.Substring(0, good.Length - 1) + ",\"extra\":[[[[[[[[[0]]]]]]]]]}",
+                good.Replace("\"Version\":2", "\"Version\":2.0"),
+                "{\"Version\":2,\"PerformancePolicy\":\"ManualContinuous\",\"Left\":null,\"Right\":{}}",
+                "{\"Version\":2,\"PerformancePolicy\":\"ManualContinuous\",\"Left\":{},\"Right\":[]}",
+                good.Replace("\"PerformancePolicy\":\"ManualContinuous\"", "\"PerformancePolicy\":\"ManualContinuous\",\"PerformancePolicy\":\"ManualContinuous\"")})
             { Assert(!VisionSimulationProtocol.TryParse(json,out var p,out var reason)); Assert(p==null); Assert(!string.IsNullOrWhiteSpace(reason)); }
         });
         Check("unknown preset throws", () =>
@@ -119,100 +151,62 @@ internal static class Program
             try { VisionSimulationProtocol.CreatePreset((VisionSimulationPreset)255); throw new Exception("No exception"); }
             catch (ArgumentOutOfRangeException) { }
         });
-        Check("budget baseline ignores invalid or ineligible observations", () =>
+        Check("manual Begin enables immediately at both selected quality tiers", () =>
         {
-            var b = new VisionSimulationBudgetGuard(); b.Begin(VisionSimulationQuality.Economy);
-            b.Observe(2,144,3,false); b.Observe(double.NaN,72,3,true); b.Observe(0,72,3,true);
+            foreach (VisionSimulationQuality quality in Enum.GetValues(typeof(VisionSimulationQuality)))
+            { var b = new VisionSimulationBudgetGuard(); b.Begin(quality); Assert(!b.Baselining && !b.Suspended && b.EffectiveQuality == quality); }
+        });
+        Check("warning thresholds are explicit without becoming enable gates", () =>
+        {
+            Assert(VisionSimulationBudgetGuard.ClassifyWarning(72,3) == VisionSimulationPerformanceWarning.None);
+            Assert(VisionSimulationBudgetGuard.ClassifyWarning(70,13.299) == VisionSimulationPerformanceWarning.None);
+            Assert(VisionSimulationBudgetGuard.ClassifyWarning(69.99,3) == VisionSimulationPerformanceWarning.High);
+            Assert(VisionSimulationBudgetGuard.ClassifyWarning(72,13.3) == VisionSimulationPerformanceWarning.High);
+            Assert(VisionSimulationBudgetGuard.ClassifyWarning(60,15.999) == VisionSimulationPerformanceWarning.High);
+            Assert(VisionSimulationBudgetGuard.ClassifyWarning(59.99,3) == VisionSimulationPerformanceWarning.Severe);
+            Assert(VisionSimulationBudgetGuard.ClassifyWarning(72,16) == VisionSimulationPerformanceWarning.Severe);
+            Assert(VisionSimulationBudgetGuard.ClassifyWarning(36,25) == VisionSimulationPerformanceWarning.Severe);
+        });
+        Check("invalid or ineligible observations do not change monitoring evidence", () =>
+        {
+            var b = Active(VisionSimulationQuality.Balanced); string reason = b.Reason;
+            b.Observe(2,1,100,false); b.Observe(double.NaN,72,3,true); b.Observe(0,72,3,true);
             b.Observe(double.PositiveInfinity,72,3,true); b.Observe(-1,72,3,true); b.Observe(1,0,3,true);
-            Assert(b.Baselining && b.BaselineFps == 0);
-            b.Observe(.5,36,3,true); Assert(b.Baselining);
-            b.Observe(.5,36,5,true); Assert(!b.Baselining && !b.Suspended);
-            Assert(b.BaselineFps == 72 && b.BaselineGpuMs == 4);
+            Assert(!b.Baselining && !b.Suspended && b.EffectiveQuality == VisionSimulationQuality.Balanced && b.Reason == reason);
         });
-        Check("budget refuses insufficient FPS or GPU headroom", () =>
+        Check("missing GPU values do not prevent immediate or continued rendering", () =>
         {
-            var slow = new VisionSimulationBudgetGuard(); slow.Begin(VisionSimulationQuality.Balanced);
-            slow.Observe(1,69,3,true); Assert(slow.Suspended && !slow.Baselining);
-            var gpu = new VisionSimulationBudgetGuard(); gpu.Begin(VisionSimulationQuality.Economy);
-            gpu.Observe(1,72,13.3,true); Assert(gpu.Suspended);
+            var b = Active(VisionSimulationQuality.Economy);
+            foreach (double gpu in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity, 0, -1 })
+            { b.Observe(.5,36,gpu,true); Assert(!b.Suspended && !b.Baselining && b.EffectiveQuality == VisionSimulationQuality.Economy); }
         });
-        Check("budget accepts missing GPU values without reporting zero as a measured baseline", () =>
-        {
-            var b = new VisionSimulationBudgetGuard(); b.Begin(VisionSimulationQuality.Economy);
-            b.Observe(.5,36,double.NaN,true); b.Observe(.5,36,0,true);
-            Assert(!b.Baselining && !b.Suspended && b.BaselineGpuMs == 0);
-        });
-        Check("warmup permits moderate pressure before sustained pressure is evaluated", () =>
-        {
-            var b = Baseline(VisionSimulationQuality.Economy);
-            b.Observe(.5,33,14,true); Assert(!b.Suspended);
-            b.Observe(.5,33,14,true); Assert(!b.Suspended);
-            b.Observe(.5,33,14,true); Assert(b.Suspended);
-        });
-        Check("severe FPS pressure bypasses warmup and both quality tiers in the first eligible window", () =>
+        Check("severe startup and sustained FPS/GPU pressure never suspends or changes selected quality", () =>
         {
             foreach (VisionSimulationQuality quality in Enum.GetValues(typeof(VisionSimulationQuality)))
-            {
-                var b = Baseline(quality);
-                b.Observe(.5,29,3,true);
-                Assert(b.Suspended && b.EffectiveQuality == quality);
-                Assert(b.Reason.Contains("立即暂停"));
-                b.Observe(.5,36,3,true); Assert(b.Suspended);
-            }
+                foreach (var sample in new[] { (frames:18,gpu:25d), (frames:36,gpu:25d), (frames:33,gpu:14d), (frames:1,gpu:100d) })
+                {
+                    var b = Active(quality); string normal = b.Reason;
+                    for (int i = 0; i < 30; i++)
+                    { b.Observe(.5,sample.frames,sample.gpu,true); Assert(!b.Suspended && !b.Baselining && b.EffectiveQuality == quality); }
+                    Assert(!string.IsNullOrWhiteSpace(b.Reason) && b.Reason != normal);
+                    Assert(b.Warning != VisionSimulationPerformanceWarning.None);
+                }
         });
-        Check("severe GPU pressure bypasses warmup even when FPS still reads 72", () =>
+        Check("healthy observation clears a performance warning without changing quality", () =>
         {
-            foreach (VisionSimulationQuality quality in Enum.GetValues(typeof(VisionSimulationQuality)))
-            {
-                var b = Baseline(quality);
-                b.Observe(.5,36,16,true);
-                Assert(b.Suspended && b.EffectiveQuality == quality);
-            }
-        });
-        Check("severe thresholds are below 60 FPS and inclusive 16 ms; ineligible evidence never suspends", () =>
-        {
-            var boundary = Baseline(VisionSimulationQuality.Balanced);
-            boundary.Observe(.5,30,15.999,true); Assert(!boundary.Suspended);
-            var below = Baseline(VisionSimulationQuality.Balanced);
-            below.Observe(.500001,30,double.NaN,true); Assert(below.Suspended);
-            var ineligible = Baseline(VisionSimulationQuality.Balanced);
-            ineligible.Observe(.5,1,100,false); Assert(!ineligible.Suspended);
-            ineligible.Observe(.5,36,16,true); Assert(ineligible.Suspended);
-        });
-        Check("severe pressure also bypasses warmup after a Balanced to Economy downgrade", () =>
-        {
-            var b = Baseline(VisionSimulationQuality.Balanced);
-            b.Observe(.5,36,3,true);
-            b.Observe(.5,33,6,true); b.Observe(.5,33,6,true);
-            Assert(!b.Suspended && b.EffectiveQuality == VisionSimulationQuality.Economy);
-            b.Observe(.5,36,16,true); Assert(b.Suspended);
-        });
-        Check("balanced sustained pressure downgrades only effect then economy suspends", () =>
-        {
-            var b = Baseline(VisionSimulationQuality.Balanced);
-            b.Observe(.5,36,3,true);
-            b.Observe(.5,33,6,true); b.Observe(.5,33,6,true);
-            Assert(!b.Suspended && b.EffectiveQuality == VisionSimulationQuality.Economy);
-            b.Observe(.5,33,6,true); Assert(!b.Suspended);
-            b.Observe(.5,33,6,true); b.Observe(.5,33,6,true); Assert(b.Suspended);
-        });
-        Check("good window resets pressure duration and ineligible windows never accumulate", () =>
-        {
-            var b = Baseline(VisionSimulationQuality.Economy); b.Observe(.5,36,3,true);
-            b.Observe(.5,30,6,true); b.Observe(100,100,20,false); Assert(!b.Suspended);
-            b.Observe(.5,36,3,true); b.Observe(.5,30,6,true); Assert(!b.Suspended);
-        });
-        Check("GPU regression triggers protection even with refresh-rate-limited FPS", () =>
-        {
-            var b = Baseline(VisionSimulationQuality.Economy); b.Observe(.5,36,3,true);
-            b.Observe(.5,36,5.01,true); b.Observe(.5,36,5.01,true); Assert(b.Suspended);
+            var b = Active(VisionSimulationQuality.Balanced);
+            b.Observe(.5,36,3,true); string healthy = b.Reason;
+            b.Observe(.5,18,25,true); Assert(b.Reason != healthy && !b.Suspended);
+            b.Observe(.5,36,3,true); Assert(b.Reason == healthy && !b.Suspended && b.EffectiveQuality == VisionSimulationQuality.Balanced
+                && b.Warning == VisionSimulationPerformanceWarning.None);
         });
         Check("Stop is sticky and new Begin resets all evidence", () =>
         {
-            var b = Baseline(VisionSimulationQuality.Balanced); b.Stop("test disconnect");
+            var b = Active(VisionSimulationQuality.Balanced); b.Observe(.5,18,25,true); b.Stop("test disconnect");
             b.Observe(5,360,3,true); Assert(b.Suspended && b.Reason == "test disconnect");
             b.Begin(VisionSimulationQuality.Economy);
-            Assert(!b.Suspended && b.Baselining && b.BaselineFps == 0 && b.BaselineGpuMs == 0);
+            Assert(!b.Suspended && !b.Baselining && b.EffectiveQuality == VisionSimulationQuality.Economy);
+            b.Observe(.5,18,25,true); Assert(!b.Suspended && b.EffectiveQuality == VisionSimulationQuality.Economy);
         });
 
         string project = null;
@@ -229,8 +223,10 @@ internal static class Program
         Console.WriteLine(output);
         Environment.ExitCode = failures == 0 ? 0 : 1;
     }
-    private static VisionSimulationBudgetGuard Baseline(VisionSimulationQuality quality)
-    { var b = new VisionSimulationBudgetGuard(); b.Begin(quality); b.Observe(1,72,3,true); Assert(!b.Baselining && !b.Suspended); return b; }
+    private static VisionSimulationBudgetGuard Active(VisionSimulationQuality quality)
+    { var b = new VisionSimulationBudgetGuard(); b.Begin(quality); Assert(!b.Baselining && !b.Suspended); return b; }
+    private static string WireFields(Type type) => string.Join(",", type.GetFields(BindingFlags.Instance | BindingFlags.Public)
+        .OrderBy(field => field.MetadataToken).Select(field => field.FieldType.Name + ":" + field.Name));
     private static void Valid(VisionSimulationProfile p) { Assert(VisionSimulationProtocol.TryValidate(p, out var reason), reason); }
     private static void Invalid(VisionSimulationProfile p) { Assert(!VisionSimulationProtocol.TryValidate(p, out var reason)); Assert(!string.IsNullOrWhiteSpace(reason)); }
     private static void Assert(bool truth, string message = "Assertion failed") { if (!truth) throw new Exception(message); }

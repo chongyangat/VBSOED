@@ -64,11 +64,14 @@ internal static class Program
         var apply = Last(quest); string folder = manager.OutputPath;
         Check(manager.IsPending && !manager.IsActive, "Pending is not actual activation");
         Check(apply.Command == VisionSimulationCommand.Apply && apply.Revision == 1 && apply.Session != 0, "First monotonic command");
+        Check(apply.Version == 2 && apply.ProfileJson.Contains("\"PerformancePolicy\":\"ManualContinuous\""),
+            "Apply explicitly transmits current manual policy");
         profile.Left.BlurDegrees = 2.9f;
         var frozen = JsonUtility.FromJson<VisionSimulationProfile>(File.ReadAllText(Path.Combine(folder, "profile_000001.json")));
         Check(Math.Abs(frozen.Left.BlurDegrees - .7f) < .001, "UI edits cannot mutate frozen file");
+        Check(frozen.Version == 2 && frozen.PerformancePolicy == "ManualContinuous", "Frozen profile retains audited performance policy");
         NetworkServer.Deliver(quest, Ack(apply));
-        Check(manager.IsActive && !manager.IsPending && !manager.Status.Rendering, "Baseline/gaze suspension with no render is a valid ack");
+        Check(manager.IsActive && !manager.IsPending && !manager.Status.Rendering, "No-render acknowledgement remains distinct from actual rendering");
         Tick(manager, 1.05);
         Check(Last(quest).Command == VisionSimulationCommand.Heartbeat && Last(quest).Revision == apply.Revision, "Only heartbeat while active");
         Check(quest.Sent.Count(x => ((VisionSimulationControl)x).Command == VisionSimulationCommand.Apply) == 1, "Never resend old enable configuration");
@@ -86,6 +89,7 @@ internal static class Program
         NetworkServer.Deliver(quest, Ack(stop, false));
         Check(!manager.IsPending && !manager.IsActive && !manager.Status.Enabled, "Stop confirmed without requiring an empty-profile hash");
         Check(File.ReadAllLines(Path.Combine(folder, "events.jsonl")).Length >= 6, "Apply/actual status/stop events persisted");
+        Check(File.ReadAllText(Path.Combine(folder, "events.jsonl")).Contains("ManualContinuous"), "Event log contains explicit manual policy for audit");
 
         manager = Setup(out quest); Check(manager.Apply(Blur(), root), "Hash test setup"); apply = Last(quest);
         var wrongHash = Ack(apply); wrongHash.ProfileHash = "wrong"; NetworkServer.Deliver(quest, wrongHash);
@@ -113,6 +117,10 @@ internal static class Program
         EyeTrackingValidationManager.Instance = null;
         var invalid = Blur(); invalid.Left.BlurDegrees = float.NaN;
         Check(!manager.Apply(invalid, root) && quest.Sent.Count == 0, "Non-finite parameters are not sent");
+        var legacy = Blur(); legacy.Version = 1;
+        Check(!manager.Apply(legacy, root) && quest.Sent.Count == 0, "Legacy version cannot silently select manual mode");
+        var wrongPolicy = Blur(); wrongPolicy.PerformancePolicy = "AutomaticBudget";
+        Check(!manager.Apply(wrongPolicy, root) && quest.Sent.Count == 0, "Unrecognized performance policy is not sent");
 
         manager = Setup(out quest); var normal = VisionSimulationProtocol.CreatePreset(VisionSimulationPreset.Normal);
         Check(manager.Apply(normal, root), "Explicit Normal is still a logged control");

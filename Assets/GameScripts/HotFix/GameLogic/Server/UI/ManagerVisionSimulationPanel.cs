@@ -17,10 +17,10 @@ namespace GameLogic
     {
 #if MANAGER_SERVER
         private GameObject m_Launcher, m_Window;
-        private RectTransform m_WindowRect;
+        private RectTransform m_WindowRect, m_LauncherRect;
         private TMP_FontAsset m_Font;
         private TMP_InputField m_Name, m_MaxAge;
-        private TextMeshProUGUI m_Status, m_FollowLabel, m_QualityLabel;
+        private TextMeshProUGUI m_Status, m_CompactStatus, m_FollowLabel, m_QualityLabel;
         private Button m_Apply;
         private Button m_Import, m_Export;
         private EyeFields m_Left, m_Right;
@@ -77,37 +77,45 @@ namespace GameLogic
         private void Update()
         {
             while (m_FileResults.TryDequeue(out var result)) result();
-            if (!m_Open || !m_Expanded || Time.unscaledTime < m_NextRefresh) return;
+            // A collapsed configuration must still expose live confirmation and a usable Stop.
+            if (!m_Open || Time.unscaledTime < m_NextRefresh) return;
             m_NextRefresh = Time.unscaledTime + .25f;
             Refresh();
         }
 
         private void Expand(bool expanded)
         {
-            if (!expanded) VisionSimulationManager.Instance?.Stop("视觉配置面板已关闭。");
             m_Expanded = expanded;
             m_Window.SetActive(expanded);
             m_Launcher.SetActive(!expanded && m_Open);
-            if (expanded) { m_Window.transform.SetAsLastSibling(); Refresh(); }
+            if (expanded) m_Window.transform.SetAsLastSibling();
+            else m_Launcher.transform.SetAsLastSibling();
+            Refresh();
         }
 
         private void Build()
         {
-            Button launch = MakeButton(transform, "VisionSimulationLauncher", "视觉模拟 · 配置", new Vector2(0, 0),
-                new Vector2(300, 48), () => Expand(!m_Expanded));
-            m_Launcher = launch.gameObject;
-            var launcherRect = (RectTransform)launch.transform;
-            launcherRect.anchorMin = launcherRect.anchorMax = launcherRect.pivot = new Vector2(1, 0);
-            launcherRect.anchoredPosition = new Vector2(-34, 144);
+            m_Launcher = NewObject(transform, "VisionSimulationLauncher", typeof(Image));
+            m_Launcher.GetComponent<Image>().color = new Color(.012f, .035f, .065f, .95f);
+            m_LauncherRect = (RectTransform)m_Launcher.transform;
+            m_LauncherRect.anchorMin = m_LauncherRect.anchorMax = m_LauncherRect.pivot = new Vector2(1, 0);
+            m_LauncherRect.anchoredPosition = new Vector2(-34, 144);
+            m_LauncherRect.sizeDelta = new Vector2(560, 114);
+            MakeButton(m_Launcher.transform, "Configure", "视觉模拟 · 配置", new Vector2(8, 66),
+                new Vector2(266, 40), () => Expand(true));
+            MakeButton(m_Launcher.transform, "Stop", "立即关闭视觉模拟", new Vector2(286, 66),
+                new Vector2(266, 40), Stop, new Color(.65f, .12f, .08f));
+            m_CompactStatus = Text(m_Launcher.transform, "Status", "", 8, 4, 544, 60, 17);
+            m_CompactStatus.overflowMode = TextOverflowModes.Ellipsis;
 
             m_Window = NewObject(transform, "VisionSimulationConfiguration", typeof(Image));
             m_WindowRect = (RectTransform)m_Window.transform;
             m_WindowRect.anchorMin = m_WindowRect.anchorMax = m_WindowRect.pivot = new Vector2(.5f, .5f);
             m_WindowRect.sizeDelta = new Vector2(1120, 850);
             m_Window.GetComponent<Image>().color = new Color(.012f, .035f, .065f, .99f);
-            Text(m_Window.transform, "Title", "视觉模拟 · 双眼独立参数", 22, 801, 750, 36, 26);
-            MakeButton(m_Window.transform, "Close", "关闭面板并停用", new Vector2(850, 801), new Vector2(248, 36), () => Expand(false));
-            Text(m_Window.transform, "Notice", "眼病外观示意，非临床标定模型；仅影响Quest虚拟场景。校准期间停用，性能保护优先暂停本模块。",
+            Text(m_Window.transform, "Title", "视觉模拟 · 手动持续叠加", 22, 801, 750, 36, 26);
+            MakeButton(m_Window.transform, "Close", "收起面板（保持效果）", new Vector2(850, 801), new Vector2(248, 36), () => Expand(false));
+            Text(m_Window.transform, "Notice", "仅为眼病外观示意。应用即叠加；低性能只告警，不自动降档/停用。标定和失联保护保留；不适请立即关闭。",
                 22, 769, 1076, 28, 18).color = new Color(1, .82f, .45f);
             string[] presets = { "正常视野", "弥漫模糊", "中心缺损", "周边缺损", "中心形变" };
             for (int i = 0; i < presets.Length; i++)
@@ -127,13 +135,13 @@ namespace GameLogic
             Text(m_Window.transform, "AgeLabel", "眼动过期阈值 (50–200 ms)", 685, 632, 315, 34, 19);
             m_MaxAge = MakeInput(m_Window.transform, "MaxGazeAge", new Vector2(1000, 632), new Vector2(98, 34));
             m_Left = BuildEye(22, true); m_Right = BuildEye(579, false);
-            Text(m_Window.transform, "EditHint", "每次应用冻结双眼配置并等待Quest确认；编辑不会实时发送。填补与扭曲仅支持中心/周边区域，全视野时会清零。",
+            Text(m_Window.transform, "EditHint", "所选档位固定，无性能基线等待；编辑不会实时发送。填补与扭曲仅支持中心/周边区域，全视野时会清零。",
                 22, 165, 1076, 25, 17).color = new Color(.62f, .81f, .88f);
             m_Status = Text(m_Window.transform, "Status", "", 22, 51, 1076, 110, 17);
             m_Status.overflowMode = TextOverflowModes.Ellipsis;
-            m_Apply = MakeButton(m_Window.transform, "Apply", "应用到 Quest", new Vector2(22, 10), new Vector2(528, 36), Apply);
-            MakeButton(m_Window.transform, "Stop", "立即关闭视觉模拟", new Vector2(570, 10), new Vector2(528, 36), () =>
-            { VisionSimulationManager.Instance?.Stop(); m_Message = ""; Refresh(); }, new Color(.53f, .16f, .10f));
+            m_Apply = MakeButton(m_Window.transform, "Apply", "应用并持续叠加", new Vector2(22, 10), new Vector2(528, 36), Apply);
+            MakeButton(m_Window.transform, "Stop", "立即关闭视觉模拟", new Vector2(570, 10), new Vector2(528, 36),
+                Stop, new Color(.65f, .12f, .08f));
         }
 
         private EyeFields BuildEye(float x, bool left)
@@ -179,7 +187,7 @@ namespace GameLogic
         private void PopulateLabels()
         {
             SetText(m_FollowLabel, m_Profile.FollowGaze ? "区域中心：跟随眼动" : "区域中心：固定视野角度");
-            SetText(m_QualityLabel, m_Profile.Quality == VisionSimulationQuality.Economy ? "性能：Economy（默认）" : "性能：Balanced");
+            SetText(m_QualityLabel, m_Profile.Quality == VisionSimulationQuality.Economy ? "固定档位：Economy" : "固定档位：Balanced");
             SetText(m_Left.EnabledLabel, m_Profile.Left.Enabled ? "左眼效果：开" : "左眼效果：关");
             SetText(m_Right.EnabledLabel, m_Profile.Right.Enabled ? "右眼效果：开" : "右眼效果：关");
             SetText(m_Left.RegionLabel, "区域：" + Region(m_Profile.Left.Region));
@@ -227,6 +235,13 @@ namespace GameLogic
                 m_Profile = profile;
             }
             catch (Exception e) { m_Message = "无法应用：" + e.Message; }
+            Refresh();
+        }
+
+        private void Stop()
+        {
+            VisionSimulationManager.Instance?.Stop();
+            m_Message = "";
             Refresh();
         }
 
@@ -305,26 +320,45 @@ namespace GameLogic
             float width = parent != null && parent.rect.width > 0 ? parent.rect.width : 1920;
             float height = parent != null && parent.rect.height > 0 ? parent.rect.height : 1080;
             m_WindowRect.localScale = Vector3.one * Mathf.Min(1, Mathf.Max(.1f, (width - 40) / 1120), Mathf.Max(.1f, (height - 50) / 850));
+            m_LauncherRect.localScale = Vector3.one * Mathf.Min(1, Mathf.Max(.1f, (width - 68) / 560));
             var manager = VisionSimulationManager.Instance;
             bool blocked = (EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning) ||
                 (EyeTrackingValidationManager.Instance != null && EyeTrackingValidationManager.Instance.IsRunning);
             m_Apply.interactable = !blocked && (manager == null || !manager.IsPending);
             m_Import.interactable = m_Export.interactable = !m_FileDialogOpen;
-            string text = manager != null ? manager.DisplayMessage : "当前关闭。选择预设或编辑双眼参数，再点击应用。";
+            string text = manager != null ? manager.DisplayMessage : "尚未应用。选择预设或编辑双眼参数，再点击应用。";
+            string compact = manager != null && manager.IsPending ? "等待 Quest 确认；请求状态不代表实际显示。" : "尚无 Quest 显示回执。";
+            Color statusColor = Color.white;
             if (manager != null && manager.HasStatus)
             {
                 VisionSimulationStatus s = manager.Status;
-                text += "\n" + (manager.IsActive || manager.IsPending ? "Quest确认：" : "最后确认（非实时）：")
-                    + (s.Rendering ? "正在渲染" : s.Suspended ? "已暂停" : s.Enabled ? "已启用，等待有效渲染" : "已关闭")
+                double statusAgeMs = UDPClockSync.GetLocalUnixTimeMsD() - manager.LastStatusPcUnixMs;
+                bool fresh = statusAgeMs >= 0 && statusAgeMs < VisionSimulationProtocol.HeartbeatTimeoutSeconds * 1000;
+                string confirmation = manager.IsPending ? "上次确认（等待新回执）：" : manager.IsActive && fresh ? "Quest确认：" : "最后确认（非实时）：";
+                string state = s.Rendering ? "正在渲染" : s.Suspended ? "已暂停" : s.Enabled ? "已启用，等待有效渲染" : "已关闭";
+                VisionSimulationPerformanceWarning warning = VisionSimulationBudgetGuard.ClassifyWarning(s.Fps, s.GpuFrameMs);
+                string performance = warning == VisionSimulationPerformanceWarning.Severe ? "严重性能告警：建议立即关闭" :
+                    warning == VisionSimulationPerformanceWarning.High ? "性能告警：请评估是否关闭" :
+                    s.Fps <= 0 || float.IsNaN(s.Fps) || float.IsInfinity(s.Fps) ? "帧率不可用，请观察受试者状态" : "未达性能告警阈值";
+                if (warning != VisionSimulationPerformanceWarning.None)
+                    statusColor = warning == VisionSimulationPerformanceWarning.Severe ? new Color(1, .35f, .25f) : new Color(1, .8f, .3f);
+                text += "\n" + confirmation + state
                     + " · FPS " + Metric(s.Fps, "0.0") + " · GPU " + Metric(s.GpuFrameMs, "0.00") + " ms"
                     + " · 左眼 " + (s.LeftRendering ? "渲染" : "旁路") + " · 右眼 " + (s.RightRendering ? "渲染" : "旁路")
-                    + "\n性能保护 " + (s.BudgetSuspended ? "已暂停效果" : "未触发") + " · " + s.EffectiveQuality
+                    + "\n" + performance + "（不自动降档/停用） · " + s.EffectiveQuality
                     + " · 绘制 " + s.RenderPassCount + " 次/眼 · 输出 " + s.RenderWidth + " × " + s.RenderHeight;
+                string compactConfirmation = manager.IsPending ? "旧回执（待新确认）：" : manager.IsActive && fresh ? "Quest：" : "历史（非实时）：";
+                string compactWarning = warning == VisionSimulationPerformanceWarning.Severe ? "严重告警 · 请关闭" :
+                    warning == VisionSimulationPerformanceWarning.High ? "性能告警 · 请留意" : "不自动降档/停用";
+                compact = compactConfirmation + state + " · 左" + (s.LeftRendering ? "渲染" : "旁路") + "/右" + (s.RightRendering ? "渲染" : "旁路")
+                    + "\nFPS " + Metric(s.Fps, "0.0") + " · GPU " + Metric(s.GpuFrameMs, "0.00") + " ms · " + compactWarning;
             }
             if (blocked) text += "\n标定/13点评估进行中：禁止应用视觉模拟。";
             // Operator input/import errors must remain visible even when a long Quest diagnostic is truncated.
             if (!string.IsNullOrEmpty(m_Message)) text = "操作提示：" + m_Message + "\n" + text;
             SetText(m_Status, text);
+            SetText(m_CompactStatus, compact);
+            m_Status.color = m_CompactStatus.color = statusColor;
         }
 
         private static string Metric(float value, string format)

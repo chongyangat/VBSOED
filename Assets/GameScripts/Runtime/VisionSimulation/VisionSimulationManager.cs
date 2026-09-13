@@ -29,6 +29,7 @@ namespace GameMain
         {
             public int Version = VisionSimulationProtocol.Version;
             public string Method = VisionSimulationProtocol.MethodId;
+            public string PerformancePolicy = VisionSimulationProtocol.PerformancePolicy;
             public string Event, Reason, ProfileHash;
             public uint Session, Revision;
             public double PcReceiveUnixMs;
