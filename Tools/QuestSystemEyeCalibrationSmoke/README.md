@@ -11,16 +11,28 @@ dotnet build Tools/QuestSystemEyeCalibrationSmoke/BackendCompatibility.csproj --
 
 The second command separately checks the Unity 2022 .NET Standard 2.1 API surface. Checks cover unique authorized Quest Pro selection, refusal of unauthorized/offline/ambiguous devices, exact command arguments, launch failures and timeouts, retained device serial for recovery, Activity visibility versus historical records, concurrent stdout/stderr draining, argument quoting, bounded child-process cancellation, and bundled ADB discovery.
 
+Automatic return checks additionally cover selecting one truly resumed and visible experiment among multiple historical app versions, rejecting similar package-name prefixes, preserving the captured component and Activity/task identity, refusing to start calibration without a known return target, refusing to steal another app's foreground, refusing to cold-start a destroyed experiment, tolerating known transition frames after intent delivery, idempotent return when the target is already visible, manual reopening with a rebuilt-state notice, and rejecting `Status: ok` without observed foreground return.
+
 Optional read-only real-device query (substitute the authorized serial):
 
 ```powershell
 dotnet run --project Tools/QuestSystemEyeCalibrationSmoke/QuestSystemEyeCalibrationSmoke.csproj --configuration Release -- --query 230YC01D7L00RW Tools/scrcpy/scrcpy-win64-v4.1/adb.exe
 ```
 
-Optional real-device launch, which opens the system calibration page in the connected Quest Pro:
+Optional real-device launch, which opens the system calibration page in the connected Quest Pro. First open the desired VBSOED experiment version in the headset and keep it visible; otherwise startup fails before sending the calibration intent:
 
 ```powershell
 dotnet run --project Tools/QuestSystemEyeCalibrationSmoke/QuestSystemEyeCalibrationSmoke.csproj --configuration Release -- --start Tools/scrcpy/scrcpy-win64-v4.1/adb.exe
 ```
 
-Launch success means Android returned `Status: ok`; it does not establish successful calibration. Visibility query failure is unknown and must not be used as proof that calibration ended. A successful invisible result says only that the Activity is no longer displaying. This bridge never calls `kill-server`, force-stops Android apps, or modifies recording/session data.
+Optional complete real-device roundtrip, for use only when a participant is wearing the awake headset with their selected experiment open:
+
+```powershell
+dotnet run --project Tools/QuestSystemEyeCalibrationSmoke/QuestSystemEyeCalibrationSmoke.csproj --configuration Release -- --roundtrip Tools/scrcpy/scrcpy-win64-v4.1/adb.exe
+```
+
+This explicit mode uses one production backend instance to capture the foreground experiment, start calibration, and observe its visibility every two seconds. It first requires a visible calibration observation, then two successful invisible observations before trying return. Observation ends after 180 seconds; it never closes or cancels the headset calibration itself. Output includes the captured return component and the verified return result. Default smoke execution does not enable this mode.
+
+The return command is `am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n <captured-component> -f 0x10000000`. The project's merged Android manifest declares UnityPlayerActivity as `singleTask`; the only requested flag is `FLAG_ACTIVITY_NEW_TASK`. Android documents that an existing matching task is brought forward with its previous state. See [Android Intent flags](https://developer.android.com/reference/android/content/Intent#FLAG_ACTIVITY_NEW_TASK) and [activity launch modes](https://developer.android.com/guide/topics/manifest/activity-element#lmode). The bridge does not request task reset, clear-top, clear-task, or force-stop. It only sends this return command if the captured original Activity/task still exists with a live process and the current foreground is the selected app or a known system home/shell. Returning through the same backend instance is required.
+
+Launch success means Android returned `Status: ok`; it does not establish successful calibration. Visibility query failure is unknown and must not be used as proof that calibration ended. A successful invisible result says only that the Activity is no longer displaying. Return success additionally requires the selected component to be resumed and visible. If the participant has manually reopened that same component, the backend recognizes it without sending another start command and reports that the original Activity was rebuilt. It does not claim that a scene, recording, or calibration outcome was restored. This bridge never calls `kill-server`, force-stops Android apps, or modifies recording/session data.

@@ -11,8 +11,11 @@ namespace GameMain
         public static QuestSystemEyeCalibrationManager Instance { get; private set; }
         public bool IsStarting { get; private set; }
         public bool IsWaitingForExit { get; private set; }
+        public bool IsReturning { get; private set; }
+        public bool ReturnFailed { get; private set; }
         public bool HasAttempt { get; private set; }
         public string Serial { get; private set; } = "";
+        public string ReturnComponent { get; private set; } = "";
         public string DisplayMessage { get; private set; } = "用 USB 连接 Quest Pro，并在头显中允许调试。";
 
         private IQuestSystemEyeCalibrationAdb m_Backend;
@@ -69,8 +72,10 @@ namespace GameMain
             m_AbsentChecks = 0;
             m_LaunchAccepted = false;
             Serial = "";
+            ReturnComponent = "";
+            IsReturning = ReturnFailed = false;
             IsStarting = true;
-            DisplayMessage = "正在连接 Quest Pro 并打开系统眼动校准…";
+            DisplayMessage = "正在记录 Quest 实验应用并打开系统眼动校准…";
             LaunchAsync(owner, m_Cancellation.Token);
             return true;
 #else
@@ -86,13 +91,18 @@ namespace GameMain
                 if (this == null || !ReferenceEquals(owner, m_Owner)) return;
                 IsStarting = false;
                 Serial = result.Serial ?? "";
+                ReturnComponent = result.ReturnComponent ?? "";
                 m_LaunchAccepted = result.Success;
                 DisplayMessage = result.Success
-                    ? "已打开系统眼动校准。请保持佩戴，按头显提示完成；退出校准界面后恢复采集操作。"
+                    ? "已打开系统眼动校准。请按头显提示完成并退出，随后将自动返回刚才的实验应用。"
                     : result.Message;
                 // A timed-out launch can still have reached Android. Keep the guard
                 // until the selected device confirms that the activity is absent.
-                if (Serial.Length == 0) { Release(owner); return; }
+                if (Serial.Length == 0 || (!result.Success && ReturnComponent.Length == 0))
+                {
+                    Release(owner);
+                    return;
+                }
                 IsWaitingForExit = true;
                 m_NextQuery = Time.unscaledTime + 2f;
             }
@@ -117,7 +127,18 @@ namespace GameMain
 #endif
         }
 
-        public void CheckAgain() { m_NextQuery = 0f; }
+        public void CheckAgain()
+        {
+            if (ReturnFailed && !m_QueryPending && m_Owner != null)
+            {
+                // Recheck calibration visibility before every explicit retry.
+                ReturnFailed = false;
+                IsWaitingForExit = true;
+                m_AbsentChecks = 0;
+                DisplayMessage = "正在重新检查头显，准备返回实验应用…";
+            }
+            m_NextQuery = 0f;
+        }
 
         private async void QueryAsync(object owner, CancellationToken token)
         {
@@ -136,15 +157,35 @@ namespace GameMain
                 if (result.IsVisible)
                 {
                     m_AbsentChecks = 0;
-                    DisplayMessage = "系统校准界面仍在头显中。请按提示完成并退出；校准成功以头显提示为准。";
+                    DisplayMessage = "请在头显内完成并退出系统校准，随后自动返回实验应用；校准结果以头显提示为准。";
                     return;
                 }
                 // Require two separate observations; a transitional frame must not
                 // unlock Recording before the calibration panel appears.
                 if (++m_AbsentChecks < 2) return;
-                DisplayMessage = m_LaunchAccepted
-                    ? "校准界面已退出。请确认头显显示的结果，回到 Quest 采集应用后继续实验。"
-                    : "未检测到校准界面；上次启动未确认成功。请检查连接后重试。";
+                if (ReturnComponent.Length == 0)
+                {
+                    DisplayMessage = "校准界面已退出，但未记录返回目标。请手动回到 Quest 实验应用。";
+                    Release(owner);
+                    return;
+                }
+                IsWaitingForExit = false;
+                IsReturning = true;
+                DisplayMessage = "系统校准界面已退出，正在返回原实验应用…";
+                QuestSystemEyeCalibrationResult restored = await m_Backend.RestoreExperimentAsync(Serial, ReturnComponent, token);
+                if (this == null || !ReferenceEquals(owner, m_Owner)) return;
+                IsReturning = false;
+                if (!restored.Success)
+                {
+                    ReturnFailed = true;
+                    DisplayMessage = "尚未返回实验应用：" + restored.Message + " 处理后点击“重试返回”。";
+                    return;
+                }
+                DisplayMessage = string.IsNullOrEmpty(restored.Message)
+                    ? "已返回校准前的实验应用。" : restored.Message;
+                DisplayMessage += m_LaunchAccepted
+                    ? " 待采集连接恢复后继续实验；校准结果以头显提示为准。"
+                    : " 本轮校准启动未确认成功，请检查头显后重试。";
                 Release(owner);
             }
             catch (OperationCanceledException) { }
@@ -153,7 +194,13 @@ namespace GameMain
                 if (this != null && ReferenceEquals(owner, m_Owner))
                 {
                     m_AbsentChecks = 0;
-                    DisplayMessage = "校准状态待确认：" + exception.Message;
+                    if (IsReturning)
+                    {
+                        IsReturning = false;
+                        ReturnFailed = true;
+                        DisplayMessage = "返回实验应用失败：" + exception.Message + " 请点击“重试返回”。";
+                    }
+                    else DisplayMessage = "校准状态待确认：" + exception.Message;
                     m_NextQuery = Time.unscaledTime + 5f;
                 }
             }
@@ -168,7 +215,7 @@ namespace GameMain
             if (!ReferenceEquals(owner, m_Owner)) return;
             QuestSystemEyeCalibrationGate.Release(owner);
             m_Owner = null;
-            IsStarting = IsWaitingForExit = false;
+            IsStarting = IsWaitingForExit = IsReturning = ReturnFailed = false;
             m_Cancellation?.Dispose();
             m_Cancellation = null;
         }

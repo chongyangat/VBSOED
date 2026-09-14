@@ -13,7 +13,7 @@ namespace GameLogic
         private GameObject m_Root, m_Details;
         private RectTransform m_Rect;
         private TMP_FontAsset m_Font;
-        private TextMeshProUGUI m_Label, m_Status;
+        private TextMeshProUGUI m_Label, m_Status, m_CheckLabel;
         private Button m_Start, m_Check;
         private Func<string> m_BlockingReason;
         private ManagerEyeMotionCalibrationPanel m_Head;
@@ -62,7 +62,9 @@ namespace GameLogic
             m_Validation?.Collapse();
             m_Vision?.Collapse();
             m_ShowDetails = true;
-            m_LocalMessage = "请先在头显内完成并退出系统眼动校准，再开始采集任务。";
+            // The persistent manager owns the wait/return message. Do not leave a
+            // local blocked message that would hide its eventual completion.
+            m_LocalMessage = "";
             Refresh();
 #endif
         }
@@ -100,15 +102,19 @@ namespace GameLogic
             if (covered) return;
             QuestSystemEyeCalibrationManager manager = QuestSystemEyeCalibrationManager.Instance;
             bool busy = QuestSystemEyeCalibrationGate.IsBusy;
+            if (busy) m_LocalMessage = "";
             string reason = m_BlockingReason != null ? m_BlockingReason() : null;
             m_Start.interactable = !busy && string.IsNullOrEmpty(reason);
-            m_Label.text = busy ? "系统眼动校准 · 进行中" : "系统眼动校准";
+            m_Label.text = manager != null && manager.IsReturning ? "系统眼动校准 · 返回实验中"
+                : manager != null && manager.ReturnFailed ? "系统眼动校准 · 等待返回"
+                : busy ? "系统眼动校准 · 进行中" : "系统眼动校准";
             bool details = m_ShowDetails || busy || !string.IsNullOrEmpty(reason);
             m_Details.SetActive(details);
             m_Status.text = !string.IsNullOrEmpty(reason) && !busy ? reason :
                 !string.IsNullOrEmpty(m_LocalMessage) && !busy ? m_LocalMessage :
                 manager != null ? manager.DisplayMessage : "连接 Quest Pro 并允许 USB 调试；保持佩戴后点击开始。";
-            m_Check.gameObject.SetActive(manager != null && manager.IsWaitingForExit);
+            m_Check.gameObject.SetActive(manager != null && (manager.IsWaitingForExit || manager.ReturnFailed));
+            m_CheckLabel.text = manager != null && manager.ReturnFailed ? "重试返回" : "检查状态";
             RectTransform parent = transform as RectTransform;
             float width = parent != null && parent.rect.width > 0f ? parent.rect.width : 1920f;
             float height = parent != null && parent.rect.height > 0f ? parent.rect.height : 1080f;
@@ -141,6 +147,7 @@ namespace GameLogic
             m_Status.overflowMode = TextOverflowModes.Ellipsis;
             m_Check = MakeButton(m_Details.transform, "CheckStatus", "检查状态", new Vector2(258f, 6f),
                 new Vector2(148f, 30f), () => QuestSystemEyeCalibrationManager.Instance?.CheckAgain());
+            m_CheckLabel = m_Check.GetComponentInChildren<TextMeshProUGUI>();
         }
 
         private Button MakeButton(Transform parent, string name, string text, Vector2 position, Vector2 size, Action action)

@@ -11,6 +11,7 @@ internal static class Program
 {
     private static int assertions;
     private static string Executable => Environment.ProcessPath;
+    private const string ExperimentComponent = "com.AovisVision.VisualBehaviorSimulationOfEyeDisease.User.Experimental/com.unity3d.player.UnityPlayerActivity";
     private static readonly string[] LaunchArguments =
     {
         "-s", "PRO123", "shell", "am", "start", "-W", "-n",
@@ -34,6 +35,42 @@ internal static class Program
             Console.WriteLine("Success=" + result.Success + " Serial=" + result.Serial);
             Console.WriteLine(result.Message);
             return result.Success ? 0 : 1;
+        }
+        if (args.Length == 2 && args[0] == "--roundtrip")
+        {
+            var backend = new QuestSystemEyeCalibrationAdb(Array.Empty<string>(), args[1]);
+            var started = await backend.StartAsync();
+            Console.WriteLine("Started=" + started.Success + " Serial=" + started.Serial + " ReturnComponent=" + started.ReturnComponent);
+            Console.WriteLine(started.Message);
+            if (!started.Success) return 1;
+            using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(180)))
+            {
+                try
+                {
+                    bool observedVisible = false;
+                    int absentCount = 0;
+                    while (true)
+                    {
+                        var visibility = await backend.QueryVisibilityAsync(started.Serial, deadline.Token);
+                        Console.WriteLine("Calibration query success=" + visibility.Success + " visible=" + visibility.IsVisible);
+                        if (visibility.Success && visibility.IsVisible) observedVisible = true;
+                        absentCount = visibility.Success && !visibility.IsVisible && observedVisible ? absentCount + 1 : 0;
+                        if (absentCount >= 2)
+                        {
+                            var restored = await backend.RestoreExperimentAsync(started.Serial, started.ReturnComponent, deadline.Token);
+                            Console.WriteLine("Restored=" + restored.Success + " ReturnComponent=" + restored.ReturnComponent);
+                            Console.WriteLine(restored.Message);
+                            return restored.Success ? 0 : 1;
+                        }
+                        await Task.Delay(2000, deadline.Token);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    Console.Error.WriteLine("Roundtrip observation timed out; no command was sent to close calibration or force-stop an app.");
+                    return 1;
+                }
+            }
         }
         if (args.Length > 0 && args[0] == "--child-sleep")
         {
@@ -61,6 +98,7 @@ internal static class Program
         {
             await DeviceAndLaunchChecks();
             await QueryChecks();
+            await ForegroundAndRestoreChecks();
             await ProcessChecks();
             await DiscoveryChecks();
             Console.WriteLine("PASS: " + assertions + " Quest system eye calibration backend assertions.");
@@ -78,9 +116,11 @@ internal static class Program
         var happy = new FakeRunner();
         happy.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device product:seacliff model:Quest_Pro\n"));
         happy.Add(Model("PRO123"), Ok("Quest Pro\n"));
+        happy.Add(DumpArguments(), Ok(ExperimentForeground()));
         happy.Add(LaunchArguments, Ok("Starting: Intent { cmp=com.oculus.guidebook/.CalibrationNuxActivity }\nStatus: ok\nComplete\n"));
         QuestSystemEyeCalibrationResult started = await Backend(happy).StartAsync();
         Check(started.Success && started.Serial == "PRO123", "single authorized Quest Pro launches");
+        Check(started.ReturnComponent == ExperimentComponent, "captures exact foreground experiment before calibration");
         Check(started.Message.Contains("不代表"), "launch success never claims calibration completion");
         happy.Complete();
 
@@ -108,6 +148,7 @@ internal static class Program
         mixed.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nQUEST3 device\nPRO123 device\n"));
         mixed.Add(Model("QUEST3"), Ok("Quest 3\n"));
         mixed.Add(Model("PRO123"), Ok("Meta Quest Pro\n"));
+        mixed.Add(DumpArguments(), Ok(ExperimentForeground()));
         mixed.Add(LaunchArguments, Ok("Status: ok\n"));
         Check((await Backend(mixed).StartAsync()).Serial == "PRO123", "unique Quest Pro selected by verified model among other authorized devices");
         mixed.Complete();
@@ -124,9 +165,11 @@ internal static class Program
             var failing = new FakeRunner();
             failing.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device\n"));
             failing.Add(Model("PRO123"), Ok("Quest Pro\n"));
+            failing.Add(DumpArguments(), Ok(ExperimentForeground()));
             failing.Add(LaunchArguments, badLaunch);
             QuestSystemEyeCalibrationResult failure = await Backend(failing).StartAsync();
             Check(!failure.Success && failure.Serial == "PRO123", "failed launch retains serial for read-only recovery query");
+            Check(failure.ReturnComponent == ExperimentComponent, "failed launch retains the captured return component");
             failing.Complete();
         }
         var canceled = new CancellationTokenSource();
@@ -192,6 +235,180 @@ internal static class Program
             Check(!ProcessIsAlive(pid), "cancellation kills owned subprocess without kill-server");
         }
         finally { if (File.Exists(pidFile)) File.Delete(pidFile); }
+    }
+
+    private static async Task ForegroundAndRestoreChecks()
+    {
+        var target = QuestSystemEyeCalibrationAdb.FindForegroundExperiment(ExperimentForeground());
+        Check(target.Component == ExperimentComponent, "identifies foreground experiment from its own Activity record");
+        string fourVersions = Snapshot(
+            Record("com.AovisVision.VisualBehaviorSimulationOfEyeDisease.User.Old1/com.unity3d.player.UnityPlayerActivity", "STOPPED", "false", "old1", 11),
+            Record(ExperimentComponent, "RESUMED", "true"),
+            Record("com.AovisVision.VisualBehaviorSimulationOfEyeDisease.User.Old2/com.unity3d.player.UnityPlayerActivity", "STOPPED", "false", "old2", 12),
+            Record("com.AovisVision.VisualBehaviorSimulationOfEyeDisease.User.Old3/com.unity3d.player.UnityPlayerActivity", "STOPPED", "false", "old3", 13));
+        Check(QuestSystemEyeCalibrationAdb.FindForegroundExperiment(fourVersions).Component == ExperimentComponent,
+            "four installed versions are selected by actual foreground only");
+        string relative = QuestSystemEyeCalibrationAdb.ExperimentPackagePrefix + "/.MainActivity";
+        Check(QuestSystemEyeCalibrationAdb.FindForegroundExperiment(Snapshot(Record(relative, "RESUMED", "true"))).Component ==
+            QuestSystemEyeCalibrationAdb.ExperimentPackagePrefix + "/" + QuestSystemEyeCalibrationAdb.ExperimentPackagePrefix + ".MainActivity",
+            "normalizes relative Activity class and accepts exact package prefix boundary");
+
+        foreach (string invalidCapture in new[]
+        {
+            HomeForeground(),
+            Snapshot(Record(ExperimentComponent, "PAUSED", "true")),
+            Snapshot(Record(ExperimentComponent, "RESUMED", "false")),
+            Snapshot(Record(QuestSystemEyeCalibrationAdb.ExperimentPackagePrefix + "Fake/.MainActivity", "RESUMED", "true")),
+            Snapshot(Record(ExperimentComponent, "RESUMED", "true"), Record(QuestSystemEyeCalibrationAdb.ExperimentPackagePrefix + ".Other/.MainActivity", "RESUMED", "true", "other", 2)),
+            Snapshot(Record(ExperimentComponent, "RESUMED", "true"), Record("com.example.other/.MainActivity", "RESUMED", "true", "other", 2)),
+            Snapshot(Record(ExperimentComponent, "RESUMED", "true").Replace("app=ProcessRecord{exp1 1234:experiment/u0a100}", "app=null")),
+            "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n  mResumedActivity: ActivityRecord{exp1 u0 " + ExperimentComponent + " t1}\n",
+            "unrecognized snapshot"
+        })
+        {
+            var fake = new FakeRunner();
+            fake.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device\n"));
+            fake.Add(Model("PRO123"), Ok("Quest Pro\n"));
+            fake.Add(DumpArguments(), Ok(invalidCapture));
+            var failure = await Backend(fake).StartAsync();
+            Check(!failure.Success && failure.ReturnComponent == null, "unsafe/ambiguous/background experiment refuses calibration before am start");
+            fake.Complete();
+        }
+
+        var success = new FakeRunner();
+        var successBackend = await StartedBackend(success);
+        success.Add(DumpArguments(), Ok(HomeForeground()));
+        success.Add(RestoreArguments(), Ok("Status: ok\n"));
+        success.Add(DumpArguments(), Ok(HomeForeground()));
+        success.Add(DumpArguments(), Ok(ExperimentForeground()));
+        var restored = await successBackend.RestoreExperimentAsync("PRO123", ExperimentComponent);
+        Check(restored.Success && restored.ReturnComponent == ExperimentComponent, "restore only succeeds after captured component is resumed and visible");
+        success.Complete();
+
+        var transition = new FakeRunner();
+        var transitionBackend = await StartedBackend(transition);
+        transition.Add(DumpArguments(), Ok(HomeForeground()));
+        transition.Add(RestoreArguments(), Ok("Status: ok\n"));
+        transition.Add(DumpArguments(), Ok(HomeForeground().Replace("state=RESUMED", "state=STOPPED").Replace("mVisible=true", "mVisible=false")));
+        transition.Add(DumpArguments(), Ok(ExperimentForeground()));
+        Check((await transitionBackend.RestoreExperimentAsync("PRO123", ExperimentComponent)).Success,
+            "post-launch known Activity transition continues polling without another start command");
+        transition.Complete();
+
+        var switchedDuringRestore = new FakeRunner();
+        var switchedBackend = await StartedBackend(switchedDuringRestore);
+        switchedDuringRestore.Add(DumpArguments(), Ok(HomeForeground()));
+        switchedDuringRestore.Add(RestoreArguments(), Ok("Status: ok\n"));
+        switchedDuringRestore.Add(DumpArguments(), Ok(HomeForeground() + Record("com.example.other/.MainActivity", "RESUMED", "true", "other", 3)));
+        Check(!(await switchedBackend.RestoreExperimentAsync("PRO123", ExperimentComponent)).Success,
+            "post-launch unexpected foreground app fails immediately without stealing it back");
+        switchedDuringRestore.Complete();
+
+        var lostDuringRestore = new FakeRunner();
+        var lostBackend = await StartedBackend(lostDuringRestore);
+        lostDuringRestore.Add(DumpArguments(), Ok(HomeForeground()));
+        lostDuringRestore.Add(RestoreArguments(), Ok("Status: ok\n"));
+        lostDuringRestore.Add(DumpArguments(), Ok(Snapshot(Record("com.oculus.shellenv/.ShellEnvActivity", "RESUMED", "true", "shell", 2))));
+        Check(!(await lostBackend.RestoreExperimentAsync("PRO123", ExperimentComponent)).Success,
+            "post-launch disappearance of original Activity fails immediately");
+        lostDuringRestore.Complete();
+
+        var already = new FakeRunner();
+        var alreadyBackend = await StartedBackend(already);
+        already.Add(DumpArguments(), Ok(ExperimentForeground()));
+        Check((await alreadyBackend.RestoreExperimentAsync("PRO123", ExperimentComponent)).Success, "already foreground is idempotent and issues no start command");
+        already.Complete();
+
+        var manual = new FakeRunner();
+        var manualBackend = await StartedBackend(manual);
+        manual.Add(DumpArguments(), Ok(Snapshot(Record(ExperimentComponent, "RESUMED", "true", "rebuilt", 9))));
+        var manualResult = await manualBackend.RestoreExperimentAsync("PRO123", ExperimentComponent);
+        Check(manualResult.Success && manualResult.Message.Contains("重建"), "manual reopening of same component permits release with rebuilt-state notice and no command");
+        manual.Complete();
+
+        foreach (string blockedSnapshot in new[]
+        {
+            HomeForeground() + Record("com.oculus.guidebook/.CalibrationNuxActivity", "RESUMED", "true", "calib", 10),
+            HomeForeground() + Record("com.oculus.guidebook/.CalibrationNuxActivity", "PAUSED", null, "calib", 10),
+            HomeForeground() + Record("com.example.other/.MainActivity", "RESUMED", "true", "other", 20),
+            HomeForeground() + Record("com.oculus.store/.StoreActivity", "RESUMED", "true", "store", 20),
+            HomeForeground() + Record("com.example.other/.MainActivity", "INITIALIZING", null, "other", 20),
+            Snapshot(Record("com.oculus.shellenv/.ShellEnvActivity", "RESUMED", "true", "shell", 2)),
+            HomeForeground().Replace("ActivityRecord{exp1", "ActivityRecord{rebuilt"),
+            HomeForeground().Replace("app=ProcessRecord{exp1 1234:experiment/u0a100}", "app=null"),
+            HomeForeground().Replace("state=RESUMED", "state=STOPPED").Replace("mVisible=true", "mVisible=false"),
+            "invalid snapshot"
+        })
+        {
+            var blocked = new FakeRunner();
+            var blockedBackend = await StartedBackend(blocked);
+            blocked.Add(DumpArguments(), Ok(blockedSnapshot));
+            var result = await blockedBackend.RestoreExperimentAsync("PRO123", ExperimentComponent);
+            Check(!result.Success && result.ReturnComponent == ExperimentComponent, "unsafe restore state keeps recovery pending and issues no start command");
+            blocked.Complete();
+        }
+
+        foreach (var commandFailure in new[]
+        {
+            Ok("Error: Activity could not be started\n"),
+            Ok("Status: timeout\n"),
+            new QuestSystemEyeCalibrationAdb.AdbProcessResult { TimedOut = true }
+        })
+        {
+            var failed = new FakeRunner();
+            var failedBackend = await StartedBackend(failed);
+            failed.Add(DumpArguments(), Ok(HomeForeground()));
+            failed.Add(RestoreArguments(), commandFailure);
+            Check(!(await failedBackend.RestoreExperimentAsync("PRO123", ExperimentComponent)).Success, "failed restore command never claims success");
+            failed.Complete();
+        }
+
+        var noForeground = new FakeRunner();
+        var noForegroundBackend = await StartedBackend(noForeground);
+        noForeground.Add(DumpArguments(), Ok(HomeForeground()));
+        noForeground.Add(RestoreArguments(), Ok("Status: ok\n"));
+        for (int i = 0; i < 5; i++) noForeground.Add(DumpArguments(), Ok(HomeForeground()));
+        Check(!(await noForegroundBackend.RestoreExperimentAsync("PRO123", ExperimentComponent)).Success,
+            "Status ok without actual foreground does not succeed or automatically reissue start");
+        noForeground.Complete();
+
+        var invalidArguments = new FakeRunner();
+        var argumentBackend = await StartedBackend(invalidArguments);
+        Check(!(await argumentBackend.RestoreExperimentAsync("OTHER123", ExperimentComponent)).Success, "different serial cannot receive restore");
+        Check(!(await argumentBackend.RestoreExperimentAsync("PRO123", QuestSystemEyeCalibrationAdb.ExperimentPackagePrefix + ".Other/.MainActivity")).Success,
+            "different installed experiment version cannot receive restore");
+        Check(!(await argumentBackend.RestoreExperimentAsync("PRO123", "bad;component")).Success, "invalid component rejected before process");
+        invalidArguments.Complete();
+        var noCapture = new FakeRunner();
+        Check(!(await Backend(noCapture).RestoreExperimentAsync("PRO123", ExperimentComponent)).Success, "new backend cannot restore an uncaptured target");
+        noCapture.Complete();
+    }
+
+    private static async Task<QuestSystemEyeCalibrationAdb> StartedBackend(FakeRunner fake)
+    {
+        fake.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device\n"));
+        fake.Add(Model("PRO123"), Ok("Quest Pro\n"));
+        fake.Add(DumpArguments(), Ok(ExperimentForeground()));
+        fake.Add(LaunchArguments, Ok("Status: ok\n"));
+        var backend = Backend(fake);
+        Check((await backend.StartAsync()).Success, "fixture captures the original experiment and starts calibration");
+        return backend;
+    }
+
+    private static string[] DumpArguments() => new[] { "-s", "PRO123", "shell", "dumpsys", "activity", "activities" };
+    private static string[] RestoreArguments() => new[] { "-s", "PRO123", "shell", "am", "start", "-W",
+        "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", ExperimentComponent, "-f", "0x10000000" };
+    private static string ExperimentForeground() => Snapshot(Record(ExperimentComponent, "RESUMED", "true"));
+    private static string HomeForeground() => Snapshot(Record(ExperimentComponent, "STOPPED", "false"),
+        Record("com.oculus.shellenv/.ShellEnvActivity", "RESUMED", "true", "shell", 2));
+    private static string Snapshot(params string[] records) => "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n" + string.Join("", records);
+    private static string Record(string component, string state, string visible, string recordId = "exp1", int taskId = 1)
+    {
+        return "      * Hist  #0: ActivityRecord{" + recordId + " u0 " + component + " t" + taskId + "}\n" +
+            "        app=ProcessRecord{" + recordId + " 1234:experiment/u0a100}\n" +
+            "        rootOfTask=true task=Task{abc visible=true}\n" +
+            "        state=" + state + " finishing=false\n" +
+            (visible == null ? "" : "        mVisible=" + visible + "\n");
     }
 
     private static async Task DiscoveryChecks()
@@ -274,18 +491,25 @@ internal static class Program
     {
         private readonly Queue<Tuple<string[], QuestSystemEyeCalibrationAdb.AdbProcessResult>> expected =
             new Queue<Tuple<string[], QuestSystemEyeCalibrationAdb.AdbProcessResult>>();
+        private string mismatch;
         internal string ExpectedExecutable;
         internal void Add(string[] args, QuestSystemEyeCalibrationAdb.AdbProcessResult result) =>
             expected.Enqueue(Tuple.Create(args, result));
         internal Task<QuestSystemEyeCalibrationAdb.AdbProcessResult> Run(string executable, string[] args, int timeout, CancellationToken token)
         {
+            if (expected.Count == 0) mismatch = "unexpected command: " + string.Join(" ", args);
             Check(expected.Count > 0, "unexpected command: " + string.Join(" ", args));
             var next = expected.Dequeue();
+            if (!next.Item1.SequenceEqual(args)) mismatch = "incorrect arguments: " + string.Join(" ", args);
             Check(next.Item1.SequenceEqual(args), "exact command arguments: " + string.Join(" ", args));
             if (ExpectedExecutable != null) Check(executable == ExpectedExecutable, "resolved executable path");
             token.ThrowIfCancellationRequested();
             return Task.FromResult(next.Item2);
         }
-        internal void Complete() => Check(expected.Count == 0, "all expected ADB calls consumed");
+        internal void Complete()
+        {
+            Check(mismatch == null, mismatch ?? "no unexpected ADB calls");
+            Check(expected.Count == 0, "all expected ADB calls consumed");
+        }
     }
 }

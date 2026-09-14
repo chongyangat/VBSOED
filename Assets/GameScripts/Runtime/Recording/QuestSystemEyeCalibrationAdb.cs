@@ -14,6 +14,7 @@ namespace GameMain
     {
         Task<QuestSystemEyeCalibrationResult> StartAsync(CancellationToken cancellationToken);
         Task<QuestSystemEyeCalibrationVisibilityResult> QueryVisibilityAsync(string serial, CancellationToken cancellationToken);
+        Task<QuestSystemEyeCalibrationResult> RestoreExperimentAsync(string serial, string returnComponent, CancellationToken cancellationToken);
     }
 
     public sealed class QuestSystemEyeCalibrationResult
@@ -21,6 +22,8 @@ namespace GameMain
         public bool Success { get; set; }
         public string Message { get; set; }
         public string Serial { get; set; }
+        // Captured before calibration, never guessed from the list of installed packages.
+        public string ReturnComponent { get; set; }
     }
 
     public sealed class QuestSystemEyeCalibrationVisibilityResult
@@ -39,11 +42,14 @@ namespace GameMain
     public sealed class QuestSystemEyeCalibrationAdb : IQuestSystemEyeCalibrationAdb
     {
         internal const string CalibrationComponent = "com.oculus.guidebook/.CalibrationNuxActivity";
+        internal const string ExperimentPackagePrefix = "com.AovisVision.VisualBehaviorSimulationOfEyeDisease.User";
         private readonly string[] searchRoots;
         private readonly string explicitAdbPath;
         private readonly int processTimeoutMilliseconds;
         private readonly Func<string, string[], int, CancellationToken, Task<AdbProcessResult>> run;
         private string resolvedAdbPath;
+        private readonly object captureGate = new object();
+        private CapturedExperiment capturedExperiment;
 
         public QuestSystemEyeCalibrationAdb(IEnumerable<string> searchRoots,
             string explicitAdbPath = null, int processTimeoutMilliseconds = 15000)
@@ -66,6 +72,7 @@ namespace GameMain
         public async Task<QuestSystemEyeCalibrationResult> StartAsync(CancellationToken cancellationToken = default)
         {
             string serial = null;
+            string returnComponent = null;
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -100,6 +107,11 @@ namespace GameMain
                     throw new InvalidOperationException("检测到多个 Quest Pro：" + string.Join("、", questPros) + "。请只保留目标 Quest Pro 的一个 ADB 连接后重试。");
 
                 serial = questPros[0];
+                string beforeCalibration = await ReadActivitiesAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+                ActivitySnapshot experiment = FindForegroundExperiment(beforeCalibration);
+                returnComponent = experiment.Component;
+                lock (captureGate)
+                    capturedExperiment = new CapturedExperiment { Serial = serial, Activity = experiment };
                 AdbProcessResult launch = await run(adb, new[] { "-s", serial, "shell", "am", "start", "-W", "-n",
                     CalibrationComponent, "--es", "uri", "/calibration_nux/EYE" }, processTimeoutMilliseconds, cancellationToken).ConfigureAwait(false);
                 RequireCommandSuccess(launch, "启动系统眼动校准");
@@ -107,15 +119,220 @@ namespace GameMain
                     throw new InvalidOperationException("ADB 未确认校准页面启动：" + Diagnostic(launch));
                 return new QuestSystemEyeCalibrationResult
                 {
-                    Success = true, Serial = serial,
+                    Success = true, Serial = serial, ReturnComponent = returnComponent,
                     Message = "已在 Quest Pro 启动系统眼动校准，请受试者按头显提示完成。启动成功不代表校准已完成。"
                 };
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception error)
             {
-                return new QuestSystemEyeCalibrationResult { Success = false, Serial = serial, Message = error.Message };
+                return new QuestSystemEyeCalibrationResult { Success = false, Serial = serial, ReturnComponent = returnComponent, Message = error.Message };
             }
+        }
+
+        public async Task<QuestSystemEyeCalibrationResult> RestoreExperimentAsync(string serial, string returnComponent,
+            CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                ValidateSerial(serial);
+                string component = NormalizeComponent(returnComponent);
+                if (!IsExperimentComponent(component))
+                    throw new InvalidOperationException("返回目标不是受支持的 VBSOED 实验应用，未发送启动命令。");
+                CapturedExperiment capture;
+                lock (captureGate) capture = capturedExperiment;
+                if (capture == null || capture.Serial != serial || capture.Activity.Component != component)
+                    throw new InvalidOperationException("返回目标与本次校准前捕获的头显及实验应用不一致，未发送启动命令。");
+
+                string adb = ResolveAdbPath();
+                string beforeRestore = await ReadActivitiesAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+                bool originalInstance;
+                if (CheckRestoreState(beforeRestore, capture, false, out originalInstance))
+                    return Restored(serial, component, !originalInstance);
+
+                // The project's UnityPlayerActivity uses singleTask. NEW_TASK returns to its
+                // existing task. Never RESET_TASK_IF_NEEDED, CLEAR_TOP, CLEAR_TASK or -S.
+                AdbProcessResult launch = await run(adb, new[] { "-s", serial, "shell", "am", "start", "-W",
+                    "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+                    "-n", component, "-f", "0x10000000" }, processTimeoutMilliseconds, cancellationToken).ConfigureAwait(false);
+                RequireCommandSuccess(launch, "返回实验应用");
+                if (!Regex.IsMatch(launch.StandardOutput, @"(?im)^\s*Status:\s*ok\s*$"))
+                    throw new InvalidOperationException("ADB 未确认返回实验应用：" + Diagnostic(launch));
+
+                // A successful intent delivery is not proof the experiment became visible.
+                // Poll the same instance; never retry start automatically inside this method.
+                for (int attempt = 0; attempt < 5; attempt++)
+                {
+                    if (attempt > 0) await Task.Delay(400, cancellationToken).ConfigureAwait(false);
+                    string afterRestore = await ReadActivitiesAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+                    if (CheckRestoreState(afterRestore, capture, true, out originalInstance)) return Restored(serial, component, !originalInstance);
+                }
+                throw new InvalidOperationException("已发送返回请求，但尚未确认原实验页面回到前台。请保持头显唤醒后重试返回。");
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception error)
+            {
+                return new QuestSystemEyeCalibrationResult
+                {
+                    Success = false, Serial = serial, ReturnComponent = returnComponent, Message = error.Message
+                };
+            }
+        }
+
+        private async Task<string> ReadActivitiesAsync(string adb, string serial, CancellationToken cancellationToken)
+        {
+            AdbProcessResult snapshot = await run(adb, new[] { "-s", serial, "shell", "dumpsys", "activity", "activities" },
+                processTimeoutMilliseconds, cancellationToken).ConfigureAwait(false);
+            RequireCommandSuccess(snapshot, "读取头显前台应用");
+            return snapshot.StandardOutput;
+        }
+
+        private static QuestSystemEyeCalibrationResult Restored(string serial, string component, bool recreated)
+        {
+            return new QuestSystemEyeCalibrationResult
+            {
+                Success = true, Serial = serial, ReturnComponent = component,
+                Message = recreated
+                    ? "已确认所选实验应用在头显前台，但原 Activity 已重建，请检查实验状态。"
+                    : "已确认校准前的实验应用回到头显前台。校准是否成功仍以头显提示为准。"
+            };
+        }
+
+        internal static ActivitySnapshot FindForegroundExperiment(string text)
+        {
+            List<ActivitySnapshot> activities = ReadActivityRecords(text);
+            List<ActivitySnapshot> candidates = activities.Where(a => IsExperimentComponent(a.Component) && a.IsResumedVisible).ToList();
+            if (candidates.Count != 1)
+                throw new InvalidOperationException("无法确定唯一的前台 VBSOED 实验应用。请先在 Quest Pro 中打开想返回的实验版本，再开始系统眼动校准。");
+            ActivitySnapshot target = candidates[0];
+            if (!target.HasProcess || target.TaskId <= 0 || target.Finishing)
+                throw new InvalidOperationException("前台实验 Activity 尚未就绪。请先打开并保持实验页面可见，再开始校准。");
+            EnsureOnlySafeForeground(activities, target.Component);
+            return target;
+        }
+
+        // Returns true only when the selected component is resumed and visible. The out
+        // parameter distinguishes the captured instance from one the user has reopened.
+        // Returns false for a safe system home/shell from which it may be brought forward.
+        private static bool CheckRestoreState(string text, CapturedExperiment capture, bool allowTransition, out bool originalInstance)
+        {
+            originalInstance = false;
+            QuestSystemEyeCalibrationVisibilityResult calibration = ParseVisibility(text);
+            if (!calibration.Success || calibration.IsVisible)
+                throw new InvalidOperationException("系统眼动校准页面仍显示或状态未知，尚不能返回实验应用。");
+            List<ActivitySnapshot> activities = ReadActivityRecords(text);
+            EnsureOnlySafeForeground(activities, capture.Activity.Component, allowTransition);
+            List<ActivitySnapshot> foregroundTargets = activities.Where(a => a.Component == capture.Activity.Component && a.IsResumedVisible).ToList();
+            if (foregroundTargets.Count > 1)
+                throw new InvalidOperationException("所选实验应用存在多个前台 Activity 实例，尚不能确认返回状态。");
+            if (foregroundTargets.Count == 1 && foregroundTargets[0].HasProcess)
+            {
+                ActivitySnapshot foreground = foregroundTargets[0];
+                originalInstance = foreground.RecordId == capture.Activity.RecordId && foreground.TaskId == capture.Activity.TaskId;
+                return true;
+            }
+            ActivitySnapshot target = activities.SingleOrDefault(a => a.Component == capture.Activity.Component &&
+                a.RecordId == capture.Activity.RecordId && a.TaskId == capture.Activity.TaskId);
+            if (target == null || !target.HasProcess || target.Finishing ||
+                target.State == "DESTROYED" || target.State == "DESTROYING")
+                throw new InvalidOperationException("校准前的实验 Activity 已结束或发生重建，为保护实验状态未重新启动应用。请在头显中重新打开实验。");
+            return false;
+        }
+
+        private static void EnsureOnlySafeForeground(List<ActivitySnapshot> activities, string targetComponent, bool allowTransition = false)
+        {
+            foreach (ActivitySnapshot activity in activities)
+            {
+                if (activity.Finishing || activity.State == "STOPPED" || activity.State == "DESTROYED" || activity.Visible == false) continue;
+                if (activity.Component == targetComponent || IsSystemHomeOrShell(activity.Component)) continue;
+                throw new InvalidOperationException("头显当前有其他应用或无法确认的页面在前台（" + activity.Component + "）。请先回到系统主页后重试；不会抢占该应用。");
+            }
+            if (!allowTransition && !activities.Any(a => a.IsResumedVisible && (a.Component == targetComponent || IsSystemHomeOrShell(a.Component))))
+                throw new InvalidOperationException("尚未确认头显已唤醒并显示系统主页或原实验页面。请保持头显唤醒后重试。");
+        }
+
+        private static bool IsSystemHomeOrShell(string component)
+        {
+            string package = component.Substring(0, component.IndexOf('/'));
+            return package == "com.oculus.vrshell" || package == "com.oculus.shellenv" || package == "com.oculus.home";
+        }
+
+        private static bool IsExperimentComponent(string component)
+        {
+            int slash = component.IndexOf('/');
+            if (slash < 0) return false;
+            string package = component.Substring(0, slash);
+            return package == ExperimentPackagePrefix || package.StartsWith(ExperimentPackagePrefix + ".", StringComparison.Ordinal);
+        }
+
+        private static string NormalizeComponent(string component)
+        {
+            Match match = Regex.Match(component ?? "", @"\A(?<package>[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+)/(?<activity>\.?[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)*)\z");
+            if (!match.Success) throw new InvalidOperationException("Android Activity component 无效，未发送启动命令。");
+            string package = match.Groups["package"].Value;
+            string activity = match.Groups["activity"].Value;
+            return package + "/" + (activity.StartsWith(".", StringComparison.Ordinal) ? package + activity : activity);
+        }
+
+        internal static List<ActivitySnapshot> ReadActivityRecords(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text) || !text.Contains("ACTIVITY MANAGER ACTIVITIES"))
+                throw new InvalidOperationException("无法识别头显 Activity 状态，未发送应用切换命令。");
+            var records = new List<ActivitySnapshot>();
+            string[] lines = text.Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (!IsActivityHeader(lines[i])) continue;
+                Match header = Regex.Match(lines[i], @"ActivityRecord\{(?<id>[A-Za-z0-9]+)\s+u\d+\s+(?<component>[^\s}]+)\s+t(?<task>-?\d+)\b");
+                if (!header.Success) throw new InvalidOperationException("无法识别头显 Activity 记录，未发送应用切换命令。");
+                int indentation = CountIndentation(lines[i]);
+                var block = new StringBuilder();
+                for (int j = i + 1; j < lines.Length; j++)
+                {
+                    if (lines[j].Trim().Length > 0 && CountIndentation(lines[j]) <= indentation) break;
+                    block.AppendLine(lines[j]);
+                }
+                string details = block.ToString();
+                Match state = Regex.Match(details, @"\bstate=([A-Z_]+)\b");
+                var record = new ActivitySnapshot
+                {
+                    Component = NormalizeComponent(header.Groups["component"].Value),
+                    RecordId = header.Groups["id"].Value,
+                    TaskId = int.Parse(header.Groups["task"].Value, System.Globalization.CultureInfo.InvariantCulture),
+                    State = state.Success ? state.Groups[1].Value : "",
+                    Finishing = Regex.IsMatch(details, @"\bfinishing=true\b"),
+                    HasProcess = Regex.IsMatch(details, @"\bapp=ProcessRecord\{")
+                };
+                bool visible = Regex.IsMatch(details, @"\b(?:mVisible|nowVisible)=true\b|(?m)^\s*visible=true\b");
+                bool invisible = Regex.IsMatch(details, @"\b(?:mVisible|nowVisible)=false\b|(?m)^\s*visible=false\b") && !visible;
+                if (record.Finishing || record.State == "STOPPED" || record.State == "DESTROYED") record.Visible = false;
+                else if (record.State == "INITIALIZING") record.Visible = null;
+                else if (visible) record.Visible = true;
+                else if (invisible) record.Visible = false;
+                else if (record.State == "RESUMED" || (Regex.IsMatch(details, @"\bhasVisible=true\b") &&
+                    (record.State == "PAUSED" || record.State == "PAUSING"))) record.Visible = true;
+                records.Add(record);
+            }
+            return records;
+        }
+
+        internal sealed class ActivitySnapshot
+        {
+            internal string Component;
+            internal string RecordId;
+            internal int TaskId;
+            internal string State;
+            internal bool? Visible;
+            internal bool Finishing;
+            internal bool HasProcess;
+            internal bool IsResumedVisible => State == "RESUMED" && Visible == true && !Finishing;
+        }
+
+        private sealed class CapturedExperiment
+        {
+            internal string Serial;
+            internal ActivitySnapshot Activity;
         }
 
         public async Task<QuestSystemEyeCalibrationVisibilityResult> QueryVisibilityAsync(string serial,
