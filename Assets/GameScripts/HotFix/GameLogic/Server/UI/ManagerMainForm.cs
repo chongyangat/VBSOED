@@ -33,6 +33,7 @@ namespace GameLogic
         private ManagerEyeMotionCalibrationPanel m_EyeMotionCalibrationPanel;
         private ManagerEyeTrackingValidationPanel m_EyeTrackingValidationPanel;
         private ManagerVisionSimulationPanel m_VisionSimulationPanel;
+        private ManagerQuestSystemEyeCalibrationPanel m_QuestSystemEyeCalibrationPanel;
 #endif
 
         private void OnReturnLastInSS()
@@ -244,6 +245,13 @@ namespace GameLogic
             if (isOn)
             {
 #if MANAGER_SERVER
+                if (QuestSystemEyeCalibrationGate.IsBusy)
+                {
+                    Log.Warning("Finish and exit Quest system eye calibration before starting Recording.");
+                    m_RecordToggle.SetIsOnWithoutNotify(false);
+                    m_QuestSystemEyeCalibrationPanel?.ShowBlocked();
+                    return;
+                }
                 if (m_HandStopPending || (m_HandRigidPoseWriter != null && m_HandRigidPoseWriter.IsRecording))
                 {
                     const string reason = "Previous Palm/Wrist recording is still closing. Wait before starting the next Recording.";
@@ -1261,6 +1269,24 @@ namespace GameLogic
 
         #region 生命周期
 
+#if MANAGER_SERVER
+        private string GetSystemEyeCalibrationBlockingReason()
+        {
+            if ((m_RecordToggle != null && m_RecordToggle.isOn) || m_HandStopPending ||
+                (m_HandRigidPoseWriter != null && m_HandRigidPoseWriter.IsRecording) ||
+                (m_QuestPoseRecorder != null && m_QuestPoseRecorder.IsRecording))
+                return "请先停止正式录制并等待文件保存，再进行系统眼动校准。";
+            if (EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning)
+                return "头动标定正在进行，请先完成或取消该任务。";
+            if (EyeTrackingValidationManager.Instance != null && EyeTrackingValidationManager.Instance.IsRunning)
+                return "13点眼动评估正在进行，请先完成或取消该任务。";
+            if (VisionSimulationManager.Instance != null &&
+                (VisionSimulationManager.Instance.IsActive || VisionSimulationManager.Instance.IsPending))
+                return "视觉模拟正在运行或等待确认，请先停止视觉模拟。";
+            return null;
+        }
+#endif
+
         protected override void OnOpen(object userData)
         {
             base.OnOpen(userData);
@@ -1309,6 +1335,16 @@ namespace GameLogic
             m_VisionSimulationPanel.Open(
                 m_RecordTime != null ? m_RecordTime.font : m_UserName.font,
                 ResolveCalibrationRecordingDirectory);
+            if (m_QuestSystemEyeCalibrationPanel == null)
+            {
+                m_QuestSystemEyeCalibrationPanel = GetComponent<ManagerQuestSystemEyeCalibrationPanel>();
+                if (m_QuestSystemEyeCalibrationPanel == null)
+                    m_QuestSystemEyeCalibrationPanel = gameObject.AddComponent<ManagerQuestSystemEyeCalibrationPanel>();
+            }
+            m_QuestSystemEyeCalibrationPanel.Open(
+                m_RecordTime != null ? m_RecordTime.font : m_UserName.font,
+                GetSystemEyeCalibrationBlockingReason, m_EyeMotionCalibrationPanel,
+                m_EyeTrackingValidationPanel, m_VisionSimulationPanel);
 #endif
             // 添加监听
             m_CollectButton.onClick.AddListener(OnEnterCollectMode);
@@ -1333,6 +1369,7 @@ namespace GameLogic
             m_EyeMotionCalibrationPanel?.Close();
             m_EyeTrackingValidationPanel?.Close();
             m_VisionSimulationPanel?.Close();
+            m_QuestSystemEyeCalibrationPanel?.Close();
             // Leaving this trial must not attach its unconsumed calibration to
             // a different participant/trial. Files already captured stay intact.
             SchemeSys.Instance.ClearPendingCalibrationDirectory();

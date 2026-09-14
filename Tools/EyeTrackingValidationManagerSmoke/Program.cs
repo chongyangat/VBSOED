@@ -20,6 +20,7 @@ internal static class Program
         Directory.CreateDirectory(ArtifactRoot);
         var results = new List<object>();
         var tests = new (string Name, Action Test)[] {
+            ("system calibration rejects new validation without disabling cancellation", SystemCalibrationExclusion),
             ("both tasks exclude each other using production managers", MutualExclusion),
             ("server, one ready Quest, clock and directory remain required", Readiness),
             ("full 39-trial sequence flushes samples and stores reproducible metadata", CompleteTask),
@@ -58,6 +59,33 @@ internal static class Program
         File.WriteAllText(Path.Combine(ArtifactRoot, "results.json"), JsonSerializer.Serialize(new { Passed = passed, Total = tests.Length, Tests = results, Sources=sources }, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine($"{passed}/{tests.Length} passed; artifacts: {ArtifactRoot}");
         return passed == tests.Length ? 0 : 1;
+    }
+
+    private static void SystemCalibrationExclusion()
+    {
+        using var h = new Harness();
+        object owner = new object();
+        try
+        {
+            Check(QuestSystemEyeCalibrationGate.TryAcquire(owner), "system calibration acquires gate");
+            Check(!h.Manager.Begin(h.Root), "new 13-point validation refused");
+            Check(!Directory.Exists(h.Root) && h.Quest.Sent.Count == 0 && !h.Manager.IsRunning,
+                "refusal creates no directory, sends no start and leaves validation idle");
+            Check(h.Manager.DisplayMessage.Contains("系统眼动校准"), "refusal identifies the blocking task");
+            QuestSystemEyeCalibrationGate.Release(owner);
+            h.Start(); h.Deliver(h.Sample(1, -1));
+            string output = h.Manager.OutputPath;
+            int sent = h.Quest.Sent.Count;
+            Check(QuestSystemEyeCalibrationGate.TryAcquire(owner), "simulate a gate acquired while validation exists");
+            Check(!h.Manager.Begin(Path.Combine(h.Root, "not-created")) && h.Manager.IsRunning &&
+                h.Manager.OutputPath == output && h.Quest.Sent.Count == sent,
+                "rejected new start does not cancel or move an existing validation");
+            h.Manager.Cancel();
+            Check(!h.Manager.IsRunning && !h.Quest.Sent.OfType<EyeTrackingValidationControl>().Last().Start,
+                "cancel remains usable while the system gate is occupied");
+            Check(File.ReadAllLines(output).Length == 2, "cancellation retains the pre-existing sample");
+        }
+        finally { QuestSystemEyeCalibrationGate.Release(owner); }
     }
 
     private static void MutualExclusion()

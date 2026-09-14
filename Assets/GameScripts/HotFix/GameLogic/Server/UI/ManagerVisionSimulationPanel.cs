@@ -15,6 +15,25 @@ namespace GameLogic
     /// <summary>Optional PC controls; parameters stay local until the operator explicitly applies them.</summary>
     public sealed class ManagerVisionSimulationPanel : MonoBehaviour
     {
+        public bool IsExpanded
+        {
+            get
+            {
+#if MANAGER_SERVER
+                return m_Open && m_Expanded;
+#else
+                return false;
+#endif
+            }
+        }
+
+        public void Collapse()
+        {
+#if MANAGER_SERVER
+            if (m_Window != null) Expand(false);
+#endif
+        }
+
 #if MANAGER_SERVER
         private GameObject m_Launcher, m_Window;
         private RectTransform m_WindowRect, m_LauncherRect;
@@ -226,6 +245,12 @@ namespace GameLogic
 
         private void Apply()
         {
+            if (QuestSystemEyeCalibrationGate.IsBusy)
+            {
+                m_Message = "请先完成并退出系统眼动校准。";
+                Refresh();
+                return;
+            }
             try
             {
                 if (!ReadProfile(out var profile)) { Refresh(); return; }
@@ -322,7 +347,8 @@ namespace GameLogic
             m_WindowRect.localScale = Vector3.one * Mathf.Min(1, Mathf.Max(.1f, (width - 40) / 1120), Mathf.Max(.1f, (height - 50) / 850));
             m_LauncherRect.localScale = Vector3.one * Mathf.Min(1, Mathf.Max(.1f, (width - 68) / 560));
             var manager = VisionSimulationManager.Instance;
-            bool blocked = (EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning) ||
+            bool blocked = QuestSystemEyeCalibrationGate.IsBusy ||
+                (EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning) ||
                 (EyeTrackingValidationManager.Instance != null && EyeTrackingValidationManager.Instance.IsRunning);
             m_Apply.interactable = !blocked && (manager == null || !manager.IsPending);
             m_Import.interactable = m_Export.interactable = !m_FileDialogOpen;

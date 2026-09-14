@@ -1,0 +1,4 @@
+bin/
+obj/
+!QuestSystemEyeCalibrationSmoke.csproj
+!BackendCompatibility.csproj

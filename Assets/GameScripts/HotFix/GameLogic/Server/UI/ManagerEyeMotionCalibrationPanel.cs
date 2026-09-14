@@ -116,9 +116,10 @@ namespace GameLogic
             bool recording = m_IsRecording != null && m_IsRecording();
             bool questReady = EyeMotionCalibrationManager.TryGetReadyQuest(out _, out string readinessProblem);
             bool validationRunning = EyeTrackingValidationManager.Instance != null && EyeTrackingValidationManager.Instance.IsRunning;
-            m_Start.interactable = !running && !validationRunning && questReady;
+            m_Start.interactable = !QuestSystemEyeCalibrationGate.IsBusy && !running && !validationRunning && questReady;
             m_Cancel.interactable = running;
-            string warning = validationRunning ? "13-point validation is running. Finish or cancel it before starting the head-motion task."
+            string warning = QuestSystemEyeCalibrationGate.IsBusy ? "请先完成并退出系统眼动校准。"
+                : validationRunning ? "13-point validation is running. Finish or cancel it before starting the head-motion task."
                 : !questReady ? readinessProblem
                 : recording ? "Recording continues during calibration. Treat this interval as calibration, not task behavior."
                 : "Ready. Eye / Quest head recording does not require external motion capture.";
@@ -157,6 +158,11 @@ namespace GameLogic
         private void StartCalibration()
         {
             if (EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning) return;
+            if (QuestSystemEyeCalibrationGate.IsBusy)
+            {
+                m_LocalMessage = "请先完成并退出系统眼动校准。";
+                return;
+            }
             if (EyeTrackingValidationManager.Instance != null && EyeTrackingValidationManager.Instance.IsRunning)
             {
                 m_LocalMessage = "Finish or cancel the 13-point validation before starting this head-motion task.";

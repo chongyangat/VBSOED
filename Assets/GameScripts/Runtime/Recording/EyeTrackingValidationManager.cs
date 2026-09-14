@@ -84,6 +84,8 @@ namespace GameMain
         {
 #if MANAGER_SERVER
             if (IsRunning) return false;
+            if (QuestSystemEyeCalibrationGate.IsBusy)
+                return Refuse("请先完成 Quest 系统眼动校准并返回实验，再开始13点评估。");
             if (EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning)
                 return Refuse("请先完成或取消81秒头动任务。");
             if (!EyeMotionCalibrationManager.TryGetReadyQuest(out var quest, out string reason)) return Refuse(reason);

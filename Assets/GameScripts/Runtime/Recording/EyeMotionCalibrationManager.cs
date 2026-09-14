@@ -65,6 +65,8 @@ namespace GameMain
         {
 #if MANAGER_SERVER
             if (IsRunning) return false;
+            if (QuestSystemEyeCalibrationGate.IsBusy)
+                return Refuse("Finish the Quest system eye calibration and return to the experiment before starting the head-motion task.");
             if (EyeTrackingValidationManager.Instance != null && EyeTrackingValidationManager.Instance.IsRunning)
                 return Refuse("Finish/cancel the 13-point eye assessment first.");
             if (!TryGetReadyQuest(out var selected, out string readinessProblem)) return Refuse(readinessProblem);

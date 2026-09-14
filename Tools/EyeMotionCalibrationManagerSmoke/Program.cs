@@ -16,6 +16,8 @@ internal static class Program
     {
         var tests = new (string Name, Action Test)[]
         {
+            ("system calibration ownership rejects stale asynchronous release", SystemCalibrationOwnership),
+            ("system calibration rejects new head task without disabling cancellation", SystemCalibrationExclusion),
             ("full task without NOKOV; compatible control and CSV", FullTaskWithoutNokov),
             ("calibration CSV shares reserved experiment session exactly once", CalibrationRecordingDirectoryIntegration),
             ("Record-first calibration stays in the active recording directory", RecordFirstCalibration),
@@ -40,6 +42,61 @@ internal static class Program
         }
         Console.WriteLine($"{passed}/{tests.Length} passed; artifacts: {ArtifactRoot}");
         return passed == tests.Length ? 0 : 1;
+    }
+
+    private static void SystemCalibrationOwnership()
+    {
+        object first = new object(), next = new object();
+        try
+        {
+            Check(!QuestSystemEyeCalibrationGate.TryAcquire(null) && !QuestSystemEyeCalibrationGate.IsBusy,
+                "null cannot create an unreleasable session");
+            Check(QuestSystemEyeCalibrationGate.TryAcquire(first), "first request acquires the gate");
+            Check(!QuestSystemEyeCalibrationGate.TryAcquire(first) && !QuestSystemEyeCalibrationGate.TryAcquire(next),
+                "repeated or competing requests cannot start a second session");
+            QuestSystemEyeCalibrationGate.Release(next);
+            QuestSystemEyeCalibrationGate.Release(null);
+            Check(QuestSystemEyeCalibrationGate.IsBusy, "foreign/null callbacks cannot release the active session");
+            QuestSystemEyeCalibrationGate.Release(first);
+            Check(QuestSystemEyeCalibrationGate.TryAcquire(next), "next session starts after matching release");
+            QuestSystemEyeCalibrationGate.Release(first);
+            Check(QuestSystemEyeCalibrationGate.IsBusy, "late first-session callback cannot release next session");
+            QuestSystemEyeCalibrationGate.Release(next);
+            Check(!QuestSystemEyeCalibrationGate.IsBusy, "matching callback releases the next session");
+        }
+        finally
+        {
+            QuestSystemEyeCalibrationGate.Release(first);
+            QuestSystemEyeCalibrationGate.Release(next);
+        }
+    }
+
+    private static void SystemCalibrationExclusion()
+    {
+        using var h = new Harness();
+        object owner = new object();
+        try
+        {
+            Check(QuestSystemEyeCalibrationGate.TryAcquire(owner), "system calibration acquires gate");
+            Check(!h.Manager.Begin(h.Root), "new head task refused during system calibration");
+            Check(!Directory.Exists(h.Root) && h.Quest.Sent.Count == 0 && !h.Manager.IsRunning,
+                "refusal creates no directory, sends no start and leaves the task idle");
+            Check(h.Manager.DisplayMessage.Contains("system eye calibration"), "refusal identifies the blocking task");
+            QuestSystemEyeCalibrationGate.Release(owner);
+            h.Start(); h.Status(); h.Eye(1);
+            string output = h.Manager.OutputPath;
+            int sent = h.Quest.Sent.Count;
+            Check(QuestSystemEyeCalibrationGate.TryAcquire(owner), "simulate a gate acquired while an older task exists");
+            Check(!h.Manager.Begin(Path.Combine(h.Root, "not-created")) && h.Manager.IsRunning &&
+                h.Manager.OutputPath == output && h.Quest.Sent.Count == sent,
+                "rejected new start does not cancel or move an existing task");
+            h.Manager.Cancel();
+            Check(!h.Manager.IsRunning && !h.Quest.Sent.OfType<EyeMotionCalibrationControl>().Last().Start,
+                "cancel remains usable while the system gate is occupied");
+            Check(File.ReadAllLines(output).Count(line => line.Split(',')[1] == "Eye") == 1,
+                "cancellation retains the pre-existing sample");
+        }
+        finally { QuestSystemEyeCalibrationGate.Release(owner); }
     }
 
     private static void FullTaskWithoutNokov()

@@ -7,6 +7,7 @@
     <DefineConstants>$(DefineConstants);MANAGER_SERVER</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Assets/GameScripts/Runtime/Recording/QuestSystemEyeCalibrationGate.cs" Link="Production/QuestSystemEyeCalibrationGate.cs" />
     <Reference Include="Newtonsoft.Json">
       <HintPath>../../Library/PackageCache/com.unity.nuget.newtonsoft-json@3.2.2/Runtime/Newtonsoft.Json.dll</HintPath>
     </Reference>

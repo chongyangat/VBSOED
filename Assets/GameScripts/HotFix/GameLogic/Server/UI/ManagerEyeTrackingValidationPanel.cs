@@ -64,6 +64,25 @@ namespace GameLogic
 #endif
         }
 
+        public bool IsExpanded
+        {
+            get
+            {
+#if MANAGER_SERVER
+                return m_Open && m_Expanded;
+#else
+                return false;
+#endif
+            }
+        }
+
+        public void Collapse()
+        {
+#if MANAGER_SERVER
+            if (m_Root != null) SetExpanded(false);
+#endif
+        }
+
 #if MANAGER_SERVER
         private void OnDisable() { Close(); }
         private void OnDestroy() { Close(); }
@@ -95,6 +114,12 @@ namespace GameLogic
             if (manager != null && manager.IsRunning)
             {
                 manager.Cancel();
+                Refresh();
+                return;
+            }
+            if (QuestSystemEyeCalibrationGate.IsBusy)
+            {
+                m_LocalMessage = "请先完成并退出系统眼动校准。";
                 Refresh();
                 return;
             }
@@ -137,9 +162,10 @@ namespace GameLogic
             if (!m_Expanded) return;
             bool headTaskRunning = EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning;
             bool questReady = EyeMotionCalibrationManager.TryGetReadyQuest(out _, out string readinessProblem);
-            m_Start.interactable = running || (!headTaskRunning && questReady);
+            m_Start.interactable = running || (!QuestSystemEyeCalibrationGate.IsBusy && !headTaskRunning && questReady);
             SetText(m_StartLabel, running ? "取消评估 [F10]" : "开始评估 [F10]");
-            SetText(m_Warning, headTaskRunning ? "与头动标定互斥，请先完成或取消头动任务。"
+            SetText(m_Warning, QuestSystemEyeCalibrationGate.IsBusy ? "请先完成并退出系统眼动校准。"
+                : headTaskRunning ? "与头动标定互斥，请先完成或取消头动任务。"
                 : !questReady ? "Quest 未就绪：" + readinessProblem
                 : m_IsRecording != null && m_IsRecording()
                     ? "正式 Record 继续记录；评估起止及重叠区间会另行标注。"

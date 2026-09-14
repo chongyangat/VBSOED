@@ -74,6 +74,8 @@ namespace GameMain
         public bool Apply(VisionSimulationProfile profile, string recordingDirectory)
         {
 #if MANAGER_SERVER
+            if (QuestSystemEyeCalibrationGate.IsBusy)
+                return Refuse("请先完成 Quest 系统眼动校准并返回实验，再应用视觉模拟。");
             if (IsPending) return Refuse("正在等待上一条指令确认，请稍候或立即关闭。 ");
             if (!VisionSimulationProtocol.TryValidate(profile, out string reason)) return Refuse(reason);
             if ((EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning) ||

@@ -138,6 +138,42 @@ internal static class Program
         NetworkServer.Deliver(quest, Ack(apply));
         Check(VisionSimulationManager.Instance == null && NetworkServer.HasHandler<VisionSimulationStatus>(),
             "Destroyed manager leaves late messages safe without retaining its instance");
+        SystemCalibrationExclusion();
         Console.WriteLine("PASS " + checks + " lifecycle checks; logs: " + root);
+    }
+
+    private static void SystemCalibrationExclusion()
+    {
+        var manager = Setup(out var quest);
+        object owner = new object();
+        string blockedDirectory = Path.Combine(root, "blocked-system-calibration");
+        try
+        {
+            Check(QuestSystemEyeCalibrationGate.TryAcquire(owner), "System calibration acquires gate");
+            Check(!manager.Apply(Blur(), blockedDirectory), "System calibration refuses new vision apply");
+            Check(!Directory.Exists(blockedDirectory) && quest.Sent.Count == 0 &&
+                !manager.IsActive && !manager.IsPending && manager.OutputPath == "",
+                "Refused apply sends no command and creates no experiment log or directory");
+            Check(manager.DisplayMessage.Contains("系统眼动校准"), "Refusal identifies system calibration");
+            QuestSystemEyeCalibrationGate.Release(owner);
+            Check(manager.Apply(Blur(), root), "Apply remains available after system calibration releases gate");
+            NetworkServer.Deliver(quest, Ack(Last(quest)));
+            string output = manager.OutputPath;
+            int sent = quest.Sent.Count;
+            Check(QuestSystemEyeCalibrationGate.TryAcquire(owner), "Simulate occupied gate while an effect exists");
+            Check(!manager.Apply(Blur(), blockedDirectory) && manager.IsActive && !manager.IsPending &&
+                manager.OutputPath == output && quest.Sent.Count == sent && !Directory.Exists(blockedDirectory),
+                "Rejected apply preserves an existing effect, session folder and network state");
+            manager.Stop();
+            Check(Last(quest).Command == VisionSimulationCommand.Stop && manager.IsPending && !manager.IsActive,
+                "Immediate Stop remains usable while system calibration gate is occupied");
+            NetworkServer.Deliver(quest, Ack(Last(quest), false));
+            Check(!manager.IsPending && !manager.IsActive, "Stop acknowledgement still closes the old effect");
+        }
+        finally
+        {
+            QuestSystemEyeCalibrationGate.Release(owner);
+            Invoke(manager, "OnDestroy");
+        }
     }
 }

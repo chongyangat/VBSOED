@@ -1,0 +1,189 @@
+using System;
+using System.IO;
+using System.Threading;
+using UnityEngine;
+
+namespace GameMain
+{
+    /// <summary>Owns only the PC ADB request and its wait state. Never controls experiment data or Quest tracking.</summary>
+    public sealed class QuestSystemEyeCalibrationManager : MonoBehaviour
+    {
+        public static QuestSystemEyeCalibrationManager Instance { get; private set; }
+        public bool IsStarting { get; private set; }
+        public bool IsWaitingForExit { get; private set; }
+        public bool HasAttempt { get; private set; }
+        public string Serial { get; private set; } = "";
+        public string DisplayMessage { get; private set; } = "用 USB 连接 Quest Pro，并在头显中允许调试。";
+
+        private IQuestSystemEyeCalibrationAdb m_Backend;
+        private CancellationTokenSource m_Cancellation;
+        private object m_Owner;
+        private float m_NextQuery;
+        private bool m_QueryPending, m_LaunchAccepted;
+        private int m_AbsentChecks;
+
+        public static QuestSystemEyeCalibrationManager EnsureInstance()
+        {
+            if (Instance == null)
+            {
+                var host = new GameObject("[PC] System Eye Calibration");
+                DontDestroyOnLoad(host);
+                host.AddComponent<QuestSystemEyeCalibrationManager>();
+            }
+            return Instance;
+        }
+
+        private void Awake()
+        {
+            if (Instance != null && Instance != this) { Destroy(gameObject); return; }
+            Instance = this;
+        }
+
+        public bool Begin(Func<string> getBlockingReason)
+        {
+#if MANAGER_SERVER && (UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN)
+            string root = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            var backend = new QuestSystemEyeCalibrationAdb(new[] { root, Application.dataPath,
+                Application.streamingAssetsPath }, Environment.GetEnvironmentVariable("MOSAIC_ADB_PATH"));
+            return Begin(backend, getBlockingReason);
+#else
+            DisplayMessage = "系统眼动校准入口仅在 Windows PC 采集端可用。";
+            return false;
+#endif
+        }
+
+        // Injection permits native UI/lifecycle verification without operating a participant's headset.
+        public bool Begin(IQuestSystemEyeCalibrationAdb backend, Func<string> getBlockingReason)
+        {
+#if MANAGER_SERVER
+            if (IsStarting || IsWaitingForExit || QuestSystemEyeCalibrationGate.IsBusy) return false;
+            string reason = getBlockingReason != null ? getBlockingReason() : null;
+            HasAttempt = true;
+            if (!string.IsNullOrEmpty(reason)) { DisplayMessage = reason; return false; }
+            if (backend == null) { DisplayMessage = "校准启动服务不可用。"; return false; }
+            object owner = new object();
+            if (!QuestSystemEyeCalibrationGate.TryAcquire(owner)) return false;
+            m_Owner = owner;
+            m_Backend = backend;
+            m_Cancellation = new CancellationTokenSource();
+            m_AbsentChecks = 0;
+            m_LaunchAccepted = false;
+            Serial = "";
+            IsStarting = true;
+            DisplayMessage = "正在连接 Quest Pro 并打开系统眼动校准…";
+            LaunchAsync(owner, m_Cancellation.Token);
+            return true;
+#else
+            return false;
+#endif
+        }
+
+        private async void LaunchAsync(object owner, CancellationToken token)
+        {
+            try
+            {
+                QuestSystemEyeCalibrationResult result = await m_Backend.StartAsync(token);
+                if (this == null || !ReferenceEquals(owner, m_Owner)) return;
+                IsStarting = false;
+                Serial = result.Serial ?? "";
+                m_LaunchAccepted = result.Success;
+                DisplayMessage = result.Success
+                    ? "已打开系统眼动校准。请保持佩戴，按头显提示完成；退出校准界面后恢复采集操作。"
+                    : result.Message;
+                // A timed-out launch can still have reached Android. Keep the guard
+                // until the selected device confirms that the activity is absent.
+                if (Serial.Length == 0) { Release(owner); return; }
+                IsWaitingForExit = true;
+                m_NextQuery = Time.unscaledTime + 2f;
+            }
+            catch (OperationCanceledException)
+            {
+                if (this != null && ReferenceEquals(owner, m_Owner)) Release(owner);
+            }
+            catch (Exception exception)
+            {
+                if (this == null || !ReferenceEquals(owner, m_Owner)) return;
+                DisplayMessage = "无法启动系统校准：" + exception.Message;
+                Release(owner);
+            }
+        }
+
+        private void Update()
+        {
+#if MANAGER_SERVER
+            if (!IsWaitingForExit || m_QueryPending || Time.unscaledTime < m_NextQuery) return;
+            m_NextQuery = Time.unscaledTime + 2f;
+            QueryAsync(m_Owner, m_Cancellation.Token);
+#endif
+        }
+
+        public void CheckAgain() { m_NextQuery = 0f; }
+
+        private async void QueryAsync(object owner, CancellationToken token)
+        {
+            m_QueryPending = true;
+            try
+            {
+                QuestSystemEyeCalibrationVisibilityResult result = await m_Backend.QueryVisibilityAsync(Serial, token);
+                if (this == null || !ReferenceEquals(owner, m_Owner)) return;
+                if (!result.Success)
+                {
+                    m_AbsentChecks = 0;
+                    DisplayMessage = "校准状态待确认：" + result.Message + " 请保持头显连接，结束后退出校准界面。";
+                    m_NextQuery = Time.unscaledTime + 5f;
+                    return;
+                }
+                if (result.IsVisible)
+                {
+                    m_AbsentChecks = 0;
+                    DisplayMessage = "系统校准界面仍在头显中。请按提示完成并退出；校准成功以头显提示为准。";
+                    return;
+                }
+                // Require two separate observations; a transitional frame must not
+                // unlock Recording before the calibration panel appears.
+                if (++m_AbsentChecks < 2) return;
+                DisplayMessage = m_LaunchAccepted
+                    ? "校准界面已退出。请确认头显显示的结果，回到 Quest 采集应用后继续实验。"
+                    : "未检测到校准界面；上次启动未确认成功。请检查连接后重试。";
+                Release(owner);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception exception)
+            {
+                if (this != null && ReferenceEquals(owner, m_Owner))
+                {
+                    m_AbsentChecks = 0;
+                    DisplayMessage = "校准状态待确认：" + exception.Message;
+                    m_NextQuery = Time.unscaledTime + 5f;
+                }
+            }
+            finally
+            {
+                if (this != null && (ReferenceEquals(owner, m_Owner) || m_Owner == null)) m_QueryPending = false;
+            }
+        }
+
+        private void Release(object owner)
+        {
+            if (!ReferenceEquals(owner, m_Owner)) return;
+            QuestSystemEyeCalibrationGate.Release(owner);
+            m_Owner = null;
+            IsStarting = IsWaitingForExit = false;
+            m_Cancellation?.Dispose();
+            m_Cancellation = null;
+        }
+
+        private void Shutdown()
+        {
+            m_Cancellation?.Cancel();
+            if (m_Owner != null) Release(m_Owner);
+        }
+
+        private void OnApplicationQuit() { Shutdown(); }
+        private void OnDestroy()
+        {
+            Shutdown();
+            if (Instance == this) Instance = null;
+        }
+    }
+}
