@@ -13,8 +13,8 @@ namespace GameLogic
         private GameObject m_Root, m_Details;
         private RectTransform m_Rect;
         private TMP_FontAsset m_Font;
-        private TextMeshProUGUI m_Label, m_Status, m_CheckLabel;
-        private Button m_Start, m_Check;
+        private TextMeshProUGUI m_Label, m_Status, m_CheckLabel, m_ToggleLabel;
+        private Button m_Start, m_Check, m_Toggle;
         private Func<string> m_BlockingReason;
         private ManagerEyeMotionCalibrationPanel m_Head;
         private ManagerEyeTrackingValidationPanel m_Validation;
@@ -93,6 +93,12 @@ namespace GameLogic
             Refresh();
         }
 
+        private void ToggleDetails()
+        {
+            m_ShowDetails = !m_ShowDetails;
+            Refresh();
+        }
+
         private void Refresh()
         {
             if (!m_Open || m_Root == null) return;
@@ -108,8 +114,10 @@ namespace GameLogic
             m_Label.text = manager != null && manager.IsReturning ? "系统眼动校准 · 返回实验中"
                 : manager != null && manager.ReturnFailed ? "系统眼动校准 · 等待返回"
                 : busy ? "系统眼动校准 · 进行中" : "系统眼动校准";
-            bool details = m_ShowDetails || busy || !string.IsNullOrEmpty(reason);
+            // Background status updates must respect the operator's collapse choice.
+            bool details = m_ShowDetails;
             m_Details.SetActive(details);
+            m_ToggleLabel.text = details ? "收起" : "展开";
             m_Status.text = !string.IsNullOrEmpty(reason) && !busy ? reason :
                 !string.IsNullOrEmpty(m_LocalMessage) && !busy ? m_LocalMessage :
                 manager != null ? manager.DisplayMessage : "连接 Quest Pro 并允许 USB 调试；保持佩戴后点击开始。";
@@ -134,8 +142,14 @@ namespace GameLogic
             m_Rect.anchoredPosition = new Vector2(-34f, 268f);
             m_Root.GetComponent<Image>().color = new Color(0.025f, 0.065f, 0.11f, 0.98f);
             m_Start = MakeButton(m_Root.transform, "StartSystemEyeCalibration", "系统眼动校准", Vector2.zero,
-                new Vector2(420f, 48f), StartCalibration);
+                new Vector2(336f, 48f), StartCalibration);
             m_Label = m_Start.GetComponentInChildren<TextMeshProUGUI>();
+            m_Label.enableAutoSizing = true;
+            m_Label.fontSizeMin = 16f;
+            m_Label.fontSizeMax = 21f;
+            m_Toggle = MakeButton(m_Root.transform, "ToggleSystemEyeCalibrationDetails", "展开", new Vector2(336f, 0f),
+                new Vector2(84f, 48f), ToggleDetails);
+            m_ToggleLabel = m_Toggle.GetComponentInChildren<TextMeshProUGUI>();
             m_Details = new GameObject("Details", typeof(RectTransform));
             m_Details.layer = gameObject.layer;
             m_Details.transform.SetParent(m_Root.transform, false);
