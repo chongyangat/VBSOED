@@ -17,7 +17,6 @@ using System.Collections.Generic;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Threading;
-using Unity.Profiling;
 using UnityEngine;
 using Nokov.SDK;
 using CSNokovSDK;
@@ -192,10 +191,6 @@ public class LocalNicIpHelper
 
 public class StreamingClient : MonoBehaviour
 {
-    // Mark the lazy native-to-managed conversion without per-frame logging.
-    private static readonly ProfilerMarker MarshalFrameMarker =
-        new ProfilerMarker("MOSAIC.MoCap.MarshalFrame");
-
     public enum SkeletonCoordinate
     {
         World,
@@ -843,11 +838,7 @@ public class StreamingClient : MonoBehaviour
             Interlocked.Exchange(ref m_lastFrameDeliveryTimestamp.m_ticks, NokovHiResTimer.Now().m_ticks);
 
             // Process received frame.
-            sFrameOfMocapData pFrame;
-            using (MarshalFrameMarker.Auto())
-            {
-                pFrame = eventArgs.MarshaledFrame;
-            }
+            sFrameOfMocapData pFrame = eventArgs.MarshaledFrame;
 
             // 记录 MoCap→PC 链路性能数据
             var monitor = GameMain.NetworkPerformanceMonitor.Instance;
