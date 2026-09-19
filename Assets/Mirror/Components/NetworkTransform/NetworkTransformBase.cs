@@ -129,6 +129,7 @@ namespace Mirror
         // debugging ///////////////////////////////////////////////////////////
         [Header("Debug")]
         public bool showGizmos;
+        [Tooltip("Requires MOSAIC_NETWORK_TRANSFORM_DEBUG_GUI in Scripting Define Symbols and an Editor or Development build.")]
         public bool showOverlay;
         public Color overlayColor = new Color(0, 0, 0, 0.5f);
 
@@ -596,9 +597,11 @@ namespace Mirror
             }
         }
 
-        // OnGUI allocates even if it does nothing. avoid in release.
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         // debug ///////////////////////////////////////////////////////////////
+        // Unity allocates in BeginGUI before showOverlay can return. Keep this
+        // diagnostic entry opt-in; disabling the component would also stop sync.
+#if MOSAIC_NETWORK_TRANSFORM_DEBUG_GUI
         protected virtual void OnGUI()
         {
             if (!showOverlay) return;
@@ -627,6 +630,7 @@ namespace Mirror
                 GUI.color = Color.white;
             }
         }
+#endif
 
         protected virtual void DrawGizmos(SortedList<double, TransformSnapshot> buffer)
         {
