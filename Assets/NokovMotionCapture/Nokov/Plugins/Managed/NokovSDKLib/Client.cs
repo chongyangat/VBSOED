@@ -122,8 +122,12 @@ namespace Nokov.SDK
         public class NativeFrameReceivedEventArgs : EventArgs
         {
             private sFrameOfMocapData? m_marshaledFrame;
+            private NokovFrameReader m_applicationFrameReader;
+            private NokovFrameData m_applicationFrame;
+            private bool m_applicationFrameValid;
             private IntPtr m_nativeFrame;
             private IntPtr m_clientHandle;
+            internal NativeFrameReceivedEventArgs NextAvailable;
 
             public IntPtr ClientHandle
             {
@@ -148,6 +152,7 @@ namespace Nokov.SDK
                 {
                     // Invalidate lazily-evaluated cached marshaled frame.
                     m_marshaledFrame = null;
+                    m_applicationFrameValid = false;
 
                     m_nativeFrame = value;
                 }
@@ -163,6 +168,30 @@ namespace Nokov.SDK
                     return m_marshaledFrame.Value;
                 }
             }
+
+            /// <summary>
+            /// Borrowed application data, valid only during this synchronous callback.
+            /// All native payloads used by the application are copied before returning.
+            /// Do not retain this view or its reusable arrays in an asynchronous consumer.
+            /// </summary>
+            internal NokovFrameData ApplicationFrame
+            {
+                get
+                {
+                    if (m_nativeFrame == IntPtr.Zero)
+                        throw new InvalidOperationException("No active NOKOV native frame.");
+
+                    if (!m_applicationFrameValid)
+                    {
+                        if (m_applicationFrameReader == null)
+                            m_applicationFrameReader = new NokovFrameReader();
+                        m_applicationFrame = m_applicationFrameReader.Read(m_nativeFrame);
+                        m_applicationFrameValid = true;
+                    }
+
+                    return m_applicationFrame;
+                }
+            }
         }
 
 
@@ -170,7 +199,10 @@ namespace Nokov.SDK
         private IntPtr m_clientHandle = IntPtr.Zero;
         private static NokovSDKFrameReceivedCallback m_nativeFrameReceivedHandler = FrameReceivedNativeThunk;
         private static NokovNotifyMsgCallback m_NotifyMsgHandler = NotifyMsgEvent;
-        private static NativeFrameReceivedEventArgs m_nativeFrameReceivedEventArgs = new NativeFrameReceivedEventArgs();
+        // Each active callback owns its args/buffers. A per-thread free list also
+        // keeps a nested callback from overwriting its still-active outer frame.
+        [ThreadStatic]
+        private static NativeFrameReceivedEventArgs m_availableFrameReceivedEventArgs;
         #endregion Private fields
 
         public NokovSDKClient()
@@ -183,7 +215,6 @@ namespace Nokov.SDK
                 throw new NokovSDKException( "NokovSDK_Client_Create returned null handle." );
             }
 
-            m_nativeFrameReceivedEventArgs.ClientHandle = m_clientHandle;
             NokovSDKException.ThrowIfNotOK(retval, "NokovSDK_Client_SetDataDescriptionReceivedCallback failed.");
 
             retval = (int)CNokovSDK.SetDataCallback(m_clientHandle, m_nativeFrameReceivedHandler, m_clientHandle);
@@ -293,17 +324,33 @@ namespace Nokov.SDK
         [MonoPInvokeCallback(typeof(NokovSDKFrameReceivedCallback))]
         public static void FrameReceivedNativeThunk( IntPtr pFrameOfMocapData, IntPtr pUserData )
         {
+            var handler = NativeFrameReceived;
+            if (handler == null)
+                return;
+
+            var eventArgs = m_availableFrameReceivedEventArgs;
+            if (eventArgs == null)
+                eventArgs = new NativeFrameReceivedEventArgs();
+            else
+                m_availableFrameReceivedEventArgs = eventArgs.NextAvailable;
+            eventArgs.NextAvailable = null;
+
             try
             {
-                if ( NativeFrameReceived != null )
-                {
-                    m_nativeFrameReceivedEventArgs.NativeFramePointer = pFrameOfMocapData;
-                    NativeFrameReceived(null, m_nativeFrameReceivedEventArgs );
-                }
+                eventArgs.ClientHandle = pUserData;
+                eventArgs.NativeFramePointer = pFrameOfMocapData;
+                handler(null, eventArgs);
             }
             catch ( Exception ex )
             {
                 System.Diagnostics.Debug.WriteLine( "ERROR - Exception occurred in FrameReceivedNativeThunk: " + ex.ToString() );
+            }
+            finally
+            {
+                eventArgs.NativeFramePointer = IntPtr.Zero;
+                eventArgs.ClientHandle = IntPtr.Zero;
+                eventArgs.NextAvailable = m_availableFrameReceivedEventArgs;
+                m_availableFrameReceivedEventArgs = eventArgs;
             }
         }
 

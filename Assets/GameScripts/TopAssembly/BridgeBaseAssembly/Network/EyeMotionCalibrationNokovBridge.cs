@@ -7,8 +7,8 @@ using UnityEngine;
 namespace VBSOED
 {
     /// <summary>
-    /// Assembly-CSharp bridge: observes native frames without changing the SDK or
-    /// StreamingClient's latest-state path. Never retains callback/native objects.
+    /// Assembly-CSharp bridge: consumes callback-scoped application frames without
+    /// changing StreamingClient's latest-state path. Never retains borrowed buffers.
     /// </summary>
     public sealed class EyeMotionCalibrationNokovBridge : MonoBehaviour
     {
@@ -89,7 +89,7 @@ namespace VBSOED
             try
             {
                 double received = UDPClockSync.GetLocalUnixTimeMsD();
-                var frame = args.MarshaledFrame;
+                var frame = args.ApplicationFrame;
                 Conversion conversion = Volatile.Read(ref m_Conversion);
                 if (frame.RigidBodies == null) return;
                 int count = Math.Min(frame.RigidBodyCount, frame.RigidBodies.Length);
