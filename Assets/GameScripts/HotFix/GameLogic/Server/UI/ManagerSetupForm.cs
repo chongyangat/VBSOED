@@ -356,6 +356,10 @@ namespace GameLogic
             m_ReturnLastInSSButton.onClick.AddListener(OnReturnLastInSS);
             // 注册准备就绪状态
             GameEvent.AddEventListener<bool>(IActorLogicEvent_Event.OnAllUserReadyChanged, OnUserReadyChange);
+            // Quest may auto-ready before this asynchronously loaded form subscribes.
+            // Seed the existing gate; scene selection still requires all room players ready.
+            var roomManager = GameMain.ASUNetworkRoomManager.singleton;
+            OnUserReadyChange(roomManager != null && roomManager.allPlayersReady);
         }
 
         //public override void OnUpdate(float elapseSeconds, float realElapseSeconds)

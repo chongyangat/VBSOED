@@ -1,61 +1,70 @@
 ﻿using UnityGameFramework.Runtime;
 using UnityEngine.UI;
 using GameLogic;
-using UnityEngine;
+using GameMain;
+using Mirror;
 
 public class LoginForm : UIFormLogic
 {
-    /// <summary>
-    /// 登录按钮
-    /// </summary>
+    /// <summary>旧开始按钮引用，仅为保持预制体兼容；不再要求受试者操作。</summary>
     public Button LoginButton;
 
-    /// <summary>
-    /// 等待按钮
-    /// </summary>
+    /// <summary>安全说明下方的只读等待提示。</summary>
     public Button WaitButton;
 
-    private void OnLoginButtonClick()
-    {
-        // 发送登录请求
-        GameEvent.EventMgr.GetInterface<ILoginUI>().OnUserReadyChange(true);
-        // 关闭自身，由外部关闭。
-        // GameModule.UI.CloseUIForm(GetComponent<UIForm>());
-        // 显示等待按钮
-        OnShowStart(false);
-    }
+    private bool m_RoomEntered;
+    private bool m_ReadyRequested;
 
-    /// <summary>
-    /// 通知准备好了的事件状态
-    /// </summary>
-    private void OnShowStart(bool isReady)
+    private void ShowWaiting()
     {
-        //按钮显示
-        LoginButton.gameObject.SetActive(isReady);
-        //等待按钮
-        WaitButton.gameObject.SetActive(!isReady);
+        LoginButton.interactable = false;
+        LoginButton.gameObject.SetActive(false);
+        WaitButton.interactable = false;
+        WaitButton.enabled = false;
+        WaitButton.gameObject.SetActive(true);
     }
 
     private void OnEnterRoomScene()
     {
-        OnShowStart(true);
+        m_RoomEntered = true;
+        TryRequestReady();
     }
 
     private void OnClientDisconnected()
     {
-        OnShowStart(false);
+        OnInitialState();
     }
 
-    /// <summary>
-    /// 注销后的状态还原成初始状态
-    /// </summary>
     private void OnInitialState()
     {
-        //按钮显示
-        LoginButton.gameObject.SetActive(false);
-        //等待按钮
-        WaitButton.enabled = false;
-        WaitButton.gameObject.SetActive(true);
+        m_RoomEntered = false;
+        m_ReadyRequested = false;
+        ShowWaiting();
+    }
+
+    private void TryRequestReady()
+    {
+        // UI/scene loading may finish before Mirror spawns the owned room player.
+        // Wait for the existing network lifecycle; never mark a gameplay scene ready here.
+        if (!m_RoomEntered || m_ReadyRequested || !NetworkClient.isConnected ||
+            !NetworkClient.ready || NetworkClient.isLoadingScene)
+            return;
+
+        var roomManager = ASUNetworkRoomManager.singleton;
+        if (roomManager == null || !Utils.IsSceneActive(roomManager.RoomScene))
+            return;
+
+        var localIdentity = NetworkClient.localPlayer;
+        var roomPlayer = localIdentity != null ? localIdentity.GetComponent<NetworkRoomPlayer>() : null;
+        if (roomPlayer == null || !roomPlayer.isLocalPlayer || !roomPlayer.isOwned)
+            return;
+
+        m_ReadyRequested = true;
+        if (!roomPlayer.readyToBegin)
+        {
+            // Reuse the former Start-button command path. Only the PC chooses/starts a trial.
+            GameEvent.EventMgr.GetInterface<ILoginUI>().OnUserReadyChange(true);
+        }
     }
 
     #region 生命周期
@@ -63,42 +72,23 @@ public class LoginForm : UIFormLogic
     protected override void OnOpen(object userData)
     {
         base.OnOpen(userData);
-        // 添加监听
-        LoginButton.onClick.AddListener(OnLoginButtonClick);
-        // 注册进入房间状态
-        GameEvent.AddEventListener(IActorLogicEvent_Event.OnEnteredRoomScene, OnEnterRoomScene);
-        // 注册断开连接状态
-        GameEvent.AddEventListener(IActorLogicEvent_Event.OnClientDisconnected, OnClientDisconnected);
-        // 
         OnInitialState();
+        GameEvent.AddEventListener(IActorLogicEvent_Event.OnEnteredRoomScene, OnEnterRoomScene);
+        GameEvent.AddEventListener(IActorLogicEvent_Event.OnClientDisconnected, OnClientDisconnected);
     }
 
-#if DEBUG_LOGIN_FORM
     public override void OnUpdate(float elapseSeconds, float realElapseSeconds)
     {
         base.OnUpdate(elapseSeconds, realElapseSeconds);
-        // 
-        if (Input.GetKeyUp(KeyCode.Q))
-        {
-            //GameEvent.EventMgr.GetInterface<ILoginUI>().OnUserReady();
-            OnLoginButtonClick();
-        }
-
-        //if (Input.GetKeyUp(KeyCode.W))
-        //{
-        //    GameEvent.EventMgr.GetInterface<IActorLogicEvent>().OnStart("超市");
-        //}
-    } 
-#endif
+        TryRequestReady();
+    }
 
     public override void OnClose(bool isShutdown, object userData)
     {
         base.OnClose(isShutdown, userData);
-        // 移除监听
-        LoginButton.onClick.RemoveListener(OnLoginButtonClick);
-        // 注销进入房间状态
+        m_RoomEntered = false;
+        m_ReadyRequested = false;
         GameEvent.RemoveEventListener(IActorLogicEvent_Event.OnEnteredRoomScene, OnEnterRoomScene);
-        // 注销断开连接状态
         GameEvent.RemoveEventListener(IActorLogicEvent_Event.OnClientDisconnected, OnClientDisconnected);
     }
 
