@@ -235,6 +235,7 @@ namespace GameLogic
         private void SaveThreadLoop(RecordingSession session)
         {
             var message = new StringBuilder(2048);
+            var lineBuffer = new CsvLineBuffer(session.Writer);
             var flushWatch = Stopwatch.StartNew();
             try
             {
@@ -253,7 +254,7 @@ namespace GameLogic
                     if (hasRow)
                     {
                         FormatRow(message, row);
-                        session.Writer.WriteLine(message.ToString());
+                        lineBuffer.WriteLine(message);
                         lock (m_QueueLock) session.Written++;
                     }
                     if (flushWatch.ElapsedMilliseconds >= FlushIntervalMs)
@@ -360,9 +361,9 @@ namespace GameLogic
         private static void FormatRow(StringBuilder message, PendingRow row)
         {
             message.Clear();
-            message.Append(row.Index.ToString(CultureInfo.InvariantCulture));
-            message.Append(',').Append(row.ReceivedLocalTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-            message.Append(",'" ).Append(row.ReceivedLocalTime.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture));
+            CsvFormatting.Append(message, row.Index, provider: CultureInfo.InvariantCulture);
+            CsvFormatting.Append(message.Append(','), row.ReceivedLocalTime, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            CsvFormatting.Append(message.Append(",'"), row.ReceivedLocalTime, "HH:mm:ss.fff", CultureInfo.InvariantCulture);
             AppendVector(message, row.Combined);
             AppendVector(message, row.Left);
             AppendVector(message, row.Right);
@@ -389,7 +390,7 @@ namespace GameLogic
             AppendOptionalColumn(message, row.PoseTimeQuestUnixMs, poseTimeValid, "F3");
             AppendOptionalColumn(message, poseTimePcUnixMs, poseTimeValid && sync.IsReady, "F3");
             AppendOptionalColumn(message, row.PoseTimeOffsetFromReadMs, row.TimingValid, "F3");
-            message.Append(',').Append(row.UnityFrame);
+            CsvFormatting.Append(message.Append(','), row.UnityFrame);
             message.Append(',').Append(row.TimingValid ? "true" : "false");
             AppendOptionalColumn(message, row.SendTimeQuestUnixMs, sendTimeValid, "F3");
             AppendOptionalColumn(message, sendTimePcUnixMs, sendTimeValid && sync.IsReady, "F3");
@@ -399,7 +400,7 @@ namespace GameLogic
             AppendOptionalColumn(message, sync.RoundTripTimeMs, sync.RoundTripTimeMs >= 0d, "F3");
             AppendOptionalColumn(message, sync.AgeMs, sync.AgeMs >= 0d, "F1");
             AppendOptionalColumn(message, sync.OffsetUncertaintyMs, sync.OffsetUncertaintyMs >= 0d, "F3");
-            message.Append(',').Append(sync.SampleCount);
+            CsvFormatting.Append(message.Append(','), sync.SampleCount);
             EyeGeometryCodec.AppendCsv(message, row.Geometry, row.GeometryStatus,
                 row.PacketSequence, row.GeometrySampleStatus, sync.IsReady, sync.ClockDiff);
         }
@@ -459,9 +460,9 @@ namespace GameLogic
             }
             // Keep the same geometry/precision, avoiding malformed columns on a
             // PC with a decimal-comma locale.
-            message.Append(value.Value.x.ToString(CultureInfo.InvariantCulture)).Append(',');
-            message.Append(value.Value.y.ToString(CultureInfo.InvariantCulture)).Append(',');
-            message.Append(value.Value.z.ToString(CultureInfo.InvariantCulture));
+            CsvFormatting.Append(message, value.Value.x, provider: CultureInfo.InvariantCulture).Append(',');
+            CsvFormatting.Append(message, value.Value.y, provider: CultureInfo.InvariantCulture).Append(',');
+            CsvFormatting.Append(message, value.Value.z, provider: CultureInfo.InvariantCulture);
         }
 
         private static void AppendOptionalColumn(StringBuilder builder, double value,
@@ -469,7 +470,7 @@ namespace GameLogic
         {
             builder.Append(',');
             if (isValid && IsFinite(value))
-                builder.Append(value.ToString(format, CultureInfo.InvariantCulture));
+                CsvFormatting.Append(builder, value, format, CultureInfo.InvariantCulture);
         }
         private static bool IsPositiveFinite(double value)
         {

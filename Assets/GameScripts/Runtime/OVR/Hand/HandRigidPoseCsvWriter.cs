@@ -393,6 +393,7 @@ namespace GameMain
         private void WriteLoop()
         {
             var lineBuilder = new StringBuilder(1024);
+            var lineBuffer = new CsvLineBuffer(m_StreamWriter);
             var flushTimer = Stopwatch.StartNew();
             int rowsSinceFlush = 0;
             try
@@ -416,7 +417,7 @@ namespace GameMain
                         lineBuilder,
                         queuedSample.ConnectionId,
                         queuedSample.Sample);
-                    m_StreamWriter.WriteLine(lineBuilder.ToString());
+                    lineBuffer.WriteLine(lineBuilder);
                     Interlocked.Increment(ref m_WrittenCount);
                     rowsSinceFlush++;
 
@@ -469,9 +470,16 @@ namespace GameMain
             Append(builder, sample.ApiAttemptIndex);
             Append(builder, sample.Hand == RecordedHand.Left ? "Left" : "Right");
             Append(builder, sample.UnityFrame);
-            Append(builder, sample.SamplePhase == HandRigidPoseProtocol.LateUpdatePhase
-                ? "LateUpdate"
-                : sample.SamplePhase.ToString(CultureInfo.InvariantCulture));
+            if (sample.SamplePhase == HandRigidPoseProtocol.LateUpdatePhase)
+            {
+                Append(builder, "LateUpdate");
+            }
+            else
+            {
+                AppendSeparator(builder);
+                CsvFormatting.Append(builder, (int)sample.SamplePhase,
+                    provider: CultureInfo.InvariantCulture);
+            }
             Append(builder, sample.TrackingEpoch);
             Append(builder, sample.TimestampEpoch);
             Append(builder, sample.ApiSuccess);
@@ -580,7 +588,7 @@ namespace GameMain
             AppendSeparator(builder);
             if (valid && HandRigidPoseTime.IsFinite(value))
             {
-                builder.Append(value.ToString(format, CultureInfo.InvariantCulture));
+                CsvFormatting.Append(builder, value, format, CultureInfo.InvariantCulture);
             }
         }
 
@@ -593,7 +601,7 @@ namespace GameMain
             AppendSeparator(builder);
             if (valid && !float.IsNaN(value) && !float.IsInfinity(value))
             {
-                builder.Append(value.ToString(format, CultureInfo.InvariantCulture));
+                CsvFormatting.Append(builder, value, format, CultureInfo.InvariantCulture);
             }
         }
 
@@ -611,31 +619,31 @@ namespace GameMain
         private static void Append(StringBuilder builder, byte value)
         {
             AppendSeparator(builder);
-            builder.Append(value);
+            CsvFormatting.Append(builder, (int)value);
         }
 
         private static void Append(StringBuilder builder, int value)
         {
             AppendSeparator(builder);
-            builder.Append(value);
+            CsvFormatting.Append(builder, value);
         }
 
         private static void Append(StringBuilder builder, uint value)
         {
             AppendSeparator(builder);
-            builder.Append(value);
+            CsvFormatting.Append(builder, value);
         }
 
         private static void Append(StringBuilder builder, long value)
         {
             AppendSeparator(builder);
-            builder.Append(value);
+            CsvFormatting.Append(builder, value);
         }
 
         private static void Append(StringBuilder builder, ulong value)
         {
             AppendSeparator(builder);
-            builder.Append(value);
+            CsvFormatting.Append(builder, value);
         }
 
         private static void AppendSeparator(StringBuilder builder)

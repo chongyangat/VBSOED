@@ -7,6 +7,7 @@
     <NoWarn>$(NoWarn);CS0649;SYSLIB0006</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Assets/GameScripts/Runtime/Recording/CsvFormatting.cs" Link="Production/CsvFormatting.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/OVR/Gaze/GazeDataSaver.cs" Link="Production/GazeDataSaver.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/OVR/Gaze/GazeDataReceiver.cs" Link="Production/GazeDataReceiver.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/OVR/Gaze/GazeDataSender.cs" Link="Production/QuestGazeDataSender.cs" />

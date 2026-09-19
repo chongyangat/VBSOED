@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using GameMain;
 using UnityEngine;
 
 namespace GameLogic
@@ -180,17 +181,17 @@ namespace GameLogic
         {
             bool available = status == EyeGeometryDecodeStatus.Valid;
             Number(b, Version, available);
-            Text(b, status.ToString());
-            Text(b, packetSequence.ToString(CultureInfo.InvariantCulture));
+            Text(b, CsvStatus(status));
+            CsvFormatting.Append(b.Append(','), packetSequence, provider: CultureInfo.InvariantCulture);
             if (!available)
             {
                 b.Append(',', AddedColumnCount - 3);
                 return;
             }
-            Text(b, s.Session.ToString(CultureInfo.InvariantCulture));
-            Text(b, s.Sequence.ToString(CultureInfo.InvariantCulture));
+            CsvFormatting.Append(b.Append(','), s.Session, provider: CultureInfo.InvariantCulture);
+            CsvFormatting.Append(b.Append(','), s.Sequence, provider: CultureInfo.InvariantCulture);
             Text(b, sampleStatus);
-            Text(b, s.Frame.ToString(CultureInfo.InvariantCulture));
+            CsvFormatting.Append(b.Append(','), s.Frame, provider: CultureInfo.InvariantCulture);
             Text(b, s.Phase == 0 ? "Update" : "LateUpdate");
             Number(b, s.ReadQuestMs, true, "F3");
             Number(b, s.ReadQuestMs - clockDiff, clockReady, "F3");
@@ -203,7 +204,9 @@ namespace GameLogic
             Flag(b, timing); Flag(b, s.Has(EyeGeometryFlags.SdkRead)); Flag(b, s.Has(EyeGeometryFlags.WorldTransform));
             Flag(b, s.Has(EyeGeometryFlags.LeftSdkValid)); Number(b, s.LeftConfidence, s.Has(EyeGeometryFlags.SdkRead));
             Flag(b, s.Has(EyeGeometryFlags.RightSdkValid)); Number(b, s.RightConfidence, s.Has(EyeGeometryFlags.SdkRead));
-            Number(b, s.MinimumHitConfidence); Text(b, s.LayerMask.ToString(CultureInfo.InvariantCulture)); Number(b, s.MaxDistance);
+            Number(b, s.MinimumHitConfidence);
+            CsvFormatting.Append(b.Append(','), s.LayerMask, provider: CultureInfo.InvariantCulture);
+            Number(b, s.MaxDistance);
             Vector(b, s.WorldScale, s.Has(EyeGeometryFlags.WorldTransform));
             Ray(b, s.LeftOrigin, s.LeftDirection, s.Has(EyeGeometryFlags.LeftRay));
             Ray(b, s.RightOrigin, s.RightDirection, s.Has(EyeGeometryFlags.RightRay));
@@ -211,7 +214,20 @@ namespace GameLogic
             Flag(b, s.Has(EyeGeometryFlags.RaycastAttempted));
             bool hit = s.Has(EyeGeometryFlags.Hit);
             Flag(b, hit); Vector(b, s.HitPoint, hit); Number(b, s.HitDistance, hit);
-            Text(b, hit ? s.ColliderInstanceId.ToString(CultureInfo.InvariantCulture) : string.Empty);
+            b.Append(',');
+            if (hit) CsvFormatting.Append(b, s.ColliderInstanceId, provider: CultureInfo.InvariantCulture);
+        }
+
+        private static string CsvStatus(EyeGeometryDecodeStatus status)
+        {
+            switch (status)
+            {
+                case EyeGeometryDecodeStatus.Missing: return "Missing";
+                case EyeGeometryDecodeStatus.Valid: return "Valid";
+                case EyeGeometryDecodeStatus.UnsupportedVersion: return "UnsupportedVersion";
+                case EyeGeometryDecodeStatus.Malformed: return "Malformed";
+                default: return status.ToString();
+            }
         }
 
         private static void Ray(StringBuilder b, Vector3 origin, Vector3 direction, bool valid)
@@ -221,7 +237,7 @@ namespace GameLogic
         private static void Flag(StringBuilder b, bool value) => Text(b, value ? "true" : "false");
         private static void Text(StringBuilder b, string value) { b.Append(',').Append(value); }
         private static void Number(StringBuilder b, double v, bool valid = true, string format = "G9")
-        { b.Append(','); if (valid && Finite(v)) b.Append(v.ToString(format, CultureInfo.InvariantCulture)); }
+        { b.Append(','); if (valid && Finite(v)) CsvFormatting.Append(b, v, format, CultureInfo.InvariantCulture); }
         private static void Put(byte[] b, ref int p, ulong value, int count)
         { for (int i = 0; i < count; i++) { b[p++] = (byte)value; value >>= 8; } }
         private static ulong Get(byte[] b, ref int p, int count)

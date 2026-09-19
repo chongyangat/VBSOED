@@ -6,6 +6,7 @@
     <Nullable>disable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Assets/GameScripts/Runtime/Recording/CsvFormatting.cs" Link="Production/CsvFormatting.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/Recording/EyeMotionCalibrationWriter.cs" Link="Production/EyeMotionCalibrationWriter.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/Recording/EyeMotionCalibrationProtocol.cs" Link="Production/EyeMotionCalibrationProtocol.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/Recording/EyeMotionCalibrationProjection.cs" Link="Production/EyeMotionCalibrationProjection.cs" />

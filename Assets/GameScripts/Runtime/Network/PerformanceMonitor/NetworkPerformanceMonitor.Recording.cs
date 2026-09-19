@@ -150,7 +150,9 @@ namespace GameMain
 
             _recordingThreadRunning = false;
             _recordingEvent.Set(); // 唤醒线程
-            _recordingThread.Join(1000); // 等待最多1秒
+            // A slow disk must not let Stop dispose the writer while this worker
+            // is still draining accepted rows. Match the other CSV recorders.
+            _recordingThread.Join();
             Debug.Log("[NetworkPerformanceMonitor] 录制写入线程已停止");
         }
 
@@ -164,6 +166,7 @@ namespace GameMain
         /// </summary>
         private void RecordingThreadLoop()
         {
+            var lineBuffer = new CsvLineBuffer(_recordingWriter);
             while (true)
             {
                 // 等待数据
@@ -196,8 +199,8 @@ namespace GameMain
                     {
                         if (_recordingWriter != null)
                         {
-                            string line = FormatRecordingLine(dataToWrite);
-                            _recordingWriter.WriteLine(line);
+                            FormatRecordingLine(dataToWrite);
+                            lineBuffer.WriteLine(_recordingSb);
                         }
                     }
                     catch (Exception e)
@@ -237,7 +240,9 @@ namespace GameMain
         /// </summary>
         private void StopRecordingInternal()
         {
-            _isRecording = false;
+            // Close admission under the same lock used by receive callbacks.
+            // A callback already waiting for it cannot enqueue after the drain.
+            lock (_queueLock) _isRecording = false;
             _recordingFilePath = string.Empty;
 
             // 停止写入线程
@@ -276,9 +281,11 @@ namespace GameMain
                 // 直接入队结构体，由录制线程负责格式化
                 lock (_queueLock)
                 {
+                    if (!_isRecording || _recordingWriter == null) return;
                     _recordingQueue.Enqueue(data);
+                    // Signal before Stop can close admission and dispose the event.
+                    _recordingEvent.Set();
                 }
-                _recordingEvent.Set(); // 唤醒写入线程
             }
             catch (Exception e)
             {
@@ -288,23 +295,24 @@ namespace GameMain
 
         /// <summary>
         /// 将 PerformanceData 格式化为 CSV 行（仅录制线程调用）
-        /// 使用可复用的 StringBuilder 减少字符串分配
+        /// 保留原格式，将数值直接追加到复用缓冲，不创建最终行字符串
         /// </summary>
-        private string FormatRecordingLine(PerformanceData data)
+        private void FormatRecordingLine(PerformanceData data)
         {
             _recordingSb.Clear();
 
             // 递增序号
             _recordingIndex++;
 
-            _recordingSb.Append(_recordingIndex).Append(',');
+            CsvFormatting.Append(_recordingSb, _recordingIndex).Append(',');
             _recordingSb.Append(data.sampleTimestamp).Append(',');
 
             // 发出时间（UTC+8）
             if (data.sentTimestamp > 0)
             {
                 DateTime dateTime = new DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(data.sentTimestamp);
-                _recordingSb.Append(FormatTimestamp(dateTime));
+                // Match FormatTimestamp's UTC+8 and current-culture semantics.
+                CsvFormatting.Append(_recordingSb, dateTime.AddHours(8), "yyyy-MM-dd HH:mm:ss.fff");
             }
             _recordingSb.Append(',');
 
@@ -324,13 +332,11 @@ namespace GameMain
             _recordingSb.Append(',').Append(data.measurementType ?? string.Empty);
             _recordingSb.Append(',').Append(data.syncValid ? "true" : "false");
             _recordingSb.Append(',').Append(data.syncState ?? string.Empty);
-            _recordingSb.Append(',').Append(data.clockOffsetMs.ToString("F3", CultureInfo.InvariantCulture));
-            _recordingSb.Append(',').Append(data.syncRttMs.ToString("F3", CultureInfo.InvariantCulture));
-            _recordingSb.Append(',').Append(data.syncAgeMs.ToString("F1", CultureInfo.InvariantCulture));
-            _recordingSb.Append(',').Append(data.offsetUncertaintyMs.ToString("F3", CultureInfo.InvariantCulture));
-            _recordingSb.Append(',').Append(data.syncSampleCount);
-
-            return _recordingSb.ToString();
+            CsvFormatting.Append(_recordingSb.Append(','), data.clockOffsetMs, "F3", CultureInfo.InvariantCulture);
+            CsvFormatting.Append(_recordingSb.Append(','), data.syncRttMs, "F3", CultureInfo.InvariantCulture);
+            CsvFormatting.Append(_recordingSb.Append(','), data.syncAgeMs, "F1", CultureInfo.InvariantCulture);
+            CsvFormatting.Append(_recordingSb.Append(','), data.offsetUncertaintyMs, "F3", CultureInfo.InvariantCulture);
+            CsvFormatting.Append(_recordingSb.Append(','), data.syncSampleCount);
         }
 
         private const string CsvHeader =
@@ -352,7 +358,7 @@ namespace GameMain
         {
             if (!appendNegativeSign || value >= 0)
             {
-                sb.Append(value.ToString("F2", CultureInfo.InvariantCulture));
+                CsvFormatting.Append(sb, value, "F2", CultureInfo.InvariantCulture);
             }
             else
             {

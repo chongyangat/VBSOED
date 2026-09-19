@@ -7,6 +7,7 @@
     <DefineConstants>$(DefineConstants);MANAGER_SERVER</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Assets/GameScripts/Runtime/Recording/CsvFormatting.cs" Link="Production/CsvFormatting.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/Recording/QuestSystemEyeCalibrationGate.cs" Link="Production/QuestSystemEyeCalibrationGate.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/Recording/EyeMotionCalibrationManager.cs" Link="Production/EyeMotionCalibrationManager.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/Recording/ExperimentRecordingDirectory.cs" Link="Production/ExperimentRecordingDirectory.cs" />

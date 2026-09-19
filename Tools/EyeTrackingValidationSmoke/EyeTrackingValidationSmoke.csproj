@@ -7,6 +7,7 @@
     <UnityEditorPath Condition="'$(UnityEditorPath)' == ''">D:/Program Files/unity/2022.3.62f3/Editor</UnityEditorPath>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Assets/GameScripts/Runtime/Recording/CsvFormatting.cs" Link="Production/CsvFormatting.cs" />
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(UnityEditorPath)/Data/Managed/UnityEngine/UnityEngine.CoreModule.dll</HintPath></Reference>
     <Reference Include="Mirror"><HintPath>../../Library/ScriptAssemblies/Mirror.dll</HintPath></Reference>
     <Compile Include="../../Assets/GameScripts/Runtime/Recording/EyeTrackingValidationMetrics.cs" Link="Production/EyeTrackingValidationMetrics.cs" />

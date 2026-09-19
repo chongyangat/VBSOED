@@ -675,6 +675,13 @@ internal static partial class Program
             if (!failOnFlush) throw new IOException("Injected host-test WriteLine failure.");
             base.WriteLine(value);
         }
+        public override void Write(char[] buffer, int index, int count)
+        {
+            // The optimized recorder writes a complete line through this overload.
+            // Keep write-failure injection active for both old and new paths.
+            if (!failOnFlush) throw new IOException("Injected host-test Write(char[]) failure.");
+            base.Write(buffer, index, count);
+        }
         public override void Flush()
         {
             if (failOnFlush) throw new IOException("Injected host-test Flush failure.");
