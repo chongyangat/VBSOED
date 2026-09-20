@@ -359,11 +359,17 @@ namespace Codex.Editor
                 PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.Android);
             string previousProductName = PlayerSettings.productName;
             bool previousBoundarylessBuildRequested = BoundarylessBuildRequested;
+            // gcIncremental is a project-wide setting. Quest uses the legacy GC
+            // for this build policy; restore the user's PC/Editor choice afterward.
+            bool previousIncrementalGc = PlayerSettings.gcIncremental;
             BuildReport report;
             try
             {
                 EditorUserBuildSettings.exportAsGoogleAndroidProject = false;
                 BoundarylessBuildRequested = enableBoundaryless;
+                PlayerSettings.gcIncremental = false;
+                Debug.Log("[CodexQuestBuild] Quest policy: original SDK frame decoding, "
+                    + "incremental GC disabled; OnGUI/CSV optimizations retained.");
                 if (!string.IsNullOrEmpty(temporaryApplicationIdentifier))
                 {
                     PlayerSettings.SetApplicationIdentifier(
@@ -393,6 +399,8 @@ namespace Codex.Editor
                 PlayerSettings.productName = previousProductName;
                 EditorUserBuildSettings.exportAsGoogleAndroidProject = previousExportAsGradleProject;
                 BoundarylessBuildRequested = previousBoundarylessBuildRequested;
+                PlayerSettings.gcIncremental = previousIncrementalGc;
+                Debug.Log($"[CodexQuestBuild] Restored project incremental GC setting: {previousIncrementalGc}");
             }
 
             BuildSummary summary = report.summary;

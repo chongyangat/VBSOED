@@ -15,6 +15,9 @@
 using System;
 using System.Collections.Generic;
 using System.Net;
+#if UNITY_ANDROID && !UNITY_EDITOR
+using System.Runtime.InteropServices;
+#endif
 using System.Threading;
 using UnityEngine;
 using Nokov.SDK;
@@ -836,9 +839,14 @@ public class StreamingClient : MonoBehaviour
             m_receivedFrameSinceConnect = true;
             Interlocked.Exchange(ref m_lastFrameDeliveryTimestamp.m_ticks, NokovHiResTimer.Now().m_ticks);
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Quest retains the pre-optimization SDK decoder and pointer layout.
+            sFrameOfMocapData pFrame = eventArgs.MarshaledFrame;
+#else
             // Copy the effective payload before the existing performance timestamp.
             // The reusable view is consumed synchronously under this callback's lock.
             var pFrame = eventArgs.ApplicationFrame;
+#endif
 
             // 记录 MoCap→PC 链路性能数据
             var monitor = GameMain.NetworkPerformanceMonitor.Instance;
@@ -911,7 +919,12 @@ public class StreamingClient : MonoBehaviour
 
                 for (int boneIdx = 0; boneIdx < skelData.RigidBodyCount; ++boneIdx)
                 {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                    IntPtr ptr = IntPtr.Add(skelData.RigidBodies, Marshal.SizeOf<sRigidBodyData>() * boneIdx);
+                    sRigidBodyData boneData = Marshal.PtrToStructure<sRigidBodyData>(ptr);
+#else
                     sRigidBodyData boneData = skelData.RigidBodies[boneIdx];
+#endif
 
                     Int32 boneId = boneData.Id;
 
@@ -962,6 +975,14 @@ public class StreamingClient : MonoBehaviour
 
             for (int UnLabeledMarkerIdx = 0; UnLabeledMarkerIdx < pFrame.OtherMarkerCount; ++UnLabeledMarkerIdx)
             {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                IntPtr unlabeledMarkers = IntPtr.Add(pFrame.OtherMarkers, 3 * sizeof(float) * UnLabeledMarkerIdx);
+                float[] unlabeledMarker = new float[3];
+                Marshal.Copy(unlabeledMarkers, unlabeledMarker, 0, 3);
+                NokovMarkerState unlabeledMarkerState = GetOrCreateUnlabeledMarkerState(UnLabeledMarkerIdx);
+                unlabeledMarkerState.Position = NokovToUnityTranslation(
+                    unlabeledMarker[0], unlabeledMarker[1], unlabeledMarker[2]);
+#else
                 int coordinateIndex = 3 * UnLabeledMarkerIdx;
                 NokovMarkerState unlabeledMarkerState = GetOrCreateUnlabeledMarkerState(UnLabeledMarkerIdx);
 
@@ -969,6 +990,7 @@ public class StreamingClient : MonoBehaviour
                     pFrame.OtherMarkers[coordinateIndex],
                     pFrame.OtherMarkers[coordinateIndex + 1],
                     pFrame.OtherMarkers[coordinateIndex + 2]);
+#endif
                 unlabeledMarkerState.Size = 0.01f;
                 unlabeledMarkerState.Id = UnLabeledMarkerIdx;
             }

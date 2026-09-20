@@ -1,3 +1,6 @@
+// Quest deliberately keeps the legacy SDK decoder. This reader and its reusable
+// frame types are only compiled for the PC/Editor path verified for this change.
+#if !UNITY_ANDROID || UNITY_EDITOR
 using System;
 using System.Runtime.InteropServices;
 using CSNokovSDK;
@@ -279,3 +282,4 @@ namespace Nokov.SDK
         }
     }
 }
+#endif

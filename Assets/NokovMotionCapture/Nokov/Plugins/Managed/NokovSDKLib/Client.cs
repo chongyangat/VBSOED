@@ -122,12 +122,16 @@ namespace Nokov.SDK
         public class NativeFrameReceivedEventArgs : EventArgs
         {
             private sFrameOfMocapData? m_marshaledFrame;
+#if !UNITY_ANDROID || UNITY_EDITOR
             private NokovFrameReader m_applicationFrameReader;
             private NokovFrameData m_applicationFrame;
             private bool m_applicationFrameValid;
+#endif
             private IntPtr m_nativeFrame;
             private IntPtr m_clientHandle;
+#if !UNITY_ANDROID || UNITY_EDITOR
             internal NativeFrameReceivedEventArgs NextAvailable;
+#endif
 
             public IntPtr ClientHandle
             {
@@ -152,7 +156,9 @@ namespace Nokov.SDK
                 {
                     // Invalidate lazily-evaluated cached marshaled frame.
                     m_marshaledFrame = null;
+#if !UNITY_ANDROID || UNITY_EDITOR
                     m_applicationFrameValid = false;
+#endif
 
                     m_nativeFrame = value;
                 }
@@ -169,6 +175,7 @@ namespace Nokov.SDK
                 }
             }
 
+#if !UNITY_ANDROID || UNITY_EDITOR
             /// <summary>
             /// Borrowed application data, valid only during this synchronous callback.
             /// All native payloads used by the application are copied before returning.
@@ -192,6 +199,7 @@ namespace Nokov.SDK
                     return m_applicationFrame;
                 }
             }
+#endif
         }
 
 
@@ -199,10 +207,15 @@ namespace Nokov.SDK
         private IntPtr m_clientHandle = IntPtr.Zero;
         private static NokovSDKFrameReceivedCallback m_nativeFrameReceivedHandler = FrameReceivedNativeThunk;
         private static NokovNotifyMsgCallback m_NotifyMsgHandler = NotifyMsgEvent;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        // Preserve the pre-optimization SDK callback lifecycle on Quest.
+        private static NativeFrameReceivedEventArgs m_nativeFrameReceivedEventArgs = new NativeFrameReceivedEventArgs();
+#else
         // Each active callback owns its args/buffers. A per-thread free list also
         // keeps a nested callback from overwriting its still-active outer frame.
         [ThreadStatic]
         private static NativeFrameReceivedEventArgs m_availableFrameReceivedEventArgs;
+#endif
         #endregion Private fields
 
         public NokovSDKClient()
@@ -215,6 +228,9 @@ namespace Nokov.SDK
                 throw new NokovSDKException( "NokovSDK_Client_Create returned null handle." );
             }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+            m_nativeFrameReceivedEventArgs.ClientHandle = m_clientHandle;
+#endif
             NokovSDKException.ThrowIfNotOK(retval, "NokovSDK_Client_SetDataDescriptionReceivedCallback failed.");
 
             retval = (int)CNokovSDK.SetDataCallback(m_clientHandle, m_nativeFrameReceivedHandler, m_clientHandle);
@@ -324,6 +340,22 @@ namespace Nokov.SDK
         [MonoPInvokeCallback(typeof(NokovSDKFrameReceivedCallback))]
         public static void FrameReceivedNativeThunk( IntPtr pFrameOfMocapData, IntPtr pUserData )
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Keep the original marshaled-frame cache and shared event argument.
+            // Do not instantiate the PC reusable reader or its context pool.
+            try
+            {
+                if (NativeFrameReceived != null)
+                {
+                    m_nativeFrameReceivedEventArgs.NativeFramePointer = pFrameOfMocapData;
+                    NativeFrameReceived(null, m_nativeFrameReceivedEventArgs);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("ERROR - Exception occurred in FrameReceivedNativeThunk: " + ex.ToString());
+            }
+#else
             var handler = NativeFrameReceived;
             if (handler == null)
                 return;
@@ -352,6 +384,7 @@ namespace Nokov.SDK
                 eventArgs.NextAvailable = m_availableFrameReceivedEventArgs;
                 m_availableFrameReceivedEventArgs = eventArgs;
             }
+#endif
         }
 
         [MonoPInvokeCallback(typeof(NokovNotifyMsgCallback))]

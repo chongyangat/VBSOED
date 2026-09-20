@@ -89,7 +89,11 @@ namespace VBSOED
             try
             {
                 double received = UDPClockSync.GetLocalUnixTimeMsD();
+#if UNITY_ANDROID && !UNITY_EDITOR
+                var frame = args.MarshaledFrame;
+#else
                 var frame = args.ApplicationFrame;
+#endif
                 Conversion conversion = Volatile.Read(ref m_Conversion);
                 if (frame.RigidBodies == null) return;
                 int count = Math.Min(frame.RigidBodyCount, frame.RigidBodies.Length);
