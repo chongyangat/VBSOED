@@ -1,4 +1,4 @@
-﻿using GameBase;
+using GameBase;
 using Mirror;
 using System.Collections.Generic;
 using UnityEngine;
@@ -17,13 +17,14 @@ namespace GameLogic
         /// 同步任务列表。
         /// </summary>
         private TaskList m_SyncTaskList;
+        private bool m_TaskListUpdatePending;
 
         /// <summary>
         /// 尝试绑定 Mirror 生成的同步任务列表。
         /// TaskList 可能晚于 OnTrialReady 到达客户端，绑定成功后
         /// 需主动通知 UI 重新查询，不能依赖已经错过的 SyncList 初始同步回调。
         /// </summary>
-        private bool TryBindSyncTaskList(bool notifyTaskListUpdate)
+        private bool TryBindSyncTaskList()
         {
             if (m_SyncTaskList != null)
             {
@@ -40,10 +41,9 @@ namespace GameLogic
             m_SyncTaskList.m_TaskList.Callback += OnTasksListChange;
             Log.Info($"可同步任务列表已找到，当前任务数：{m_SyncTaskList.m_TaskList.Count}。");
 
-            if (notifyTaskListUpdate)
-            {
-                GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().OnTaskListUpdate();
-            }
+            // A UI query may bind first. Defer one broadcast to OnUpdate so other
+            // consumers also see the initial snapshot, without reentrant queries.
+            m_TaskListUpdatePending = true;
 
             return true;
         }
@@ -56,9 +56,15 @@ namespace GameLogic
             switch (operation)
             {
                 case SyncList<TaskVo>.Operation.OP_ADD:
+                case SyncList<TaskVo>.Operation.OP_INSERT:
                 case SyncList<TaskVo>.Operation.OP_REMOVEAT:
                     // 发送任务列表更新事件
                     GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().OnTaskListUpdate();
+                    break;
+                case SyncList<TaskVo>.Operation.OP_CLEAR:
+                    // Mirror invokes CLEAR before removing the items. Defer the
+                    // notification so UI queries also observe the empty list.
+                    m_TaskListUpdatePending = true;
                     break;
                 case SyncList<TaskVo>.Operation.OP_SET:
                     // 发送任务更新事件
@@ -73,7 +79,7 @@ namespace GameLogic
 
         public void Add(TaskVo task)
         {
-            if (!TryBindSyncTaskList(false))
+            if (!TryBindSyncTaskList())
             {
                 Log.Error($"添加任务失败：可同步任务列表尚未生成，任务ID：{task.id}。");
                 return;
@@ -92,7 +98,7 @@ namespace GameLogic
                 return;
             }
 
-            if (!TryBindSyncTaskList(false))
+            if (!TryBindSyncTaskList())
             {
                 Log.Error($"添加任务列表失败：可同步任务列表尚未生成，任务数量：{list.Count}。");
                 return;
@@ -194,7 +200,7 @@ namespace GameLogic
         /// <returns></returns>
         public List<TaskVo> GetTaskList(ETaskStatus status, int qty, bool isOnlySameGroup)
         {
-            if (!TryBindSyncTaskList(false))
+            if (!TryBindSyncTaskList())
             {
                 Log.Warning("可同步任务列表还未找到，无法获取列表数据。");
                 return null;
@@ -265,12 +271,17 @@ namespace GameLogic
             GameEvent.AddEventListener<int>(ITaskLogicEvent_Event.GiveUp, OnGiveUp);
             GameEvent.AddEventListener<int>(ITaskLogicEvent_Event.Archive, OnArchive);
             // 
-            TryBindSyncTaskList(false);
+            TryBindSyncTaskList();
         }
 
         public override void OnUpdate()
         {
-            TryBindSyncTaskList(true);
+            TryBindSyncTaskList();
+            if (m_TaskListUpdatePending)
+            {
+                m_TaskListUpdatePending = false;
+                GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().OnTaskListUpdate();
+            }
         }
 
         public override void OnDestroy()
@@ -297,6 +308,7 @@ namespace GameLogic
             }
 
             m_SyncTaskList = null;
+            m_TaskListUpdatePending = false;
         }
 
         #endregion

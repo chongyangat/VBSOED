@@ -1,7 +1,6 @@
-﻿using GameFramework.Event;
+using GameFramework.Event;
 using GameMain;
 using System.Collections.Generic;
-using System.Text;
 using UnityEngine;
 using UnityGameFramework.Runtime;
 
@@ -11,71 +10,58 @@ namespace GameLogic
     {
         #region 任务
 
-        /// <summary>
-        /// 是否激活了任意一个目标点
-        /// </summary>
-        //private bool m_IsActivatedAnyTargetPoint = true;
+        // Coalesce SyncList bursts and teleport callbacks. Always query the latest
+        // ordered state after event delivery, rather than activating an OP_SET item.
+        private bool m_RefreshRequested;
 
         private void OnTaskListReceived(List<TaskVo> tasksList, object userData)
         {
             if (userData == null || userData is not string || !(userData as string).Equals(GetType().FullName))
             {
-                // 输出日志
-                Log.Warning("⚠ 任务列表更新，但不是当前模块触发的，忽略。");
                 return;
             }
-            if (tasksList == null || tasksList.Count == 0)
+            if (!isActiveAndEnabled || tasksList == null)
             {
-                Log.Warning("⚠ 任务列表为空，可能已经没有要做的任务了。");
-                //#if !MANAGER_SERVER
-                //                // 人为操作才有效任务列表为空，应该已经做完本次任务。
-                //                if (m_IsActivatedAnyTargetPoint)
-                //                {
-                //                    // TODO 临时，通知任务列表模块为空，需要重新获取任务列表
-                //                    GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().GetTaskList(1, ETaskStatus.UnCompleted, false, "GameLogic.Street.TaskListForm");
-                //                    m_IsActivatedAnyTargetPoint = false;
-                //                    // 人为操作就不更新任务列表
-                //                    return;
-                //                }
-                //#endif
                 return;
             }
-            // 是否激活目标点
-            var isActivateTargetPoint = false;
-            // 检查任务列表中是否有匹配的任务
+            TargetPoint nextPoint = null;
             foreach (var task in tasksList)
             {
-                // 如果任务状态不是未完成，则跳过
                 if (task.Status != ETaskStatus.UnCompleted)
                 {
                     continue;
                 }
-                // 如果任务是匹配的，则激活对应的目标点
                 if (m_TargetPointsList.TryGetValue(task.name, out var targetPoint))
                 {
-                    // 设置任务ID
                     targetPoint.SetTaskId(task.id);
-                    // 激活目标点
-                    targetPoint.gameObject.SetActive(true);
-                    // 输出日志
-                    Log.Info("激活目标点: " + targetPoint.ToString());
-                    // 
-                    isActivateTargetPoint = true;
-                    //m_IsActivatedAnyTargetPoint = true;
+                    // A local completion can precede the server's OP_SET. Do not
+                    // re-show/re-trigger that same task while awaiting its echo.
+                    if (!targetPoint.IsAwaitingCompletion)
+                    {
+                        nextPoint = targetPoint;
+                    }
                 }
-            }
-            // 如果没有匹配的任务，则输出
-            if (!isActivateTargetPoint)
-            {
-                // 输出任务表中各项的名称
-                var log = new StringBuilder();
-                foreach (var task in tasksList)
+                else
                 {
-                    log.AppendLine(task.name);
+                    Log.Warning($"街道任务没有匹配的目标点：{task.name}，TaskId:{task.id}");
                 }
-                
-                // 输出日志
-                Log.Warning($"没有匹配的任务（总任务：{tasksList.Count}），没有激活目标点：\n{log}");
+                break;
+            }
+
+            // Empty lists (including task removal) hide stale points. Only the
+            // first unfinished task may be active on either PC or Quest.
+            foreach (var point in m_TargetPointsList.Values)
+            {
+                bool shouldBeActive = point == nextPoint;
+                if (point.gameObject.activeSelf == shouldBeActive)
+                {
+                    continue;
+                }
+                point.gameObject.SetActive(shouldBeActive);
+                if (shouldBeActive)
+                {
+                    Log.Info("激活目标点: " + point.ToString());
+                }
             }
         }
 
@@ -84,7 +70,15 @@ namespace GameLogic
         /// </summary>
         public void RequestNextTaskList()
         {
-            GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().GetTaskList(1, ETaskStatus.UnCompleted, false, GetType().FullName);
+            if (isActiveAndEnabled)
+            {
+                m_RefreshRequested = true;
+            }
+        }
+
+        private void OnTaskListUpdate()
+        {
+            RequestNextTaskList();
         }
 
         /// <summary>
@@ -92,29 +86,14 @@ namespace GameLogic
         /// </summary>
         private void OnTaskUpdate(TaskVo task)
         {
-            // 如果任务是匹配的，则修改对应的目标点
-            if (m_TargetPointsList.TryGetValue(task.name, out var matchedTargetPoint))
+#if MANAGER_SERVER
+            if (task.Status == ETaskStatus.Completed
+                && m_TargetPointsList.TryGetValue(task.name, out var point))
             {
-                matchedTargetPoint.gameObject.SetActive(task.Status == ETaskStatus.UnCompleted);
-                // 输出日志
-                Log.Info("更新目标点: " + matchedTargetPoint.ToString() + "，状态: " + task.Status.ToString());
+                point.FollowParticipantCompletion(task.id);
             }
-            // 如果没有点位是激活状态，则请求下一批任务列表
-            var isAllTargetPointUnactivated = true;
-            foreach (var targetPoint in m_TargetPointsList.Values)
-            {
-                if (targetPoint.gameObject.activeSelf)
-                {
-                    isAllTargetPointUnactivated = false;
-                    break;
-                }
-            }
-            if (isAllTargetPointUnactivated)
-            {
-                // 输出日志
-                Log.Info("所有目标点都未激活，请求下一批任务列表");
-                RequestNextTaskList();
-            }
+#endif
+            RequestNextTaskList();
         }
 
         #endregion
@@ -163,14 +142,6 @@ namespace GameLogic
             RequestNextTaskList();
         }
 
-        /// <summary>
-        /// 重置
-        /// </summary>
-        private void ResetSelf()
-        {
-            //m_IsActivatedAnyTargetPoint = false;
-        }
-
         #region U3D
 
         private void Awake()
@@ -182,26 +153,41 @@ namespace GameLogic
         {
             // 监听任务列表更新事件
             GameEvent.AddEventListener<List<TaskVo>, object>(ITaskLogicEvent_Event.OnGetTaskListReturn, OnTaskListReceived);
+            // Late Mirror spawn/initial snapshot and OP_ADD also need to activate
+            // points, not just refresh the task-list UI.
+            GameEvent.AddEventListener(ITaskLogicEvent_Event.OnTaskListUpdate, OnTaskListUpdate);
             // 监听任务更新事件
             GameEvent.AddEventListener<TaskVo>(ITaskLogicEvent_Event.OnTaskUpdate, OnTaskUpdate);
             // 监听试验就绪事件
             GameEvent.AddEventListener(IActorLogicEvent_Event.OnTrialReady, OnTrialReady);
             // 监听传送事件
             GameModule.Event.Subscribe(TeleportPlayerEventArgs.EventId, OnTeleportPlayer);
+            RequestNextTaskList();
+        }
+
+        private void LateUpdate()
+        {
+            if (!m_RefreshRequested)
+            {
+                return;
+            }
+            m_RefreshRequested = false;
+            GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().GetTaskList(
+                1, ETaskStatus.UnCompleted, false, GetType().FullName);
         }
 
         private void OnDisable()
         {
             // 取消监听任务列表更新事件
             GameEvent.RemoveEventListener<List<TaskVo>, object>(ITaskLogicEvent_Event.OnGetTaskListReturn, OnTaskListReceived);
+            GameEvent.RemoveEventListener(ITaskLogicEvent_Event.OnTaskListUpdate, OnTaskListUpdate);
             // 移除任务更新事件监听
             GameEvent.RemoveEventListener<TaskVo>(ITaskLogicEvent_Event.OnTaskUpdate, OnTaskUpdate);
             // 取消监听试验就绪事件
             GameEvent.RemoveEventListener(IActorLogicEvent_Event.OnTrialReady, OnTrialReady);
             // 取消监听传送事件
             GameModule.Event.Unsubscribe(TeleportPlayerEventArgs.EventId, OnTeleportPlayer);
-            // 重置
-            ResetSelf();
+            m_RefreshRequested = false;
         }
 
         #endregion

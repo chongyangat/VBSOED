@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using GameMain;
+using Mirror;
 using UnityEngine;
 using UnityGameFramework.Runtime;
 
@@ -14,6 +15,9 @@ namespace GameLogic
         /// </summary>
 
         private int m_TaskId = -1;
+        private bool m_HasTriggered;
+
+        public bool IsAwaitingCompletion => m_HasTriggered;
 
         /// <summary>
         /// 设置任务点ID
@@ -21,6 +25,11 @@ namespace GameLogic
         /// <param name="taskId"></param>
         public void SetTaskId(int taskId)
         {
+            if (m_TaskId != taskId)
+            {
+                StopTrigger();
+                m_HasTriggered = false;
+            }
             m_TaskId = taskId;
         }
 
@@ -31,20 +40,84 @@ namespace GameLogic
         [Tooltip("触发延时，单位：秒")]
         [SerializeField]
         private float m_TriggerDelay = 1.5f;
+        private readonly HashSet<Collider> m_LocalPlayerColliders = new();
+
+        private static bool IsLocalParticipant(Collider other)
+        {
+#if MANAGER_SERVER
+            // The PC observes the task; its local player and Quest replica must
+            // never submit progress or teleport independently of the participant.
+            return false;
+#else
+            if (!NetworkClient.active || other == null || !other.enabled
+                || !other.gameObject.activeInHierarchy || !other.CompareTag("Player"))
+            {
+                return false;
+            }
+            var identity = other.GetComponentInParent<NetworkIdentity>();
+            return identity != null && identity == NetworkClient.localPlayer
+                && identity.isLocalPlayer && identity.isOwned;
+#endif
+        }
+
+        private void StopTrigger()
+        {
+            CancelInvoke(nameof(Triggle));
+            m_LocalPlayerColliders.Clear();
+            if (m_TimeBar != null)
+            {
+                m_TimeBar.StopUpdate();
+            }
+        }
+
+        public void FollowParticipantCompletion(int taskId)
+        {
+#if MANAGER_SERVER
+            // Preserve PC camera/avatar teleporting, but only after the server's
+            // task state confirms participant completion. Never submit progress here.
+            SetTaskId(taskId);
+            if (m_HasTriggered)
+            {
+                return;
+            }
+            m_HasTriggered = true;
+            gameObject.SetActive(false);
+            TeleportPlayer();
+#endif
+        }
 
         /// <summary>
         /// 延时触发
         /// </summary>
         private void Triggle()
         {
+            if (!isActiveAndEnabled || m_TaskId < 0 || m_HasTriggered)
+            {
+                return;
+            }
+            bool hasLocalParticipant = false;
+            foreach (var other in m_LocalPlayerColliders)
+            {
+                if (IsLocalParticipant(other))
+                {
+                    hasLocalParticipant = true;
+                    break;
+                }
+            }
+            if (!hasLocalParticipant)
+            {
+                StopTrigger();
+                return;
+            }
+            // Latch before sending the command or firing reentrant teleport events.
+            m_HasTriggered = true;
+            gameObject.SetActive(false);
             // 输出日志
             Log.Info($"任务点‘{ToString()}’触发。");
             // 告诉任务系统
             GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().UpdateProgress(m_TaskId, 1);
             // 传送角色去下一个点
             TeleportPlayer();
-            // 关闭当前点
-            gameObject.SetActive(false);
         }
 
         #endregion
@@ -118,8 +191,26 @@ namespace GameLogic
 
         private void OnTriggerEnter(Collider other)
         {
-            // 仅玩家才能触发
-            if (!other.CompareTag("Player"))
+            if (!isActiveAndEnabled || m_TaskId < 0 || m_HasTriggered || !IsLocalParticipant(other))
+            {
+                return;
+            }
+            // Unity may omit Exit for a destroyed/disabled collider. A new entry
+            // must not inherit its elapsed dwell time when nobody valid remains.
+            bool occupied = false;
+            foreach (var current in m_LocalPlayerColliders)
+            {
+                if (IsLocalParticipant(current))
+                {
+                    occupied = true;
+                    break;
+                }
+            }
+            if (!occupied)
+            {
+                StopTrigger();
+            }
+            if (!m_LocalPlayerColliders.Add(other) || m_LocalPlayerColliders.Count != 1)
             {
                 return;
             }
@@ -136,20 +227,19 @@ namespace GameLogic
 
         private void OnTriggerExit(Collider other)
         {
-            // 仅玩家才能触发
-            if (!other.CompareTag("Player"))
+            // Remove the collider that entered even if its tag/ownership changed.
+            if (!m_LocalPlayerColliders.Remove(other) || m_LocalPlayerColliders.Count != 0)
             {
                 return;
             }
             // 输出日志
             Log.Info($"‘{other.gameObject.name}’离开目标‘{gameObject.name}({m_TaskId})’。");
-            // 取消延时触发
-            CancelInvoke(nameof(Triggle));
-            // 隐藏进度条
-            if (m_TimeBar != null)
-            {
-                m_TimeBar.StopUpdate();
-            }
+            StopTrigger();
+        }
+
+        private void OnDisable()
+        {
+            StopTrigger();
         }
 
         #endregion
