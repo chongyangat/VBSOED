@@ -258,7 +258,10 @@ namespace GameMain
                     OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.Medium;
                     break;
                 default:
-                    QualitySettings.pixelLightCount = 0;
+                    // Keep one pixel light available for the experiment's
+                    // synchronized fixture light. Setting this to zero makes the
+                    // Quest scene ignore all runtime light-intensity updates.
+                    QualitySettings.pixelLightCount = 1;
                     QualitySettings.lodBias = 0.45f;
                     OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.High;
                     break;

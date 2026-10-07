@@ -39,19 +39,27 @@ namespace GameLogic
         public float globalIntensity = 1f;
 
         private string m_ScenePath;
+        private bool m_HasLoggedSetFailure;
 
         private void OnEnable()
         {
-            m_ScenePath = gameObject.scene.path;
+            m_ScenePath = gameObject.scene.name;
             CacheFixtureTargets();
             SceneLightIntensitySync.Bind(m_ScenePath, globalIntensity, ApplyIntensity);
+            Debug.LogWarning($"[SceneLightIntensity] Controller scene='{m_ScenePath}' " +
+                $"serializedLights={(lights == null ? 0 : lights.Length)} " +
+                $"fixtureLights={m_DiscoveredLights.Count} emissiveRenderers={m_EmissionTargets.Count}");
         }
 
         private void OnDisable() => SceneLightIntensitySync.Unbind(m_ScenePath, ApplyIntensity);
 
         public void SetIntensity(float intensity)
         {
-            SceneLightIntensitySync.TrySetIntensity(m_ScenePath, intensity);
+            if (!SceneLightIntensitySync.TrySetIntensity(m_ScenePath, intensity) && !m_HasLoggedSetFailure)
+            {
+                m_HasLoggedSetFailure = true;
+                Debug.LogWarning($"[SceneLightIntensity] SetIntensity rejected scene='{m_ScenePath}' value={intensity:F3}");
+            }
         }
 
         void ApplyIntensity(float intensity)
@@ -90,6 +98,7 @@ namespace GameLogic
         private void CacheFixtureTargets()
         {
             m_DiscoveredLights.Clear();
+            m_DiscoveredLightBaselines.Clear();
             m_EmissionTargets.Clear();
 
             // This runs only on scene activation, never while the slider is dragged.
@@ -109,7 +118,19 @@ namespace GameLogic
                     baseIntensity = light.intensity;
                     m_DiscoveredLightBaselines.Add(light, baseIntensity);
                 }
+                // These are runtime-controlled fill lights. Their realtime shadows
+                // are both expensive and unstable when intensity is changed while
+                // the PC camera looks at the ceiling fixtures.
+                light.shadows = LightShadows.None;
                 m_DiscoveredLights.Add(new DiscoveredLight { light = light, baseIntensity = baseIntensity });
+            }
+
+            if (lights != null)
+            {
+                for (int i = 0; i < lights.Length; i++)
+                {
+                    if (lights[i] != null) lights[i].shadows = LightShadows.None;
+                }
             }
 
             Renderer[] sceneRenderers = fixtureRoot.GetComponentsInChildren<Renderer>(true);

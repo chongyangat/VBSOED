@@ -34,6 +34,8 @@ namespace GameMain
             public bool hasSnapshot;
             public bool dirty;
             public double nextRequestAt;
+            public bool hasLoggedRequest;
+            public bool hasLoggedState;
         }
 
         private readonly Dictionary<string, SceneState> m_Scenes = new Dictionary<string, SceneState>();
@@ -65,33 +67,38 @@ namespace GameMain
 
         public static void Bind(string scenePath, float initialIntensity, Action<float> apply)
         {
-            if (string.IsNullOrEmpty(scenePath) || apply == null) return;
+            string sceneKey = NormalizeSceneKey(scenePath);
+            if (string.IsNullOrEmpty(sceneKey) || apply == null) return;
             var instance = Instance;
-            if (!instance.m_Scenes.TryGetValue(scenePath, out SceneState state))
+            if (!instance.m_Scenes.TryGetValue(sceneKey, out SceneState state))
             {
                 state = new SceneState { intensity = Mathf.Clamp(initialIntensity, 0f, 5f) };
-                instance.m_Scenes.Add(scenePath, state);
+                instance.m_Scenes.Add(sceneKey, state);
             }
             state.apply += apply;
             // Retain snapshots while a controller is disabled, but not after scene unload.
             apply(state.intensity);
             state.nextRequestAt = 0;
             state.dirty = true;
+            Debug.LogWarning($"[SceneLightIntensity] Bind key='{sceneKey}' initial={state.intensity:F3} " +
+                $"server={NetworkServer.active} client={NetworkClient.active}");
         }
 
         public static void Unbind(string scenePath, Action<float> apply)
         {
-            if (s_Instance != null && !string.IsNullOrEmpty(scenePath)
-                && s_Instance.m_Scenes.TryGetValue(scenePath, out SceneState state))
+            string sceneKey = NormalizeSceneKey(scenePath);
+            if (s_Instance != null && !string.IsNullOrEmpty(sceneKey)
+                && s_Instance.m_Scenes.TryGetValue(sceneKey, out SceneState state))
                 state.apply -= apply;
         }
 
         public static bool TrySetIntensity(string scenePath, float intensity)
         {
+            string sceneKey = NormalizeSceneKey(scenePath);
             if (float.IsNaN(intensity) || float.IsInfinity(intensity)
                 || (NetworkClient.active && !NetworkServer.active)
-                || s_Instance == null || string.IsNullOrEmpty(scenePath)
-                || !s_Instance.m_Scenes.TryGetValue(scenePath, out SceneState state)) return false;
+                || s_Instance == null || string.IsNullOrEmpty(sceneKey)
+                || !s_Instance.m_Scenes.TryGetValue(sceneKey, out SceneState state)) return false;
 
             float clamped = Mathf.Clamp(intensity, 0f, 5f);
             if (state.intensity == clamped) return true;
@@ -119,7 +126,7 @@ namespace GameMain
             s_Instance = null;
         }
 
-        private void OnSceneUnloaded(Scene scene) => m_Scenes.Remove(scene.path);
+        private void OnSceneUnloaded(Scene scene) => m_Scenes.Remove(NormalizeSceneKey(scene.path));
         private void OnServerDisconnected(NetworkConnectionToClient connection) => m_Subscribers.Remove(connection);
 
         private void Update()
@@ -187,33 +194,62 @@ namespace GameMain
                 if (state.apply == null || state.hasSnapshot || now < state.nextRequestAt) continue;
                 NetworkClient.Send(new SceneLightIntensityRequest { scenePath = entry.Key }, Channels.Reliable);
                 state.nextRequestAt = now + SnapshotRetrySeconds;
+                if (!state.hasLoggedRequest)
+                {
+                    state.hasLoggedRequest = true;
+                    Debug.LogWarning($"[SceneLightIntensity] Quest snapshot request key='{entry.Key}' ready={ready}");
+                }
             }
         }
 
         private void OnSnapshotRequested(NetworkConnectionToClient connection, SceneLightIntensityRequest message)
         {
+            string sceneKey = NormalizeSceneKey(message.scenePath);
             if (!NetworkServer.active || connection == null || !connection.isReady
-                || !connection.isAuthenticated || string.IsNullOrEmpty(message.scenePath)
-                || !m_Scenes.TryGetValue(message.scenePath, out SceneState state)) return;
+                || !connection.isAuthenticated || string.IsNullOrEmpty(sceneKey)
+                || !m_Scenes.TryGetValue(sceneKey, out SceneState state)) return;
             // Opt-in avoids sending an unknown Mirror message to a headset with an older APK.
             m_Subscribers.Add(connection);
             connection.Send(new SceneLightIntensityState
             {
-                scenePath = message.scenePath,
+                scenePath = sceneKey,
                 intensity = state.intensity
             }, Channels.Reliable);
+            Debug.LogWarning($"[SceneLightIntensity] Snapshot served key='{sceneKey}' intensity={state.intensity:F3}");
         }
 
         private void OnStateReceived(SceneLightIntensityState message)
         {
             // Host state remains server-owned. Invalid or unrelated scene messages do nothing.
-            if (NetworkServer.active || string.IsNullOrEmpty(message.scenePath)
+            string sceneKey = NormalizeSceneKey(message.scenePath);
+            if (NetworkServer.active || string.IsNullOrEmpty(sceneKey)
                 || float.IsNaN(message.intensity) || float.IsInfinity(message.intensity)
                 || message.intensity < 0f || message.intensity > 5f
-                || !m_Scenes.TryGetValue(message.scenePath, out SceneState state)) return;
+                || !m_Scenes.TryGetValue(sceneKey, out SceneState state)) return;
             state.intensity = message.intensity;
             state.hasSnapshot = true;
             state.apply?.Invoke(message.intensity);
+            if (!state.hasLoggedState)
+            {
+                state.hasLoggedState = true;
+                Debug.LogWarning($"[SceneLightIntensity] Quest state received key='{sceneKey}' intensity={message.intensity:F3}");
+            }
+        }
+
+        /// <summary>
+        /// YooAsset/AssetBundle scenes can report either an asset path or only a
+        /// scene name on different peers.  The file name is stable on both sides.
+        /// The wire field remains named scenePath for backward source compatibility.
+        /// </summary>
+        private static string NormalizeSceneKey(string scenePath)
+        {
+            if (string.IsNullOrWhiteSpace(scenePath)) return string.Empty;
+            string key = scenePath.Replace('\\', '/').Trim();
+            int slash = key.LastIndexOf('/');
+            if (slash >= 0 && slash + 1 < key.Length) key = key.Substring(slash + 1);
+            int dot = key.LastIndexOf('.');
+            if (dot > 0) key = key.Substring(0, dot);
+            return key;
         }
     }
 }
