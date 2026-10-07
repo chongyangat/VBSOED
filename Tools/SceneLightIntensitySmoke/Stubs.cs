@@ -20,7 +20,17 @@ namespace UnityEngine
         }
     }
     public sealed class Light : Object { public float intensity; }
-    public static class Mathf { public static float Clamp(float value, float min, float max) => Math.Clamp(value, min, max); }
+    public static class Mathf
+    {
+        public static float Clamp(float value, float min, float max) => Math.Clamp(value, min, max);
+        public static float Abs(float value) => Math.Abs(value);
+        public static float Max(float a, float b) => Math.Max(a, b);
+    }
+    public static class RenderSettings
+    {
+        public static float ambientIntensity = 1f;
+        public static float reflectionIntensity = 1f;
+    }
     public static class Time { public static double realtimeSinceStartupAsDouble; }
     [AttributeUsage(AttributeTargets.Field)] public sealed class HeaderAttribute : Attribute { public HeaderAttribute(string text) { } }
     public enum RuntimeInitializeLoadType { SubsystemRegistration, BeforeSceneLoad }
@@ -29,7 +39,7 @@ namespace UnityEngine
 }
 namespace UnityEngine.SceneManagement
 {
-    public struct Scene { public string path; }
+    public struct Scene { public string path; public string name; }
     public static class SceneManager
     {
         public static event Action<Scene> sceneUnloaded;
