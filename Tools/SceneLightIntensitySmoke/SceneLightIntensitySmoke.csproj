@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Assets/GameScripts/Runtime/Network/Mirror/SceneLightIntensitySync.cs" Link="Production/SceneLightIntensitySync.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/Network/Mirror/SceneBrightnessFade.cs" Link="Production/SceneBrightnessFade.cs" />
     <Compile Include="../../Assets/GameScripts/HotFix/GameLogic/Server/Environment/ManagerLightController.cs" Link="Production/ManagerLightController.cs" />
   </ItemGroup>
 </Project>

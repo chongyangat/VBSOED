@@ -55,6 +55,7 @@ namespace GameLogic
                 ? gameObject.scene.name
                 : gameObject.scene.path;
             CacheFixtureTargets();
+            SceneBrightnessFade.BindScene(m_ScenePath, globalIntensity);
             SceneLightIntensitySync.Bind(m_ScenePath, globalIntensity, ApplyIntensity);
             Debug.LogWarning($"[SceneLightIntensity] Controller scene='{m_ScenePath}' " +
                 $"serializedLights={(lights == null ? 0 : lights.Length)} " +
@@ -62,7 +63,11 @@ namespace GameLogic
                 $"emissiveRenderers={m_EmissionTargets.Count}");
         }
 
-        private void OnDisable() => SceneLightIntensitySync.Unbind(m_ScenePath, ApplyIntensity);
+        private void OnDisable()
+        {
+            SceneLightIntensitySync.Unbind(m_ScenePath, ApplyIntensity);
+            SceneBrightnessFade.UnbindScene(m_ScenePath);
+        }
 
         private void LateUpdate()
         {
@@ -85,6 +90,7 @@ namespace GameLogic
         void ApplyIntensity(float intensity)
         {
             globalIntensity = intensity;
+            SceneBrightnessFade.SetTargetIntensity(m_ScenePath, intensity);
             if (lights != null)
             {
                 for (int i = 0; i < lights.Length; i++)
