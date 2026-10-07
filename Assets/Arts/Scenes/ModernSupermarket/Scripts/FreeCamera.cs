@@ -6,6 +6,8 @@ using UnityEngine;
 
 public class FreeCamera : MonoBehaviour
 {
+    private const float VerticalLookLimit = 89f;
+
     public float movementSpeed = 10f;
     public float fastMovementSpeed = 100f;
     public float freeLookSensitivity = 3f;
@@ -60,9 +62,14 @@ public class FreeCamera : MonoBehaviour
 
         if (looking)
         {
-            float newRotationX = transform.localEulerAngles.y + Input.GetAxis("Mouse X") * freeLookSensitivity;
-            float newRotationY = transform.localEulerAngles.x - Input.GetAxis("Mouse Y") * freeLookSensitivity;
-            transform.localEulerAngles = new Vector3(newRotationY, newRotationX, 0f);
+            // Unity exposes Euler angles in [0, 360), so accumulating the raw
+            // X value makes the camera cross the 0/360 seam while looking up.
+            // Keep pitch signed and bounded to avoid an abrupt quaternion flip.
+            float yaw = transform.localEulerAngles.y + Input.GetAxis("Mouse X") * freeLookSensitivity;
+            float pitch = Mathf.DeltaAngle(0f, transform.localEulerAngles.x);
+            pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * freeLookSensitivity,
+                -VerticalLookLimit, VerticalLookLimit);
+            transform.localRotation = Quaternion.Euler(pitch, yaw, 0f);
         }
 
         float axis = Input.GetAxis("Mouse ScrollWheel");

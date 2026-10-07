@@ -62,6 +62,29 @@ namespace GameMain
 
 #endif
 
+#if MANAGER_SERVER
+        private static Camera FindManagerCamera()
+        {
+            Camera namedFallback = null;
+            Camera[] cameras = Camera.allCameras;
+            for (int i = 0; i < cameras.Length; i++)
+            {
+                Camera camera = cameras[i];
+                if (camera != null && camera.isActiveAndEnabled
+                    && camera.GetComponent("CameraController") != null)
+                {
+                    return camera;
+                }
+                if (namedFallback == null && camera != null && camera.isActiveAndEnabled
+                    && camera.cameraType == CameraType.Game && camera.gameObject.name == "Main Camera")
+                {
+                    namedFallback = camera;
+                }
+            }
+            return namedFallback;
+        }
+#endif
+
         private void OnTeleportPlayer(object sender, GameEventArgs e)
         {
             TeleportPlayerEventArgs ne = (TeleportPlayerEventArgs)e;
@@ -71,8 +94,16 @@ namespace GameMain
             }
 #if MANAGER_SERVER
             // 移动主相机
-            Camera.main.transform.position = ne.Position;
-            Camera.main.transform.rotation = ne.Rotation;
+            Camera managerCamera = FindManagerCamera();
+            if (managerCamera != null)
+            {
+                managerCamera.transform.position = ne.Position;
+                managerCamera.transform.rotation = ne.Rotation;
+            }
+            else
+            {
+                Log.Error("Manager camera with CameraController was not found during teleport");
+            }
 #else
             // 移动OVR相机
             if (ne.IsUseCurViewPos)

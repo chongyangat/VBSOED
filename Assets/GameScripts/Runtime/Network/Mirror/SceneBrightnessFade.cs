@@ -19,6 +19,7 @@ namespace GameMain
         private const float VisualGamma = 1.35f;
         private const float ActiveAlphaEpsilon = 0.0005f;
         private const float CameraRetrySeconds = 0.5f;
+        private const int FadeCanvasSortingOrder = 32767;
 
         private static SceneBrightnessFade s_Instance;
 
@@ -147,7 +148,10 @@ namespace GameMain
                 m_Canvas = canvasObject.GetComponent<Canvas>();
                 m_Canvas.renderMode = RenderMode.ScreenSpaceCamera;
                 m_Canvas.overrideSorting = true;
-                m_Canvas.sortingOrder = -100;
+                // The fade must be after scene transparents (glass, bottles and
+                // emissive materials), otherwise those renderers can draw over it.
+                // Screen-space overlay UI is still composited by its own canvas.
+                m_Canvas.sortingOrder = FadeCanvasSortingOrder;
                 int uiLayer = LayerMask.NameToLayer("UI");
                 if (uiLayer >= 0) canvasObject.layer = uiLayer;
 
@@ -170,16 +174,22 @@ namespace GameMain
         private void TryBindCamera()
         {
             m_NextCameraSearchAt = Time.unscaledTime + CameraRetrySeconds;
-            GameObject centerEye = FindCenterEyeAnchor();
-            Camera camera = FindActiveCamera(centerEye);
+            // The manager is often debugged in the Unity editor while an OVR
+            // rig is still present in the scene. Only the Android Quest build
+            // should bind the fade to CenterEyeAnchor; editor/Windows builds
+            // must use the rendered PC manager camera.
+            bool xrActive = XRSettings.isDeviceActive && Application.platform == RuntimePlatform.Android;
+            GameObject centerEye = xrActive ? FindCenterEyeAnchor() : null;
+            Camera camera = xrActive ? FindActiveCamera(centerEye) : FindDesktopCamera();
             // A Quest rig can exist for a short time before OVR enables its
             // child camera. Do not bind the PC camera during that interval.
-            if (camera == null && centerEye != null && XRSettings.isDeviceActive)
+            if (camera == null && xrActive && centerEye != null)
             {
                 if (m_Canvas != null) m_Canvas.enabled = false;
                 m_Camera = null;
                 return;
             }
+            if (camera == null) camera = FindDesktopCamera();
             if (camera == null) camera = Camera.main;
             if (camera == null || !camera.isActiveAndEnabled)
             {
@@ -212,6 +222,38 @@ namespace GameMain
                 if (cameras[i] != null && cameras[i].isActiveAndEnabled) return cameras[i];
             }
             return null;
+        }
+
+        private static Camera FindDesktopCamera()
+        {
+            Camera namedFallback = null;
+            Camera[] cameras = Camera.allCameras;
+            for (int i = 0; i < cameras.Length; i++)
+            {
+                Camera camera = cameras[i];
+                if (camera == null || !camera.isActiveAndEnabled || camera.cameraType != CameraType.Game
+                    || camera.targetTexture != null)
+                {
+                    continue;
+                }
+
+                // The manager camera is the only desktop camera with the
+                // third-person controller. Avoid the duplicate Quest MainCamera
+                // tag while running the PC build in the editor.
+                if (camera.GetComponent("CameraController") != null)
+                {
+                    return camera;
+                }
+                if (camera.GetComponent("FreeCamera") != null)
+                {
+                    namedFallback = camera;
+                }
+                else if (namedFallback == null && camera.gameObject.name == "Main Camera")
+                {
+                    namedFallback = camera;
+                }
+            }
+            return namedFallback;
         }
 
         private void ApplyImageState()

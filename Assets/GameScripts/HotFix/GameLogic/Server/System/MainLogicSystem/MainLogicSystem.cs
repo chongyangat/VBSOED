@@ -35,6 +35,27 @@ namespace GameLogic
 #if MANAGER_SERVER
         private const float RemoteQuestRecenterCooldown = 3f;
         private float m_NextRemoteQuestRecenterTime;
+
+        private static Camera FindManagerCamera()
+        {
+            Camera namedFallback = null;
+            Camera[] cameras = Camera.allCameras;
+            for (int i = 0; i < cameras.Length; i++)
+            {
+                Camera camera = cameras[i];
+                if (camera != null && camera.isActiveAndEnabled
+                    && camera.GetComponent<CameraController>() != null)
+                {
+                    return camera;
+                }
+                if (namedFallback == null && camera != null && camera.isActiveAndEnabled
+                    && camera.cameraType == CameraType.Game && camera.gameObject.name == "Main Camera")
+                {
+                    namedFallback = camera;
+                }
+            }
+            return namedFallback;
+        }
 #endif
 
         #region 视角恢复
@@ -1250,7 +1271,9 @@ namespace GameLogic
                     cameraTarget.position = ne.Position + Vector3.up;
                 }
 
-                var mainCamera = Camera.main;
+                // Launcher contains both the PC manager camera and the Quest
+                // CenterEyeAnchor, so Camera.main is not deterministic here.
+                var mainCamera = FindManagerCamera();
                 var cameraController = mainCamera != null
                     ? mainCamera.GetComponent<CameraController>()
                     : null;

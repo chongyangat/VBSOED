@@ -3856,7 +3856,7 @@ MonoBehaviour:
   target: {fileID: 0}
   offsetVector: {x: 0, y: 0.23, z: 0}
   cameraOffsetVector: {x: 0, y: 0, z: 0}
-  smartPivot: 1
+  smartPivot: 0
   occlusionCheck: 0
   thicknessCheck: 0
   desiredDistance: 2
