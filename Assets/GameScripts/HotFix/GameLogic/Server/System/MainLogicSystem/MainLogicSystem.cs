@@ -796,6 +796,23 @@ namespace GameLogic
 #if !MANAGER_SERVER
             // 停止眼动模块
             StopGaze();
+#else
+            // 场景卸载前先销毁服务端网络实例，避免重置或下一轮试验残留对象。
+            foreach (var spawnedNetObj in m_SpawnedNetObjsList)
+            {
+                if (spawnedNetObj != null && spawnedNetObj.m_Instance != null)
+                {
+                    if (NetworkServer.active)
+                    {
+                        NetworkServer.Destroy(spawnedNetObj.m_Instance);
+                    }
+                    else
+                    {
+                        Object.Destroy(spawnedNetObj.m_Instance);
+                    }
+                    spawnedNetObj.m_Instance = null;
+                }
+            }
 #endif
             // 注销网络物品
             ClientUnregisterNetObjs();
@@ -871,26 +888,61 @@ namespace GameLogic
 
 #if MANAGER_SERVER
 
+        private sealed class SpawnPlacement
+        {
+            public Vector3 Position;
+            public Vector3 Rotation;
+        }
+
+        private Dictionary<int, SpawnPlacement> m_ActiveProductPlacements;
+        private int m_ProductLayoutRevision;
+        private bool m_ProductLayoutResetInProgress;
+
         /// <summary>
         /// 客户端注册网络对象
         /// </summary>
         /// <param name="objConfigsList">网络对象配置列表</param>
         /// <returns></returns>
-        private async System.Threading.Tasks.Task HostRegisterNetObjs(Dictionary<int, cfg.ObjBase> objConfigsList)
+        private async System.Threading.Tasks.Task HostRegisterNetObjs(
+            Dictionary<int, cfg.ObjBase> objConfigsList,
+            int? productLayoutSeed = null)
         {
-            if(objConfigsList == null)
+            if (objConfigsList == null)
             {
                 // 输出日志
                 Log.Info($"网络对象列表为空，不能生成");
                 return;
             }
-            // 遍历配置列表
-            var count = objConfigsList.Count;
+
+            // 重用已经加载的预置体，重置布局时只销毁网络实例，避免重复加载资源。
+            var cachedPrefabs = m_SpawnedNetObjsList
+                .Where(item => item != null && item.m_Prefab != null)
+                .GroupBy(item => item.id)
+                .ToDictionary(group => group.Key, group => group.First().m_Prefab);
+            m_SpawnedNetObjsList.Clear();
+
+            if (IsProductSpawnList())
+            {
+                int layoutSeed = productLayoutSeed ?? CreateProductLayoutSeed();
+                m_ActiveProductPlacements = BuildProductLayout(objConfigsList, layoutSeed);
+            }
+            else
+            {
+                m_ActiveProductPlacements = null;
+            }
+
+            var orderedConfigs = objConfigsList.OrderBy(item => item.Key).ToList();
+            var count = orderedConfigs.Count;
             for (int index = 0; index < count; index++)
             {
-                var objConfig = objConfigsList.ElementAt(index);
+                var objConfig = orderedConfigs[index];
                 // 服务端的客户端可以直接生成
-                var objPrefab = await GameModule.Resource.LoadAssetAsync<GameObject>(objConfig.Value.PrefabPath);
+                GameObject objPrefab;
+                if (!cachedPrefabs.TryGetValue(objConfig.Key, out objPrefab))
+                {
+                    objPrefab = await GameModule.Resource.LoadAssetAsync<GameObject>(objConfig.Value.PrefabPath);
+                }
+
                 // 生成网络对象
                 var cloneObj = Instantiate(objConfig.Key, objPrefab, objConfig.Value);
                 // 生成网络对象
@@ -901,13 +953,149 @@ namespace GameLogic
                     id = objConfig.Key,
                     m_Config = objConfig.Value,
                     m_IsLoadAsAssetOnly = true,
-                    m_Prefab = objPrefab
+                    m_Prefab = objPrefab,
+                    m_Instance = cloneObj
                 });
                 // 更新进度
                 GameEvent.Send(StringId.StringToHash("Progress"), index / (float)count);
             }
         }
+
+        private bool IsProductSpawnList()
+        {
+            if (m_CurSelScene == null)
+            {
+                return false;
+            }
+
+            var spawnConfig = ConfigSystem.Instance.Tables.TbObjSpawnList.Get(m_CurSelScene.ObjsSpawnListId);
+            return spawnConfig != null && spawnConfig.Type == EObjType.PRODUCT;
+        }
+
+        private int CreateProductLayoutSeed()
+        {
+            m_ProductLayoutRevision++;
+            return unchecked(System.Environment.TickCount
+                ^ (m_ProductLayoutRevision * 486187739)
+                ^ m_CurSelSceneId);
+        }
+
+        private Dictionary<int, SpawnPlacement> BuildProductLayout(
+            Dictionary<int, cfg.ObjBase> objConfigsList,
+            int seed)
+        {
+            var orderedConfigs = objConfigsList.OrderBy(item => item.Key).ToList();
+            var slots = orderedConfigs
+                .Select(item => new SpawnPlacement
+                {
+                    Position = new Vector3(item.Value.Position.X, item.Value.Position.Y, item.Value.Position.Z),
+                    Rotation = new Vector3(item.Value.Rotation.X, item.Value.Rotation.Y, item.Value.Rotation.Z)
+                })
+                .ToList();
+
+            var random = new System.Random(seed);
+            for (int index = slots.Count - 1; index > 0; index--)
+            {
+                int swapIndex = random.Next(index + 1);
+                var slot = slots[index];
+                slots[index] = slots[swapIndex];
+                slots[swapIndex] = slot;
+            }
+
+            var placements = new Dictionary<int, SpawnPlacement>(orderedConfigs.Count);
+            for (int index = 0; index < orderedConfigs.Count; index++)
+            {
+                placements[orderedConfigs[index].Key] = slots[index];
+            }
+
+            Log.Info($"[ProductLayout] seed={seed}, productCount={placements.Count}");
+            return placements;
+        }
+
+        /// <summary>
+        /// PC 管理端请求重新随机商品布局。服务端销毁现有商品并重新生成，Mirror 会同步到 Quest。
+        /// </summary>
+        public static bool RequestProductLayoutReset()
+        {
+            return Instance.TryResetProductLayout();
+        }
+
+        private bool TryResetProductLayout()
+        {
+            if (!m_IsTrialStarted || m_CurSelScene == null)
+            {
+                Log.Warning("[ProductLayout] reset ignored: no active trial");
+                return false;
+            }
+
+            if (m_ProductLayoutResetInProgress)
+            {
+                Log.Warning("[ProductLayout] reset ignored: a reset is already in progress");
+                return false;
+            }
+
+            var objConfigsList = GetSpawnObjsForScene(m_CurSelScene.ObjsSpawnListId);
+            if (objConfigsList == null || objConfigsList.Count == 0 || !IsProductSpawnList())
+            {
+                Log.Warning("[ProductLayout] reset ignored: current scene has no product spawn list");
+                return false;
+            }
+
+            m_ProductLayoutResetInProgress = true;
+            int seed = CreateProductLayoutSeed();
+            ResetProductLayoutAsync(objConfigsList, seed).Forget();
+            return true;
+        }
+
+        private async UniTask ResetProductLayoutAsync(
+            Dictionary<int, cfg.ObjBase> objConfigsList,
+            int seed)
+        {
+            try
+            {
+                foreach (var spawnedNetObj in m_SpawnedNetObjsList)
+                {
+                    if (spawnedNetObj == null || spawnedNetObj.m_Instance == null)
+                    {
+                        continue;
+                    }
+
+                    if (NetworkServer.active)
+                    {
+                        NetworkServer.Destroy(spawnedNetObj.m_Instance);
+                    }
+                    else
+                    {
+                        Object.Destroy(spawnedNetObj.m_Instance);
+                    }
+
+                    spawnedNetObj.m_Instance = null;
+                }
+
+                if (!m_IsTrialStarted)
+                {
+                    Log.Warning("[ProductLayout] reset cancelled: trial stopped while destroying instances");
+                    return;
+                }
+
+                await HostRegisterNetObjs(objConfigsList, seed);
+                Log.Info($"[ProductLayout] reset completed, seed={seed}");
+            }
+            catch (System.Exception ex)
+            {
+                Log.Error($"[ProductLayout] reset failed: {ex}");
+            }
+            finally
+            {
+                m_ProductLayoutResetInProgress = false;
+            }
+        }
 #else
+        public static bool RequestProductLayoutReset()
+        {
+            return false;
+        }
+
         /// <summary>
         /// 客户端注册网络对象
         /// </summary>
@@ -961,12 +1149,23 @@ namespace GameLogic
         /// <returns></returns>
         private GameObject Instantiate(int id, GameObject objPrefab, ObjBase objConfig)
         {
+            Vector3 position = new Vector3(objConfig.Position.X, objConfig.Position.Y, objConfig.Position.Z);
+            Vector3 rotation = new Vector3(objConfig.Rotation.X, objConfig.Rotation.Y, objConfig.Rotation.Z);
+#if MANAGER_SERVER
+            if (m_ActiveProductPlacements != null
+                && m_ActiveProductPlacements.TryGetValue(id, out var placement))
+            {
+                position = placement.Position;
+                rotation = placement.Rotation;
+            }
+#endif
+
             // 生成对象
             var cloneObj = Object.Instantiate(objPrefab,
-                        new Vector3(objConfig.Position.X, objConfig.Position.Y, objConfig.Position.Z),
-                        Quaternion.Euler(objConfig.Rotation.X, objConfig.Rotation.Y, objConfig.Rotation.Z));
+                        position,
+                        Quaternion.Euler(rotation));
             // 根据配置文件重新命名
-            objPrefab.name = objConfig.Name;
+            cloneObj.name = objConfig.Name;
             // 根据对象类型处理
             var ObjsSpawnConfig = ConfigSystem.Instance.Tables.TbObjSpawnList.Get(m_CurSelScene.ObjsSpawnListId);
             switch (ObjsSpawnConfig.Type)
@@ -1023,6 +1222,12 @@ namespace GameLogic
                     Object.Destroy(spawnedNetObj.m_Prefab);
                 }
             }
+
+            m_SpawnedNetObjsList.Clear();
+#if MANAGER_SERVER
+            m_ActiveProductPlacements = null;
+            m_ProductLayoutResetInProgress = false;
+#endif
         }
 
         /// <summary>
@@ -1049,6 +1254,11 @@ namespace GameLogic
             /// 对象预置体
             /// </summary>
             public GameObject m_Prefab;
+
+            /// <summary>
+            /// 当前网络实例。PC 端重置布局时只销毁实例并复用已加载预置体。
+            /// </summary>
+            public GameObject m_Instance;
         }
 
         #endregion
