@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using Mirror;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -66,13 +65,12 @@ namespace GameMain
 
         public static void Bind(string scenePath, float initialIntensity, Action<float> apply)
         {
-            string key = NormalizeSceneKey(scenePath);
-            if (string.IsNullOrEmpty(key) || apply == null) return;
+            if (string.IsNullOrEmpty(scenePath) || apply == null) return;
             var instance = Instance;
-            if (!instance.m_Scenes.TryGetValue(key, out SceneState state))
+            if (!instance.m_Scenes.TryGetValue(scenePath, out SceneState state))
             {
                 state = new SceneState { intensity = Mathf.Clamp(initialIntensity, 0f, 5f) };
-                instance.m_Scenes.Add(key, state);
+                instance.m_Scenes.Add(scenePath, state);
             }
             state.apply += apply;
             // Retain snapshots while a controller is disabled, but not after scene unload.
@@ -83,9 +81,8 @@ namespace GameMain
 
         public static void Unbind(string scenePath, Action<float> apply)
         {
-            string key = NormalizeSceneKey(scenePath);
-            if (s_Instance != null && !string.IsNullOrEmpty(key)
-                && s_Instance.TryFindState(key, out _, out SceneState state))
+            if (s_Instance != null && !string.IsNullOrEmpty(scenePath)
+                && s_Instance.m_Scenes.TryGetValue(scenePath, out SceneState state))
                 state.apply -= apply;
         }
 
@@ -93,8 +90,8 @@ namespace GameMain
         {
             if (float.IsNaN(intensity) || float.IsInfinity(intensity)
                 || (NetworkClient.active && !NetworkServer.active)
-                || s_Instance == null || string.IsNullOrEmpty(NormalizeSceneKey(scenePath))
-                || !s_Instance.TryFindState(scenePath, out _, out SceneState state)) return false;
+                || s_Instance == null || string.IsNullOrEmpty(scenePath)
+                || !s_Instance.m_Scenes.TryGetValue(scenePath, out SceneState state)) return false;
 
             float clamped = Mathf.Clamp(intensity, 0f, 5f);
             if (state.intensity == clamped) return true;
@@ -122,73 +119,8 @@ namespace GameMain
             s_Instance = null;
         }
 
-        private void OnSceneUnloaded(Scene scene)
-        {
-            string key = NormalizeSceneKey(scene.path);
-            if (m_Scenes.Remove(key)) return;
-
-            // If the controller had to use Scene.name because Scene.path was
-            // empty, Unity may still report the full path on unload. Remove the
-            // unambiguous name alias as well to avoid leaking the old snapshot.
-            string sceneName = SceneNameFromKey(string.IsNullOrEmpty(scene.name) ? key : scene.name);
-            if (string.IsNullOrEmpty(sceneName)) return;
-            string alias = null;
-            foreach (string existingKey in m_Scenes.Keys)
-            {
-                if (string.Equals(SceneNameFromKey(existingKey), sceneName, StringComparison.OrdinalIgnoreCase))
-                {
-                    if (alias != null) return;
-                    alias = existingKey;
-                }
-            }
-            if (alias != null) m_Scenes.Remove(alias);
-        }
+        private void OnSceneUnloaded(Scene scene) => m_Scenes.Remove(scene.path);
         private void OnServerDisconnected(NetworkConnectionToClient connection) => m_Subscribers.Remove(connection);
-
-        private static string NormalizeSceneKey(string sceneKey)
-        {
-            return string.IsNullOrWhiteSpace(sceneKey) ? string.Empty : sceneKey.Replace('\\', '/').Trim();
-        }
-
-        private static string SceneNameFromKey(string sceneKey)
-        {
-            string normalized = NormalizeSceneKey(sceneKey);
-            return string.IsNullOrEmpty(normalized) ? string.Empty : Path.GetFileNameWithoutExtension(normalized);
-        }
-
-        // Prefer the exact asset path. If one peer reports only Scene.name (or
-        // uses different path separators), accept an unambiguous scene-name
-        // match so requests/states are not silently discarded.
-        private bool TryFindState(string sceneKey, out string resolvedKey, out SceneState state)
-        {
-            resolvedKey = NormalizeSceneKey(sceneKey);
-            if (string.IsNullOrEmpty(resolvedKey))
-            {
-                state = null;
-                return false;
-            }
-            if (m_Scenes.TryGetValue(resolvedKey, out state)) return true;
-
-            string requestedName = SceneNameFromKey(resolvedKey);
-            if (string.IsNullOrEmpty(requestedName)) return false;
-            string candidateKey = null;
-            SceneState candidate = null;
-            foreach (KeyValuePair<string, SceneState> entry in m_Scenes)
-            {
-                if (!string.Equals(SceneNameFromKey(entry.Key), requestedName, StringComparison.OrdinalIgnoreCase)) continue;
-                if (candidate != null)
-                {
-                    state = null;
-                    resolvedKey = string.Empty;
-                    return false;
-                }
-                candidateKey = entry.Key;
-                candidate = entry.Value;
-            }
-            resolvedKey = candidateKey;
-            state = candidate;
-            return candidate != null;
-        }
 
         private void Update()
         {
@@ -262,12 +194,12 @@ namespace GameMain
         {
             if (!NetworkServer.active || connection == null || !connection.isReady
                 || !connection.isAuthenticated || string.IsNullOrEmpty(message.scenePath)
-                || !TryFindState(message.scenePath, out string resolvedKey, out SceneState state)) return;
+                || !m_Scenes.TryGetValue(message.scenePath, out SceneState state)) return;
             // Opt-in avoids sending an unknown Mirror message to a headset with an older APK.
             m_Subscribers.Add(connection);
             connection.Send(new SceneLightIntensityState
             {
-                scenePath = resolvedKey,
+                scenePath = message.scenePath,
                 intensity = state.intensity
             }, Channels.Reliable);
         }
@@ -278,7 +210,7 @@ namespace GameMain
             if (NetworkServer.active || string.IsNullOrEmpty(message.scenePath)
                 || float.IsNaN(message.intensity) || float.IsInfinity(message.intensity)
                 || message.intensity < 0f || message.intensity > 5f
-                || !TryFindState(message.scenePath, out _, out SceneState state)) return;
+                || !m_Scenes.TryGetValue(message.scenePath, out SceneState state)) return;
             state.intensity = message.intensity;
             state.hasSnapshot = true;
             state.apply?.Invoke(message.intensity);

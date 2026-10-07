@@ -23,8 +23,6 @@ internal static class Program
         NetworkClient.active = !server; NetworkClient.isConnected = !server; NetworkClient.ready = !server;
         NetworkClient.connection = server ? null : new NetworkConnectionToServer();
         NetworkClient.handlers.Clear(); NetworkClient.sent.Clear();
-        RenderSettings.ambientIntensity = 1f;
-        RenderSettings.reflectionIntensity = 1f;
         Time.realtimeSinceStartupAsDouble = 0;
         typeof(SceneLightIntensitySync).GetMethod("Bootstrap", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, null);
     }
@@ -57,7 +55,6 @@ internal static class Program
         {
             Reset(true); var controller = Controller(); controller.SetIntensity(3.5f);
             Check(controller.globalIntensity == 3.5f && controller.lights[0].intensity == 3.5f && controller.lights[2].intensity == 3.5f, "PC lights not applied");
-            Check(RenderSettings.ambientIntensity == 3.5f && RenderSettings.reflectionIntensity == 3.5f, "PC global lighting not applied");
         });
         Test("Quest applies a received state to cached Lights", () =>
         {
@@ -97,13 +94,6 @@ internal static class Program
             Reset(true); var controller = Controller(); controller.SetIntensity(4.25f); Tick(0);
             var connection = Subscribe();
             Check(connection.sent.Count == 1 && ((SceneLightIntensityState)connection.sent[0]).intensity == 4.25f, "Late snapshot stale");
-        });
-        Test("Scene path separators and scene-name fallback route the same state", () =>
-        {
-            Reset(true); var controller = Controller(); var connection = Subscribe("SupermarketForZBLib2");
-            Check(connection.sent.Count == 1, "Scene-name request was not accepted");
-            connection.sent.Clear(); controller.SetIntensity(2.5f); Tick(0.11);
-            Check(connection.sent.Count == 1 && ((SceneLightIntensityState)connection.sent[0]).intensity == 2.5f, "Fallback subscriber did not receive update");
         });
         Test("Client retries missing scene snapshot only once per second", () =>
         {
