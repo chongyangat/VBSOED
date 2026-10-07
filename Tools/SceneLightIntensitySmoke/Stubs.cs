@@ -6,12 +6,25 @@ using System.Reflection;
 
 namespace UnityEngine
 {
-    public class Object { public static void DontDestroyOnLoad(Object value) { } }
-    public class MonoBehaviour : Object { public GameObject gameObject; }
+    public class Object
+    {
+        public static void DontDestroyOnLoad(Object value) { }
+        public static T[] FindObjectsOfType<T>(bool includeInactive) where T : Object => Array.Empty<T>();
+    }
+    public class Component : Object
+    {
+        public GameObject gameObject;
+        public Transform transform => gameObject?.transform;
+    }
+    public class MonoBehaviour : Component { }
     public sealed class GameObject : Object
     {
         public UnityEngine.SceneManagement.Scene scene;
-        public GameObject(string name) { }
+        public string name;
+        public readonly Transform transform;
+        public GameObject(string name) { this.name = name; transform = new Transform { gameObject = this }; }
+        public static GameObject Find(string name) => null;
+        public T[] GetComponentsInChildren<T>(bool includeInactive) where T : Object => Array.Empty<T>();
         public T AddComponent<T>() where T : MonoBehaviour, new()
         {
             T component = new T { gameObject = this };
@@ -19,7 +32,38 @@ namespace UnityEngine
             return component;
         }
     }
-    public sealed class Light : Object { public float intensity; }
+    public sealed class Transform : Component
+    {
+        public Transform parent;
+    }
+    public sealed class Light : Component { public float intensity; public LightType type; }
+    public sealed class Renderer : Component
+    {
+        public Material[] sharedMaterials = Array.Empty<Material>();
+        public void GetPropertyBlock(MaterialPropertyBlock block, int materialIndex) { }
+        public void SetPropertyBlock(MaterialPropertyBlock block, int materialIndex) { }
+    }
+    public sealed class Material : Object
+    {
+        public string name;
+        public bool HasProperty(int id) => true;
+        public Color GetColor(int id) => new Color(1, 1, 1, 1);
+    }
+    public sealed class MaterialPropertyBlock
+    {
+        public void SetColor(int id, Color color) { }
+    }
+    public sealed class Shader : Object
+    {
+        public static int PropertyToID(string name) => name.GetHashCode();
+    }
+    public enum LightType { Spot, Directional, Point, Area }
+    public struct Color
+    {
+        public float r, g, b, a;
+        public Color(float r, float g, float b, float a) { this.r = r; this.g = g; this.b = b; this.a = a; }
+        public static Color operator *(Color color, float scale) => new Color(color.r * scale, color.g * scale, color.b * scale, color.a * scale);
+    }
     public static class Mathf { public static float Clamp(float value, float min, float max) => Math.Clamp(value, min, max); }
     public static class Time { public static double realtimeSinceStartupAsDouble; }
     [AttributeUsage(AttributeTargets.Field)] public sealed class HeaderAttribute : Attribute { public HeaderAttribute(string text) { } }
@@ -29,7 +73,15 @@ namespace UnityEngine
 }
 namespace UnityEngine.SceneManagement
 {
-    public struct Scene { public string path; }
+    public struct Scene
+    {
+        public string path;
+        public string name;
+        public static bool operator ==(Scene left, Scene right) => left.path == right.path && left.name == right.name;
+        public static bool operator !=(Scene left, Scene right) => !(left == right);
+        public override bool Equals(object obj) => obj is Scene other && this == other;
+        public override int GetHashCode() => (path, name).GetHashCode();
+    }
     public static class SceneManager
     {
         public static event Action<Scene> sceneUnloaded;
