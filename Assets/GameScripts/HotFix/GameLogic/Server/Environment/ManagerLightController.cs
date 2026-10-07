@@ -15,6 +15,9 @@ namespace GameLogic
         // of the original serialized list. They are discovered once when the scene
         // is enabled so the existing PC -> Quest intensity message also reaches them.
         private readonly List<DiscoveredLight> m_DiscoveredLights = new List<DiscoveredLight>();
+        // A scene main light is rendered independently of URP additional-light
+        // limits, so it provides a stable environment-brightness control on Quest.
+        private readonly List<DiscoveredLight> m_EnvironmentLights = new List<DiscoveredLight>();
         private readonly Dictionary<Light, float> m_DiscoveredLightBaselines = new Dictionary<Light, float>();
         private readonly List<EmissionTarget> m_EmissionTargets = new List<EmissionTarget>();
         private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
@@ -40,20 +43,35 @@ namespace GameLogic
 
         private string m_ScenePath;
         private bool m_HasLoggedSetFailure;
+        private float m_PendingEmissionIntensity;
+        private bool m_EmissionDirty;
 
         private void OnEnable()
         {
-            m_ScenePath = string.IsNullOrEmpty(gameObject.scene.name)
-                ? gameObject.scene.path
-                : gameObject.scene.name;
+            // Keep the original scene path on the wire for older Quest builds.
+            // SceneLightIntensitySync normalizes it for matching, so AssetBundle
+            // and scene-name-only peers remain compatible.
+            m_ScenePath = string.IsNullOrEmpty(gameObject.scene.path)
+                ? gameObject.scene.name
+                : gameObject.scene.path;
             CacheFixtureTargets();
             SceneLightIntensitySync.Bind(m_ScenePath, globalIntensity, ApplyIntensity);
             Debug.LogWarning($"[SceneLightIntensity] Controller scene='{m_ScenePath}' " +
                 $"serializedLights={(lights == null ? 0 : lights.Length)} " +
-                $"fixtureLights={m_DiscoveredLights.Count} emissiveRenderers={m_EmissionTargets.Count}");
+                $"fixtureLights={m_DiscoveredLights.Count} environmentLights={m_EnvironmentLights.Count} " +
+                $"emissiveRenderers={m_EmissionTargets.Count}");
         }
 
         private void OnDisable() => SceneLightIntensitySync.Unbind(m_ScenePath, ApplyIntensity);
+
+        private void LateUpdate()
+        {
+            // UI drag callbacks can arrive more than once in a frame.  Coalesce
+            // emission writes so rendering sees at most one batch per frame.
+            if (!m_EmissionDirty) return;
+            m_EmissionDirty = false;
+            ApplyEmission(m_PendingEmissionIntensity);
+        }
 
         public void SetIntensity(float intensity)
         {
@@ -84,15 +102,34 @@ namespace GameLogic
                 if (target.light != null) target.light.intensity = target.baseIntensity * intensity;
             }
 
-            // Quest's performant URP preset intentionally disables additional lights.
-            // Scaling the fixture's emission keeps the tube visibly coupled to the
-            // synchronized slider without changing the global pipeline or materials.
-            float emissionScale = Mathf.Clamp(intensity, 0f, 5f);
+            // Drive the main directional light as well.  Most supermarket meshes
+            // use baked lightmaps and therefore do not react strongly to point
+            // lights; the main light is the stable cross-platform environment cue.
+            for (int i = 0; i < m_EnvironmentLights.Count; i++)
+            {
+                DiscoveredLight target = m_EnvironmentLights[i];
+                if (target.light != null) target.light.intensity = target.baseIntensity * intensity;
+            }
+
+            m_PendingEmissionIntensity = intensity;
+            m_EmissionDirty = true;
+        }
+
+        private void ApplyEmission(float intensity)
+        {
+            // Quest's performant URP preset disables HDR.  The source emission
+            // values are HDR (roughly 13-24), so direct multiplication saturates
+            // almost the entire 0-5 slider range to white.  Normalize each
+            // material to its own authored peak, then apply the slider as a
+            // 0-5 brightness control in SDR space.
+            float emissionScale = Mathf.Clamp01(intensity / 5f);
             for (int i = 0; i < m_EmissionTargets.Count; i++)
             {
                 EmissionTarget target = m_EmissionTargets[i];
                 if (target.renderer == null) continue;
-                target.block.SetColor(EmissionColorId, target.baseColor * emissionScale);
+                float peak = Mathf.Max(1f, Mathf.Max(target.baseColor.r,
+                    Mathf.Max(target.baseColor.g, target.baseColor.b)));
+                target.block.SetColor(EmissionColorId, target.baseColor * (emissionScale / peak));
                 target.renderer.SetPropertyBlock(target.block, target.materialIndex);
             }
         }
@@ -100,8 +137,30 @@ namespace GameLogic
         private void CacheFixtureTargets()
         {
             m_DiscoveredLights.Clear();
-            m_DiscoveredLightBaselines.Clear();
+            m_EnvironmentLights.Clear();
             m_EmissionTargets.Clear();
+
+            // Keep one scene-local directional light under explicit control.  This
+            // scan runs only on scene activation and never while the slider moves.
+            Light[] allSceneLights = UnityEngine.Object.FindObjectsOfType<Light>(true);
+            for (int i = 0; i < allSceneLights.Length; i++)
+            {
+                Light light = allSceneLights[i];
+                if (light == null || light.type != LightType.Directional
+                    || light.gameObject == null || light.gameObject.scene != gameObject.scene
+                    || ContainsLight(light)) continue;
+
+                if (!m_DiscoveredLightBaselines.TryGetValue(light, out float baseIntensity))
+                {
+                    baseIntensity = light.intensity;
+                    m_DiscoveredLightBaselines.Add(light, baseIntensity);
+                }
+                m_EnvironmentLights.Add(new DiscoveredLight
+                {
+                    light = light,
+                    baseIntensity = baseIntensity
+                });
+            }
 
             // This runs only on scene activation, never while the slider is dragged.
             // The supermarket fixtures are all under the Ceiling root, so avoid a
@@ -145,7 +204,12 @@ namespace GameLogic
                 for (int materialIndex = 0; materialIndex < materials.Length; materialIndex++)
                 {
                     Material material = materials[materialIndex];
+                    // URP Lit exposes _EmissionColor on every material, even when
+                    // emission is disabled.  Updating those property blocks has no
+                    // visible effect but causes a large render-state churn while a
+                    // slider is dragged.  Keep only real emission variants.
                     if (material == null || !material.HasProperty(EmissionColorId)
+                        || !material.IsKeywordEnabled("_EMISSION")
                         || (!IsFixtureTransform(renderer.transform) && !IsFixtureMaterial(material))) continue;
 
                     var block = new MaterialPropertyBlock();

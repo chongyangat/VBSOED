@@ -30,6 +30,7 @@ namespace GameMain
         private sealed class SceneState
         {
             public Action<float> apply;
+            public string wireScenePath;
             public float intensity;
             public bool hasSnapshot;
             public bool dirty;
@@ -72,8 +73,19 @@ namespace GameMain
             var instance = Instance;
             if (!instance.m_Scenes.TryGetValue(sceneKey, out SceneState state))
             {
-                state = new SceneState { intensity = Mathf.Clamp(initialIntensity, 0f, 5f) };
+                state = new SceneState
+                {
+                    wireScenePath = scenePath,
+                    intensity = Mathf.Clamp(initialIntensity, 0f, 5f)
+                };
                 instance.m_Scenes.Add(sceneKey, state);
+            }
+            else if (!string.IsNullOrEmpty(scenePath) &&
+                     (string.IsNullOrEmpty(state.wireScenePath) || scenePath.Contains("/")))
+            {
+                // Prefer a full path when a later bind provides one.  The
+                // normalized key remains the lookup key for both old and new APKs.
+                state.wireScenePath = scenePath;
             }
             state.apply += apply;
             // Retain snapshots while a controller is disabled, but not after scene unload.
@@ -126,7 +138,13 @@ namespace GameMain
             s_Instance = null;
         }
 
-        private void OnSceneUnloaded(Scene scene) => m_Scenes.Remove(NormalizeSceneKey(scene.path));
+        private void OnSceneUnloaded(Scene scene)
+        {
+            string pathKey = NormalizeSceneKey(scene.path);
+            string nameKey = NormalizeSceneKey(scene.name);
+            if (!string.IsNullOrEmpty(pathKey)) m_Scenes.Remove(pathKey);
+            if (!string.IsNullOrEmpty(nameKey) && nameKey != pathKey) m_Scenes.Remove(nameKey);
+        }
         private void OnServerDisconnected(NetworkConnectionToClient connection) => m_Subscribers.Remove(connection);
 
         private void Update()
@@ -152,7 +170,12 @@ namespace GameMain
                     if (!state.dirty) continue;
                     var message = new SceneLightIntensityState
                     {
-                        scenePath = entry.Key,
+                        // Keep the legacy full path on the wire.  New clients
+                        // normalize it; older Quest clients match the path they
+                        // used before the scene-key compatibility change.
+                        scenePath = string.IsNullOrEmpty(state.wireScenePath)
+                            ? entry.Key
+                            : state.wireScenePath,
                         intensity = state.intensity
                     };
                     foreach (NetworkConnectionToClient connection in NetworkServer.connections.Values)
@@ -212,7 +235,11 @@ namespace GameMain
             m_Subscribers.Add(connection);
             connection.Send(new SceneLightIntensityState
             {
-                scenePath = sceneKey,
+                // Send the legacy full path when available.  New peers normalize
+                // it, while older Quest builds continue to match exact paths.
+                scenePath = string.IsNullOrEmpty(state.wireScenePath)
+                    ? sceneKey
+                    : state.wireScenePath,
                 intensity = state.intensity
             }, Channels.Reliable);
             Debug.LogWarning($"[SceneLightIntensity] Snapshot served key='{sceneKey}' intensity={state.intensity:F3}");

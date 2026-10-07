@@ -58,6 +58,7 @@ namespace UnityEngine
     {
         public string name;
         public bool HasProperty(int id) => true;
+        public bool IsKeywordEnabled(string keyword) => keyword == "_EMISSION";
         public Color GetColor(int id) => new Color(1, 1, 1, 1);
     }
     public sealed class MaterialPropertyBlock
@@ -75,7 +76,12 @@ namespace UnityEngine
         public Color(float r, float g, float b, float a) { this.r = r; this.g = g; this.b = b; this.a = a; }
         public static Color operator *(Color color, float scale) => new Color(color.r * scale, color.g * scale, color.b * scale, color.a * scale);
     }
-    public static class Mathf { public static float Clamp(float value, float min, float max) => Math.Clamp(value, min, max); }
+    public static class Mathf
+    {
+        public static float Clamp(float value, float min, float max) => Math.Clamp(value, min, max);
+        public static float Clamp01(float value) => Math.Clamp(value, 0f, 1f);
+        public static float Max(float left, float right) => Math.Max(left, right);
+    }
     public static class Time { public static double realtimeSinceStartupAsDouble; }
     [AttributeUsage(AttributeTargets.Field)] public sealed class HeaderAttribute : Attribute { public HeaderAttribute(string text) { } }
     public enum RuntimeInitializeLoadType { SubsystemRegistration, BeforeSceneLoad }

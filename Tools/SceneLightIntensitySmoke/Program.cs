@@ -78,6 +78,7 @@ internal static class Program
             Check(connection.sent.Count == 0, "Drag sent over frequency cap");
             Tick(0.11);
             Check(connection.sent.Count == 1 && Math.Abs(((SceneLightIntensityState)connection.sent[0]).intensity - 3.6f) < 0.00001f, "Final value lost");
+            Check(((SceneLightIntensityState)connection.sent[0]).scenePath == Market, "Legacy wire scene path lost");
             Tick(0.22); Check(connection.sent.Count == 1, "Unchanged state transmitted");
         });
         Test("Older or not-ready clients receive no unsolicited new message", () =>
