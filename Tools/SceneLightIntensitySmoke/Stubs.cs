@@ -6,6 +6,11 @@ using System.Reflection;
 
 namespace UnityEngine
 {
+    public static class Debug
+    {
+        public static void LogWarning(object message) { }
+    }
+
     public class Object
     {
         public static void DontDestroyOnLoad(Object value) { }
@@ -36,7 +41,13 @@ namespace UnityEngine
     {
         public Transform parent;
     }
-    public sealed class Light : Component { public float intensity; public LightType type; }
+    public enum LightShadows { None, Hard, Soft }
+    public sealed class Light : Component
+    {
+        public float intensity;
+        public LightType type;
+        public LightShadows shadows;
+    }
     public sealed class Renderer : Component
     {
         public Material[] sharedMaterials = Array.Empty<Material>();

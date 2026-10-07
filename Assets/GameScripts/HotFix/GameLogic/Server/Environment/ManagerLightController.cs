@@ -43,7 +43,9 @@ namespace GameLogic
 
         private void OnEnable()
         {
-            m_ScenePath = gameObject.scene.name;
+            m_ScenePath = string.IsNullOrEmpty(gameObject.scene.name)
+                ? gameObject.scene.path
+                : gameObject.scene.name;
             CacheFixtureTargets();
             SceneLightIntensitySync.Bind(m_ScenePath, globalIntensity, ApplyIntensity);
             Debug.LogWarning($"[SceneLightIntensity] Controller scene='{m_ScenePath}' " +
