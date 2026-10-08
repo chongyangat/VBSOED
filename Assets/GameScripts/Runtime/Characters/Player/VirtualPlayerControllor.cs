@@ -194,6 +194,14 @@ namespace GameMain
         [Command]
         void CmdReassignNetObjOwner(NetworkIdentity objId)
         {
+            if (objId == null
+                || !NetworkServer.spawned.TryGetValue(objId.netId, out var spawnedIdentity)
+                || spawnedIdentity != objId
+                || objId.connectionToClient != null)
+            {
+                return;
+            }
+
             objId.AssignClientAuthority(connectionToClient);
             // 输出日志
             Debug.Log("Reassign authority to network object " + objId + " for client " + connectionToClient);
@@ -206,6 +214,16 @@ namespace GameMain
         [Command]
         void CmdRemoveNetObjOwner(NetworkIdentity objId)
         {
+            if (objId == null
+                || !NetworkServer.spawned.TryGetValue(objId.netId, out var spawnedIdentity)
+                || spawnedIdentity != objId
+                || objId.connectionToClient == null
+                || objId.connectionToClient != connectionToClient
+                || objId.connectionToClient.identity == objId)
+            {
+                return;
+            }
+
             objId.RemoveClientAuthority();
             // 输出日志
             Debug.Log("Remove authority from network object " + objId);

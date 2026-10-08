@@ -77,8 +77,9 @@ namespace GameLogic
             }
             // 输出日志
             Log.Debug($"商品((id:{m_Id}){gameObject.name})({netId})释放网络所有权");
-            // 客户端停止时，释放商品的网络所有权
-            GameModule.Event.Fire(RemoveNetObjOwnerEventArgs.EventId, RemoveNetObjOwnerEventArgs.Create(netIdentity));
+            // NetworkServer.Destroy 会在服务端自动清理权限。此时 Mirror 客户端已经
+            // 将商品从 spawned 表移除，不能再发送带旧 NetworkIdentity 的 Command；
+            // 否则服务端反序列化得到 null，可能因异常断开 Quest。
         }
 
         #endregion
