@@ -1053,9 +1053,25 @@ namespace GameLogic
             }
 
             var random = new System.Random(seed);
-            // 第一层随机化：20 个格子整体交换目标锚点，不把不同容量格子的商品硬塞进目标槽位。
-            var targetAnchors = grids.Select(grid => grid.Anchor).ToList();
-            Shuffle(targetAnchors, random);
+            // 第一层随机化：只在同一层、商品数量相同的格子之间交换目标格。
+            // 四个货梯在同一层等价；不同层的层板间距和容量不同，跨层交换会让
+            // 商品穿板或碰撞体重叠，Quest 端解冻后会整体倒落。
+            var targetGridIndices = new int[grids.Count];
+            foreach (var gridGroup in Enumerable.Range(0, grids.Count)
+                .GroupBy(index => new
+                {
+                    Row = index % yBands.Count,
+                    Count = grids[index].Items.Count
+                }))
+            {
+                var shuffledIndices = gridGroup.ToList();
+                Shuffle(shuffledIndices, random);
+                var sourceIndices = gridGroup.ToList();
+                for (int groupIndex = 0; groupIndex < sourceIndices.Count; groupIndex++)
+                {
+                    targetGridIndices[sourceIndices[groupIndex]] = shuffledIndices[groupIndex];
+                }
+            }
 
             var placements = new Dictionary<int, SpawnPlacement>(orderedConfigs.Count);
             var gridCounts = new List<int>(grids.Count);
@@ -1063,7 +1079,9 @@ namespace GameLogic
             {
                 var grid = grids[gridIndex];
                 var sourceItems = grid.Items.OrderBy(item => item.Key).ToList();
-                var localSlots = sourceItems
+                var targetGrid = grids[targetGridIndices[gridIndex]];
+                // 使用目标格子的真实平面槽位，而不是把源格子的密度/跨度带到目标格。
+                var localSlots = targetGrid.Items.OrderBy(item => item.Key)
                     .Select(item => new SpawnPlacement
                     {
                         Position = new Vector3(item.Value.Position.X, item.Value.Position.Y, item.Value.Position.Z),
@@ -1074,15 +1092,15 @@ namespace GameLogic
                 // 或碰撞体的商品可能穿入层板/彼此重叠，Quest 端物理会立即将其推倒。
                 Shuffle(localSlots, random);
 
-                Vector3 targetAnchor = targetAnchors[gridIndex];
+                Vector3 targetAnchor = targetGrid.Anchor;
                 for (int itemIndex = 0; itemIndex < sourceItems.Count; itemIndex++)
                 {
                     var sourceItem = sourceItems[itemIndex];
                     var localSlot = localSlots[itemIndex];
                     Vector3 localOffset = new Vector3(
-                        localSlot.Position.x - grid.Anchor.x,
+                        localSlot.Position.x - targetGrid.Anchor.x,
                         sourceItem.Value.Position.Y - grid.Anchor.y,
-                        localSlot.Position.z - grid.Anchor.z);
+                        localSlot.Position.z - targetGrid.Anchor.z);
                     placements[sourceItem.Key] = new SpawnPlacement
                     {
                         Position = targetAnchor + localOffset,
