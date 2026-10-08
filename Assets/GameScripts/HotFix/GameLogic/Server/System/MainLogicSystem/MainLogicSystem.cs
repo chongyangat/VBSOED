@@ -796,6 +796,25 @@ namespace GameLogic
 #if !MANAGER_SERVER
             // 停止眼动模块
             StopGaze();
+#else
+            // 场景卸载前销毁服务端网络实例，避免重置对象残留到下一轮试验。
+            foreach (var spawnedNetObj in m_SpawnedNetObjsList)
+            {
+                if (spawnedNetObj == null || spawnedNetObj.m_Instance == null)
+                {
+                    continue;
+                }
+
+                if (NetworkServer.active)
+                {
+                    NetworkServer.Destroy(spawnedNetObj.m_Instance);
+                }
+                else
+                {
+                    Object.Destroy(spawnedNetObj.m_Instance);
+                }
+                spawnedNetObj.m_Instance = null;
+            }
 #endif
             // 注销网络物品
             ClientUnregisterNetObjs();
@@ -871,6 +890,58 @@ namespace GameLogic
 
 #if MANAGER_SERVER
 
+        private const int ProductLayoutColumnCount = 4;
+        private const int ProductLayoutRowCount = 5;
+        // 货架几何边界：四个等价货架的分界约为 X=-0.7/0/0.7；五层分界约为 Y=0.3/0.7/1.0/1.4。
+        private static readonly float[] ProductLayoutColumnBoundaries = { -0.7f, 0f, 0.7f };
+        private static readonly float[] ProductLayoutRowBoundaries = { 0.3f, 0.7f, 1.0f, 1.4f };
+        // 货架板面高度，按底层到顶层排列。商品自身的 Y 偏移相对板面保留。
+        private static readonly float[] ProductLayoutRowAnchors = { 0.160f, 0.494f, 0.875f, 1.256f, 1.596f };
+
+        private sealed class SpawnPlacement
+        {
+            public Vector3 Position;
+            public Vector3 Rotation;
+        }
+
+        private sealed class ProductGrid
+        {
+            public readonly List<KeyValuePair<int, cfg.ObjBase>> Items = new();
+            public Vector3 Anchor;
+
+            public void Add(KeyValuePair<int, cfg.ObjBase> item)
+            {
+                Items.Add(item);
+            }
+
+            public void Finish(float rowAnchorY)
+            {
+                Anchor = new Vector3(
+                    Items.Average(item => item.Value.Position.X),
+                    rowAnchorY,
+                    Items.Average(item => item.Value.Position.Z));
+            }
+        }
+
+        private sealed class ProductAxisBand
+        {
+            public readonly List<KeyValuePair<int, cfg.ObjBase>> Items = new();
+            public float Min = float.MaxValue;
+            public float Max = float.MinValue;
+
+            public void Add(KeyValuePair<int, cfg.ObjBase> item, float value)
+            {
+                Items.Add(item);
+                Min = Mathf.Min(Min, value);
+                Max = Mathf.Max(Max, value);
+            }
+
+        }
+
+        private Dictionary<int, SpawnPlacement> m_ActiveProductPlacements;
+        private int m_ProductLayoutRevision;
+        private bool m_ProductLayoutResetInProgress;
+
         /// <summary>
         /// 客户端注册网络对象
         /// </summary>
@@ -878,19 +949,32 @@ namespace GameLogic
         /// <returns></returns>
         private async System.Threading.Tasks.Task HostRegisterNetObjs(Dictionary<int, cfg.ObjBase> objConfigsList)
         {
-            if(objConfigsList == null)
+            if (objConfigsList == null)
             {
                 // 输出日志
                 Log.Info($"网络对象列表为空，不能生成");
                 return;
             }
-            // 遍历配置列表
-            var count = objConfigsList.Count;
+
+            // 重置布局时复用已经加载的预置体，避免产生额外资源加载和引用。
+            var cachedPrefabs = m_SpawnedNetObjsList
+                .Where(item => item != null && item.m_Prefab != null)
+                .GroupBy(item => item.id)
+                .ToDictionary(group => group.Key, group => group.First().m_Prefab);
+            m_SpawnedNetObjsList.Clear();
+
+            var orderedConfigs = objConfigsList.OrderBy(item => item.Key).ToList();
+            var count = orderedConfigs.Count;
             for (int index = 0; index < count; index++)
             {
-                var objConfig = objConfigsList.ElementAt(index);
+                var objConfig = orderedConfigs[index];
                 // 服务端的客户端可以直接生成
-                var objPrefab = await GameModule.Resource.LoadAssetAsync<GameObject>(objConfig.Value.PrefabPath);
+                GameObject objPrefab;
+                if (!cachedPrefabs.TryGetValue(objConfig.Key, out objPrefab))
+                {
+                    objPrefab = await GameModule.Resource.LoadAssetAsync<GameObject>(objConfig.Value.PrefabPath);
+                }
+
                 // 生成网络对象
                 var cloneObj = Instantiate(objConfig.Key, objPrefab, objConfig.Value);
                 // 生成网络对象
@@ -901,13 +985,250 @@ namespace GameLogic
                     id = objConfig.Key,
                     m_Config = objConfig.Value,
                     m_IsLoadAsAssetOnly = true,
-                    m_Prefab = objPrefab
+                    m_Prefab = objPrefab,
+                    m_Instance = cloneObj
                 });
                 // 更新进度
                 GameEvent.Send(StringId.StringToHash("Progress"), index / (float)count);
             }
         }
+
+        private bool IsProductSpawnList()
+        {
+            if (m_CurSelScene == null)
+            {
+                return false;
+            }
+
+            var spawnConfig = ConfigSystem.Instance.Tables.TbObjSpawnList.Get(m_CurSelScene.ObjsSpawnListId);
+            return spawnConfig != null && spawnConfig.Type == EObjType.PRODUCT;
+        }
+
+        private int CreateProductLayoutSeed()
+        {
+            m_ProductLayoutRevision++;
+            return unchecked(System.Environment.TickCount
+                ^ (m_ProductLayoutRevision * 486187739)
+                ^ m_CurSelSceneId);
+        }
+
+        private Dictionary<int, SpawnPlacement> BuildProductLayout(
+            Dictionary<int, cfg.ObjBase> objConfigsList,
+            int seed)
+        {
+            var orderedConfigs = objConfigsList.OrderBy(item => item.Key).ToList();
+            // 当前超市场景由四个等价货架、每个五层组成；每个商品格保留自己的局部槽位。
+            var xBands = BuildAxisBands(orderedConfigs, item => item.Value.Position.X, ProductLayoutColumnBoundaries);
+            var yBands = BuildAxisBands(orderedConfigs, item => item.Value.Position.Y, ProductLayoutRowBoundaries);
+            if (xBands.Count != ProductLayoutColumnCount || yBands.Count != ProductLayoutRowCount)
+            {
+                Log.Warning($"[ProductLayout] expected {ProductLayoutColumnCount}x{ProductLayoutRowCount} grids "
+                    + $"but found {xBands.Count}x{yBands.Count}; reset skipped");
+                return null;
+            }
+
+            var grids = new List<ProductGrid>(xBands.Count * yBands.Count);
+            for (int columnIndex = 0; columnIndex < xBands.Count; columnIndex++)
+            {
+                for (int rowIndex = 0; rowIndex < yBands.Count; rowIndex++)
+                {
+                    var grid = new ProductGrid();
+                    foreach (var item in orderedConfigs)
+                    {
+                        int itemColumn = FindBandIndex(xBands, item.Value.Position.X);
+                        int itemRow = FindBandIndex(yBands, item.Value.Position.Y);
+                        if (itemColumn == columnIndex && itemRow == rowIndex)
+                        {
+                            grid.Add(item);
+                        }
+                    }
+                    if (grid.Items.Count == 0)
+                    {
+                        Log.Warning($"[ProductLayout] grid ({columnIndex},{rowIndex}) is empty; reset skipped");
+                        return null;
+                    }
+                    grid.Finish(ProductLayoutRowAnchors[rowIndex]);
+                    grids.Add(grid);
+                }
+            }
+
+            var random = new System.Random(seed);
+            // 第一层随机化：20 个格子整体交换目标锚点，不把不同容量格子的商品硬塞进目标槽位。
+            var targetAnchors = grids.Select(grid => grid.Anchor).ToList();
+            Shuffle(targetAnchors, random);
+
+            var placements = new Dictionary<int, SpawnPlacement>(orderedConfigs.Count);
+            var gridCounts = new List<int>(grids.Count);
+            for (int gridIndex = 0; gridIndex < grids.Count; gridIndex++)
+            {
+                var grid = grids[gridIndex];
+                var sourceItems = grid.Items.OrderBy(item => item.Key).ToList();
+                var localSlots = sourceItems
+                    .Select(item => new SpawnPlacement
+                    {
+                        Position = new Vector3(item.Value.Position.X, item.Value.Position.Y, item.Value.Position.Z),
+                        Rotation = new Vector3(item.Value.Rotation.X, item.Value.Rotation.Y, item.Value.Rotation.Z)
+                    })
+                    .ToList();
+                // 第二层随机化：只在当前源格内部交换商品与本格局部槽位。
+                Shuffle(localSlots, random);
+
+                Vector3 targetAnchor = targetAnchors[gridIndex];
+                for (int itemIndex = 0; itemIndex < sourceItems.Count; itemIndex++)
+                {
+                    var localSlot = localSlots[itemIndex];
+                    Vector3 localOffset = localSlot.Position - grid.Anchor;
+                    placements[sourceItems[itemIndex].Key] = new SpawnPlacement
+                    {
+                        Position = targetAnchor + localOffset,
+                        Rotation = localSlot.Rotation
+                    };
+                }
+                gridCounts.Add(sourceItems.Count);
+            }
+
+            Log.Info($"[ProductLayout] seed={seed}, grids={xBands.Count}x{yBands.Count}, "
+                + $"counts={string.Join(",", gridCounts)}");
+            return placements;
+        }
+
+        private static List<ProductAxisBand> BuildAxisBands(
+            List<KeyValuePair<int, cfg.ObjBase>> configs,
+            System.Func<KeyValuePair<int, cfg.ObjBase>, float> valueSelector,
+            float[] boundaries)
+        {
+            var bands = new List<ProductAxisBand>(boundaries.Length + 1);
+            for (int index = 0; index <= boundaries.Length; index++)
+            {
+                bands.Add(new ProductAxisBand());
+            }
+
+            foreach (var item in configs)
+            {
+                float value = valueSelector(item);
+                int bandIndex = 0;
+                while (bandIndex < boundaries.Length && value >= boundaries[bandIndex])
+                {
+                    bandIndex++;
+                }
+                bands[bandIndex].Add(item, value);
+            }
+            return bands;
+        }
+
+        private static int FindBandIndex(List<ProductAxisBand> bands, float value)
+        {
+            for (int index = 0; index < bands.Count; index++)
+            {
+                if (value >= bands[index].Min && value <= bands[index].Max)
+                {
+                    return index;
+                }
+            }
+            return -1;
+        }
+
+        private static void Shuffle<T>(IList<T> values, System.Random random)
+        {
+            for (int index = values.Count - 1; index > 0; index--)
+            {
+                int swapIndex = random.Next(index + 1);
+                T value = values[index];
+                values[index] = values[swapIndex];
+                values[swapIndex] = value;
+            }
+        }
+
+        /// <summary>
+        /// PC 管理端请求随机化商品格子。服务端重新生成网络对象，Mirror 会同步到 Quest。
+        /// </summary>
+        public static bool RequestProductLayoutReset()
+        {
+            return Instance != null && Instance.TryResetProductLayout();
+        }
+
+        private bool TryResetProductLayout()
+        {
+            if (!m_IsTrialStarted || m_CurSelScene == null)
+            {
+                Log.Warning("[ProductLayout] reset ignored: no active trial");
+                return false;
+            }
+
+            if (m_ProductLayoutResetInProgress)
+            {
+                Log.Warning("[ProductLayout] reset ignored: a reset is already in progress");
+                return false;
+            }
+
+            var objConfigsList = GetSpawnObjsForScene(m_CurSelScene.ObjsSpawnListId);
+            if (objConfigsList == null || objConfigsList.Count == 0 || !IsProductSpawnList())
+            {
+                Log.Warning("[ProductLayout] reset ignored: current scene has no product spawn list");
+                return false;
+            }
+
+            int seed = CreateProductLayoutSeed();
+            var placements = BuildProductLayout(objConfigsList, seed);
+            if (placements == null)
+            {
+                return false;
+            }
+
+            m_ActiveProductPlacements = placements;
+            m_ProductLayoutResetInProgress = true;
+            ResetProductLayoutAsync(objConfigsList, seed).Forget();
+            return true;
+        }
+
+        private async UniTask ResetProductLayoutAsync(
+            Dictionary<int, cfg.ObjBase> objConfigsList,
+            int seed)
+        {
+            try
+            {
+                foreach (var spawnedNetObj in m_SpawnedNetObjsList)
+                {
+                    if (spawnedNetObj == null || spawnedNetObj.m_Instance == null)
+                    {
+                        continue;
+                    }
+
+                    if (NetworkServer.active)
+                    {
+                        NetworkServer.Destroy(spawnedNetObj.m_Instance);
+                    }
+                    else
+                    {
+                        Object.Destroy(spawnedNetObj.m_Instance);
+                    }
+                    spawnedNetObj.m_Instance = null;
+                }
+
+                if (!m_IsTrialStarted)
+                {
+                    Log.Warning("[ProductLayout] reset cancelled: trial stopped while destroying instances");
+                    return;
+                }
+
+                await HostRegisterNetObjs(objConfigsList);
+                Log.Info($"[ProductLayout] reset completed, seed={seed}");
+            }
+            catch (System.Exception ex)
+            {
+                Log.Error($"[ProductLayout] reset failed: {ex}");
+            }
+            finally
+            {
+                m_ProductLayoutResetInProgress = false;
+            }
+        }
 #else
+        public static bool RequestProductLayoutReset()
+        {
+            return false;
+        }
+
         /// <summary>
         /// 客户端注册网络对象
         /// </summary>
@@ -961,12 +1282,23 @@ namespace GameLogic
         /// <returns></returns>
         private GameObject Instantiate(int id, GameObject objPrefab, ObjBase objConfig)
         {
+            Vector3 position = new Vector3(objConfig.Position.X, objConfig.Position.Y, objConfig.Position.Z);
+            Vector3 rotation = new Vector3(objConfig.Rotation.X, objConfig.Rotation.Y, objConfig.Rotation.Z);
+#if MANAGER_SERVER
+            if (m_ActiveProductPlacements != null
+                && m_ActiveProductPlacements.TryGetValue(id, out var placement))
+            {
+                position = placement.Position;
+                rotation = placement.Rotation;
+            }
+#endif
+
             // 生成对象
             var cloneObj = Object.Instantiate(objPrefab,
-                        new Vector3(objConfig.Position.X, objConfig.Position.Y, objConfig.Position.Z),
-                        Quaternion.Euler(objConfig.Rotation.X, objConfig.Rotation.Y, objConfig.Rotation.Z));
+                        position,
+                        Quaternion.Euler(rotation));
             // 根据配置文件重新命名
-            objPrefab.name = objConfig.Name;
+            cloneObj.name = objConfig.Name;
             // 根据对象类型处理
             var ObjsSpawnConfig = ConfigSystem.Instance.Tables.TbObjSpawnList.Get(m_CurSelScene.ObjsSpawnListId);
             switch (ObjsSpawnConfig.Type)
@@ -1023,6 +1355,12 @@ namespace GameLogic
                     Object.Destroy(spawnedNetObj.m_Prefab);
                 }
             }
+
+            m_SpawnedNetObjsList.Clear();
+#if MANAGER_SERVER
+            m_ActiveProductPlacements = null;
+            m_ProductLayoutResetInProgress = false;
+#endif
         }
 
         /// <summary>
@@ -1049,6 +1387,11 @@ namespace GameLogic
             /// 对象预置体
             /// </summary>
             public GameObject m_Prefab;
+
+            /// <summary>
+            /// 当前网络实例。重置布局时销毁实例并复用预置体。
+            /// </summary>
+            public GameObject m_Instance;
         }
 
         #endregion
