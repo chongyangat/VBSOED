@@ -1067,21 +1067,29 @@ namespace GameLogic
                     .Select(item => new SpawnPlacement
                     {
                         Position = new Vector3(item.Value.Position.X, item.Value.Position.Y, item.Value.Position.Z),
-                        Rotation = new Vector3(item.Value.Rotation.X, item.Value.Rotation.Y, item.Value.Rotation.Z)
                     })
                     .ToList();
-                // 第二层随机化：只在当前源格内部交换商品与本格局部槽位。
+                // 第二层随机化：在当前源格内部交换平面槽位。
+                // 商品自己的高度偏移和朝向不能跟随别的商品交换，否则不同尺寸、重心
+                // 或碰撞体的商品可能穿入层板/彼此重叠，Quest 端物理会立即将其推倒。
                 Shuffle(localSlots, random);
 
                 Vector3 targetAnchor = targetAnchors[gridIndex];
                 for (int itemIndex = 0; itemIndex < sourceItems.Count; itemIndex++)
                 {
+                    var sourceItem = sourceItems[itemIndex];
                     var localSlot = localSlots[itemIndex];
-                    Vector3 localOffset = localSlot.Position - grid.Anchor;
-                    placements[sourceItems[itemIndex].Key] = new SpawnPlacement
+                    Vector3 localOffset = new Vector3(
+                        localSlot.Position.x - grid.Anchor.x,
+                        sourceItem.Value.Position.Y - grid.Anchor.y,
+                        localSlot.Position.z - grid.Anchor.z);
+                    placements[sourceItem.Key] = new SpawnPlacement
                     {
                         Position = targetAnchor + localOffset,
-                        Rotation = localSlot.Rotation
+                        Rotation = new Vector3(
+                            sourceItem.Value.Rotation.X,
+                            sourceItem.Value.Rotation.Y,
+                            sourceItem.Value.Rotation.Z)
                     };
                 }
                 gridCounts.Add(sourceItems.Count);
