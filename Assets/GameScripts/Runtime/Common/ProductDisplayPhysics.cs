@@ -70,6 +70,10 @@ namespace GameMain
                 var body = grabbable.GetComponent<Rigidbody>()
                     ?? grabbable.GetComponentInParent<Rigidbody>()
                     ?? grabbable.GetComponentInChildren<Rigidbody>(true);
+                if (body == null && m_LockedBodies.Count == 1)
+                {
+                    body = m_LockedBodies[0];
+                }
                 if (body != null)
                 {
                     grabbable.InjectOptionalRigidbody(body);
