@@ -64,6 +64,16 @@ namespace GameMain
 
             foreach (var grabbable in GetComponentsInChildren<Grabbable>(true))
             {
+                // A subset of legacy product prefabs leaves Grabbable's optional
+                // Rigidbody reference empty. Bind the nearest product body so the
+                // SDK can retain its own kinematic lock while the item is held.
+                var body = grabbable.GetComponent<Rigidbody>()
+                    ?? grabbable.GetComponentInParent<Rigidbody>()
+                    ?? grabbable.GetComponentInChildren<Rigidbody>(true);
+                if (body != null)
+                {
+                    grabbable.InjectOptionalRigidbody(body);
+                }
                 grabbable.WhenPointerEventRaised += OnPointerEvent;
                 m_Grabbables.Add(grabbable);
             }
