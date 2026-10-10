@@ -1032,6 +1032,61 @@ namespace GameLogic
             }
         }
 
+        /// <summary>
+        /// 将当前商品布局写入 ProductMovement 配套的 JSONL sidecar。该文件只在布局
+        /// 生效时写一条完整快照，供分析端切断重置前后的轨迹；不会增加 Quest 端
+        /// 逐帧网络同步或物理计算。
+        /// </summary>
+        private void RecordProductLayoutEvent(string eventType, int seed)
+        {
+            if (m_CurSelScene == null || !IsProductSpawnList())
+            {
+                return;
+            }
+
+            var recorder = ProductMovementRecorder.Instance;
+            var objConfigsList = GetSpawnObjsForScene(m_CurSelScene.ObjsSpawnListId);
+            if (objConfigsList == null || objConfigsList.Count == 0)
+            {
+                return;
+            }
+
+            var placements = objConfigsList
+                .OrderBy(item => item.Key)
+                .Select(item =>
+                {
+                    Vector3 position = new Vector3(
+                        item.Value.Position.X,
+                        item.Value.Position.Y,
+                        item.Value.Position.Z);
+                    Vector3 rotation = new Vector3(
+                        item.Value.Rotation.X,
+                        item.Value.Rotation.Y,
+                        item.Value.Rotation.Z);
+                    if (m_ActiveProductPlacements != null
+                        && m_ActiveProductPlacements.TryGetValue(item.Key, out var placement))
+                    {
+                        position = placement.Position;
+                        rotation = placement.Rotation;
+                    }
+
+                    return new ProductMovementRecorder.LayoutPlacement(
+                        item.Key,
+                        item.Value.Name,
+                        position,
+                        rotation);
+                })
+                .ToList();
+
+            recorder.RecordLayoutApplied(
+                eventType,
+                m_CurSelSceneId,
+                m_CurSelScene.Path,
+                m_ProductLayoutRevision,
+                seed,
+                placements);
+        }
+
         private bool IsProductSpawnList()
         {
             if (m_CurSelScene == null)
@@ -1248,6 +1303,7 @@ namespace GameLogic
 
             m_ActiveProductPlacements = placements;
             m_ProductLayoutResetInProgress = true;
+            ProductMovementRecorder.Instance.BeginLayoutReset();
             ResetProductLayoutAsync(objConfigsList, seed).Forget();
             return true;
         }
@@ -1256,6 +1312,7 @@ namespace GameLogic
             Dictionary<int, cfg.ObjBase> objConfigsList,
             int seed)
         {
+            bool resetApplied = false;
             try
             {
                 foreach (var spawnedNetObj in m_SpawnedNetObjsList)
@@ -1283,6 +1340,14 @@ namespace GameLogic
                 }
 
                 await HostRegisterNetObjs(objConfigsList);
+                if (!m_IsTrialStarted)
+                {
+                    Log.Warning("[ProductLayout] reset cancelled: trial stopped while spawning instances");
+                    return;
+                }
+
+                RecordProductLayoutEvent("LayoutResetApplied", seed);
+                resetApplied = true;
                 Log.Info($"[ProductLayout] reset completed, seed={seed}");
             }
             catch (System.Exception ex)
@@ -1291,6 +1356,7 @@ namespace GameLogic
             }
             finally
             {
+                ProductMovementRecorder.Instance.EndLayoutReset(resetApplied);
                 m_ProductLayoutResetInProgress = false;
             }
         }
@@ -1430,6 +1496,7 @@ namespace GameLogic
             m_SpawnedNetObjsList.Clear();
 #if MANAGER_SERVER
             m_ActiveProductPlacements = null;
+            m_ProductLayoutRevision = 0;
             m_ProductLayoutResetInProgress = false;
 #endif
         }
@@ -1722,6 +1789,7 @@ namespace GameLogic
             // 生成带网络同步的物品
             var objsList = GetSpawnObjsForScene(m_CurSelScene.ObjsSpawnListId);
             await HostRegisterNetObjs(objsList);
+            RecordProductLayoutEvent("LayoutInitialized", 0);
             // 初始化任务
             InitTasks(ConfigSystem.Instance.Tables.TbScenes.Get(m_CurSelSceneId).TasksListId);
             // 等一会，等任务初始化完成

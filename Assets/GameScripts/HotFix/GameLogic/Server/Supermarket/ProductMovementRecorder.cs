@@ -61,6 +61,21 @@ namespace GameLogic
         private string _recordingFilePath = string.Empty;
 
         /// <summary>
+        /// 与商品运动 CSV 配对的低频布局事件文件。布局只在初始进入和一键重置完成时
+        /// 写入，不参与 Quest 端逐帧同步。
+        /// </summary>
+        private string _layoutEventFilePath = string.Empty;
+        private StreamWriter _layoutEventWriter = null;
+        private readonly object _layoutEventLock = new object();
+        private long _layoutEventSequence;
+        private string _layoutEventSessionId = string.Empty;
+        // Latest layout metadata is kept even when no formal recording is active. This
+        // lets a Stop/Start cycle begin from the actual current randomized layout.
+        private LayoutEventSnapshot _latestLayoutSnapshot;
+        private bool _hasRecordedInitialLayout;
+        private bool _layoutResetInProgress;
+
+        /// <summary>
         /// 记录当前写入的记录序号
         /// </summary>
         private int _recordingIndex = 0;
@@ -106,7 +121,7 @@ namespace GameLogic
         /// <summary>
         /// 线程安全队列
         /// </summary>
-        private readonly Queue<string> _recordingQueue = new Queue<string>();
+        private readonly Queue<RecordingWorkItem> _recordingQueue = new Queue<RecordingWorkItem>();
         private readonly object _queueLock = new object();
 
         /// <summary>
@@ -129,13 +144,37 @@ namespace GameLogic
         /// </summary>
         public bool IsRecording => _isRecording;
 
+        /// <summary>
+        /// 本次采集使用的布局事件文件。未开始正式录制时为空。
+        /// </summary>
+        public string LayoutEventFilePath => _layoutEventFilePath;
+
+        /// <summary>
+        /// 一个商品在布局快照中的静态位姿。
+        /// </summary>
+        public readonly struct LayoutPlacement
+        {
+            public readonly int ProductId;
+            public readonly string ProductName;
+            public readonly Vector3 Position;
+            public readonly Vector3 Rotation;
+
+            public LayoutPlacement(int productId, string productName, Vector3 position, Vector3 rotation)
+            {
+                ProductId = productId;
+                ProductName = productName;
+                Position = position;
+                Rotation = rotation;
+            }
+        }
+
         #endregion
 
         #region Unity生命周期
 
         private void Update()
         {
-            if (!_isRecording) return;
+            if (!_isRecording || _layoutResetInProgress) return;
             if (Time.time - _lastSampleTime < _sampleInterval) return;
 
             _lastSampleTime = Time.time;
@@ -223,17 +262,28 @@ namespace GameLogic
                 // 写入CSV表头
                 _recordingWriter.WriteLine(ProductMovementData.GetCsvHeader());
 
+                OpenLayoutEventWriter(filePath);
+
                 _recordingFilePath = filePath;
                 _isRecording = true;
                 _recordingIndex = 0;
+                _hasRecordedInitialLayout = false;
 
                 // 启动写入线程
                 StartRecordingThread();
 
                 // ProductMovement is an event stream, so replay needs one complete
-                // initial snapshot for every recording session. ProductState objects
-                // persist across Stop/Start and must not suppress this snapshot.
-                CaptureInitialProductSnapshot();
+                // initial snapshot for every recording session. Capture the current
+                // transforms, not the configuration or a stale pre-reset snapshot.
+                DateTimeOffset initialTime = DateTimeOffset.Now;
+                List<LayoutPlacement> initialPlacements = CaptureInitialProductSnapshot(initialTime);
+                if (initialPlacements.Count > 0)
+                {
+                    LayoutEventSnapshot initialSnapshot = BuildSnapshotForCurrentSession(
+                        "LayoutInitialized", initialPlacements);
+                    WriteLayoutEvent(initialSnapshot, initialTime);
+                    _hasRecordedInitialLayout = true;
+                }
                 _lastSampleTime = Time.time;
 
                 Log.Info($"[ProductMovementRecorder] 开始录制: {filePath}");
@@ -297,6 +347,88 @@ namespace GameLogic
             }
         }
 
+        /// <summary>
+        /// 写入一个完整布局快照。它是低频 sidecar 事件，不会增加 Quest 网络或逐帧
+        /// 采样开销。正式录制尚未开始时只缓存最近一次布局元信息，待文件打开后
+        /// 使用当前实际商品位姿建立新的初始基线。
+        /// </summary>
+        public void RecordLayoutApplied(
+            string eventType,
+            int sceneId,
+            string scenePath,
+            int layoutRevision,
+            int seed,
+            IEnumerable<LayoutPlacement> placements)
+        {
+            if (string.IsNullOrEmpty(eventType) || placements == null)
+            {
+                return;
+            }
+
+            var snapshot = new LayoutEventSnapshot(
+                eventType,
+                sceneId,
+                scenePath,
+                layoutRevision,
+                seed,
+                placements.ToList());
+
+            _latestLayoutSnapshot = snapshot;
+
+            if (!_isRecording)
+            {
+                // A scene can finish spawning, or be randomized, before the operator
+                // presses Record. Keep the latest metadata; StartRecording will read
+                // actual live Product transforms and create a fresh baseline.
+                return;
+            }
+
+            // If recording started before the network spawn completed, the initial
+            // Product set may have been empty. Complete that initial baseline now.
+            if (string.Equals(eventType, "LayoutInitialized", StringComparison.Ordinal))
+            {
+                if (_hasRecordedInitialLayout)
+                {
+                    return;
+                }
+
+                DateTimeOffset initialTime = DateTimeOffset.Now;
+                List<LayoutPlacement> initialPlacements = CaptureInitialProductSnapshot(initialTime);
+                if (initialPlacements.Count > 0)
+                {
+                    WriteLayoutEvent(BuildSnapshotForCurrentSession(eventType, initialPlacements), initialTime);
+                    _hasRecordedInitialLayout = true;
+                }
+                return;
+            }
+
+            // A successful reset is a hard replay boundary. Capture a full live pose
+            // baseline for CSV and sidecar with exactly one PC timestamp.
+            DateTimeOffset resetTime = DateTimeOffset.Now;
+            List<LayoutPlacement> resetPlacements = CaptureInitialProductSnapshot(resetTime);
+            if (resetPlacements.Count > 0)
+            {
+                WriteLayoutEvent(BuildSnapshotForCurrentSession(eventType, resetPlacements), resetTime);
+            }
+        }
+
+        /// <summary>
+        /// Pauses movement sampling while the host destroys and respawns a layout.
+        /// </summary>
+        public void BeginLayoutReset()
+        {
+            _layoutResetInProgress = true;
+        }
+
+        /// <summary>
+        /// Always call this from the reset finally block so an exception or trial exit
+        /// cannot leave movement sampling disabled.
+        /// </summary>
+        public void EndLayoutReset(bool successful)
+        {
+            _layoutResetInProgress = false;
+        }
+
         #endregion
 
         #region 后台线程逻辑
@@ -346,22 +478,22 @@ namespace GameLogic
         {
             while (true)
             {
-                string lineToWrite = null;
+                RecordingWorkItem workItem = null;
                 bool shouldExit;
                 lock (_queueLock)
                 {
                     if (_recordingQueue.Count > 0)
                     {
-                        lineToWrite = _recordingQueue.Dequeue();
+                        workItem = _recordingQueue.Dequeue();
                     }
-                    shouldExit = lineToWrite == null && !_recordingThreadRunning;
+                    shouldExit = workItem == null && !_recordingThreadRunning;
                 }
 
                 if (shouldExit)
                 {
                     break;
                 }
-                if (lineToWrite == null)
+                if (workItem == null)
                 {
                     _recordingEvent.WaitOne();
                     continue;
@@ -371,9 +503,15 @@ namespace GameLogic
                 // 已入队行，保证最后一个商品姿态属于当前文件。
                 try
                 {
-                    if (_recordingWriter != null)
+                    if (workItem.Kind == RecordingWorkItemKind.ProductMovement
+                        && _recordingWriter != null)
                     {
-                        _recordingWriter.WriteLine(lineToWrite);
+                        _recordingWriter.WriteLine(workItem.Line);
+                    }
+                    else if (workItem.Kind == RecordingWorkItemKind.LayoutEvent
+                        && _layoutEventWriter != null)
+                    {
+                        _layoutEventWriter.WriteLine(workItem.Line);
                     }
                 }
                 catch (Exception e)
@@ -392,8 +530,12 @@ namespace GameLogic
         /// </summary>
         private ProductMovementData CaptureProductData(Product product)
         {
+            return CaptureProductData(product, DateTimeOffset.Now);
+        }
+
+        private ProductMovementData CaptureProductData(Product product, DateTimeOffset now)
+        {
             var transform = product.transform;
-            DateTimeOffset now = DateTimeOffset.Now;
             return new ProductMovementData
             {
                 productId = product.Id,
@@ -411,26 +553,195 @@ namespace GameLogic
             };
         }
 
-        private void CaptureInitialProductSnapshot()
+        private List<LayoutPlacement> CaptureInitialProductSnapshot(DateTimeOffset captureTime)
         {
-            lock (_productsLock)
+            var placements = new List<LayoutPlacement>();
+            foreach (Product product in GetActiveProducts())
             {
-                foreach (KeyValuePair<Product, ProductState> pair in
-                         _productStates.ToList())
+                if (product == null || !product.gameObject.activeInHierarchy)
                 {
-                    Product product = pair.Key;
-                    ProductState state = pair.Value;
-                    state.ResetForSession();
-                    if (product == null || !product.gameObject.activeInHierarchy)
+                    continue;
+                }
+
+                ProductState state;
+                lock (_productsLock)
+                {
+                    if (!_productStates.TryGetValue(product, out state))
                     {
-                        _productStates.Remove(product);
-                        continue;
+                        state = new ProductState(product);
+                        _productStates[product] = state;
                     }
 
-                    EnqueueData(CaptureProductData(product));
+                    // A complete layout baseline is an accepted state, so the next
+                    // regular sample starts from this pose rather than emitting a
+                    // duplicate jump at the same timestamp.
+                    if (_isRecording)
+                    {
+                        EnqueueData(CaptureProductData(product, captureTime));
+                    }
                     state.UpdateState();
                 }
+
+                placements.Add(new LayoutPlacement(
+                    product.Id,
+                    product.gameObject.name,
+                    product.transform.position,
+                    product.transform.eulerAngles));
             }
+
+            return placements;
+        }
+
+        private List<Product> GetActiveProducts()
+        {
+            var products = new List<Product>();
+            var seen = new HashSet<Product>();
+            lock (_productsLock)
+            {
+                foreach (Product product in _productStates.Keys.ToList())
+                {
+                    if (product != null && product.gameObject.activeInHierarchy && seen.Add(product))
+                    {
+                        products.Add(product);
+                    }
+                }
+            }
+
+            // On a reset Mirror may invoke Product.OnEnable immediately before this
+            // method while the registration callback is still pending. Include active
+            // scene products so the baseline always contains the actual spawned pose.
+            foreach (Product product in UnityEngine.Object.FindObjectsOfType<Product>())
+            {
+                if (product != null && product.gameObject.activeInHierarchy && seen.Add(product))
+                {
+                    products.Add(product);
+                }
+            }
+
+            products.Sort((left, right) =>
+            {
+                int id = left.Id.CompareTo(right.Id);
+                return id != 0
+                    ? id
+                    : string.CompareOrdinal(left.gameObject.name, right.gameObject.name);
+            });
+            return products;
+        }
+
+        private void OpenLayoutEventWriter(string movementFilePath)
+        {
+            string directoryPath = Path.GetDirectoryName(movementFilePath);
+            if (string.IsNullOrEmpty(directoryPath))
+            {
+                directoryPath = Application.persistentDataPath;
+            }
+
+            string movementName = Path.GetFileNameWithoutExtension(movementFilePath);
+            string layoutName = movementName.StartsWith("ProductMovement_", StringComparison.OrdinalIgnoreCase)
+                ? "ProductLayoutEvents_" + movementName.Substring("ProductMovement_".Length)
+                : movementName + "_LayoutEvents";
+            _layoutEventFilePath = Path.Combine(directoryPath, layoutName + ".jsonl");
+            _layoutEventSessionId = Guid.NewGuid().ToString("N");
+            _layoutEventSequence = 0;
+            _layoutEventWriter = new StreamWriter(_layoutEventFilePath, false, new UTF8Encoding(false))
+            {
+                AutoFlush = true
+            };
+        }
+
+        private LayoutEventSnapshot BuildSnapshotForCurrentSession(
+            string eventType,
+            List<LayoutPlacement> placements)
+        {
+            LayoutEventSnapshot metadata = _latestLayoutSnapshot;
+            return new LayoutEventSnapshot(
+                eventType,
+                metadata != null ? metadata.SceneId : 0,
+                metadata != null ? metadata.ScenePath : string.Empty,
+                metadata != null ? metadata.LayoutRevision : 0,
+                metadata != null ? metadata.Seed : 0,
+                placements);
+        }
+
+        private void WriteLayoutEvent(LayoutEventSnapshot snapshot, DateTimeOffset eventTime)
+        {
+            lock (_layoutEventLock)
+            {
+                if (_layoutEventWriter == null)
+                {
+                    return;
+                }
+
+                try
+                {
+                    long sequence = ++_layoutEventSequence;
+                    var json = new StringBuilder(256 + snapshot.Placements.Count * 160);
+                    json.Append('{');
+                    AppendJsonNumber(json, "schemaVersion", 1);
+                    AppendJsonNumber(json, "eventSequence", sequence);
+                    AppendJsonString(json, "sessionId", _layoutEventSessionId);
+                    AppendJsonString(json, "eventType", snapshot.EventType);
+                    AppendJsonNumber(json, "sceneId", snapshot.SceneId);
+                    AppendJsonString(json, "scenePath", snapshot.ScenePath);
+                    AppendJsonNumber(json, "layoutRevision", snapshot.LayoutRevision);
+                    AppendJsonNumber(json, "seed", snapshot.Seed);
+                    AppendJsonNumber(json, "timePcMs", eventTime.ToUnixTimeMilliseconds());
+                    AppendJsonString(json, "timestamp", eventTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture));
+                    json.Append(",\"placements\":[");
+                    for (int index = 0; index < snapshot.Placements.Count; index++)
+                    {
+                        if (index > 0) json.Append(',');
+                        LayoutPlacement placement = snapshot.Placements[index];
+                        json.Append('{');
+                        AppendJsonNumber(json, "productId", placement.ProductId);
+                        AppendJsonString(json, "productName", placement.ProductName);
+                        json.Append(",\"position\":{");
+                        AppendJsonFloat(json, "x", placement.Position.x);
+                        AppendJsonFloat(json, "y", placement.Position.y);
+                        AppendJsonFloat(json, "z", placement.Position.z);
+                        json.Append("},\"rotation\":{");
+                        AppendJsonFloat(json, "x", placement.Rotation.x);
+                        AppendJsonFloat(json, "y", placement.Rotation.y);
+                        AppendJsonFloat(json, "z", placement.Rotation.z);
+                        json.Append("}}");
+                    }
+                    json.Append("]}");
+                    EnqueueLayoutEventLine(json.ToString());
+                }
+                catch (Exception e)
+                {
+                    Log.Error($"[ProductMovementRecorder] 写入布局事件失败: {e.Message}");
+                }
+            }
+        }
+
+        private static void AppendJsonString(StringBuilder builder, string name, string value)
+        {
+            if (builder.Length > 0 && builder[builder.Length - 1] != '{') builder.Append(',');
+            builder.Append('"').Append(EscapeJson(name)).Append("\":\"")
+                .Append(EscapeJson(value ?? string.Empty)).Append('"');
+        }
+
+        private static void AppendJsonNumber(StringBuilder builder, string name, long value)
+        {
+            if (builder.Length > 0 && builder[builder.Length - 1] != '{') builder.Append(',');
+            builder.Append('"').Append(name).Append("\":").Append(value.ToString(CultureInfo.InvariantCulture));
+        }
+
+        private static void AppendJsonFloat(StringBuilder builder, string name, float value)
+        {
+            if (builder.Length > 0 && builder[builder.Length - 1] != '{') builder.Append(',');
+            builder.Append('"').Append(name).Append("\":").Append(value.ToString("R", CultureInfo.InvariantCulture));
+        }
+
+        private static string EscapeJson(string value)
+        {
+            return (value ?? string.Empty)
+                .Replace("\\", "\\\\")
+                .Replace("\"", "\\\"")
+                .Replace("\r", "\\r")
+                .Replace("\n", "\\n")
+                .Replace("\t", "\\t");
         }
 
         /// <summary>
@@ -445,13 +756,33 @@ namespace GameLogic
 
                 lock (_queueLock)
                 {
-                    _recordingQueue.Enqueue(line);
+                    _recordingQueue.Enqueue(new RecordingWorkItem(
+                        RecordingWorkItemKind.ProductMovement,
+                        line));
                 }
                 _recordingEvent.Set(); // 唤醒写入线程
             }
             catch (Exception e)
             {
                 Log.Error($"[ProductMovementRecorder] 数据入队失败: {e.Message}");
+            }
+        }
+
+        private void EnqueueLayoutEventLine(string line)
+        {
+            try
+            {
+                lock (_queueLock)
+                {
+                    _recordingQueue.Enqueue(new RecordingWorkItem(
+                        RecordingWorkItemKind.LayoutEvent,
+                        line));
+                }
+                _recordingEvent.Set();
+            }
+            catch (Exception e)
+            {
+                Log.Error($"[ProductMovementRecorder] 布局事件入队失败: {e.Message}");
             }
         }
 
@@ -479,6 +810,71 @@ namespace GameLogic
                     Log.Error($"[ProductMovementRecorder] 关闭录制文件失败: {e.Message}");
                 }
                 _recordingWriter = null;
+            }
+
+            lock (_layoutEventLock)
+            {
+                if (_layoutEventWriter != null)
+                {
+                    try
+                    {
+                        _layoutEventWriter.Flush();
+                        _layoutEventWriter.Close();
+                        _layoutEventWriter.Dispose();
+                    }
+                    catch (Exception e)
+                    {
+                        Log.Error($"[ProductMovementRecorder] 关闭布局事件文件失败: {e.Message}");
+                    }
+                    _layoutEventWriter = null;
+                }
+            }
+            _layoutEventFilePath = string.Empty;
+            _layoutEventSessionId = string.Empty;
+            _layoutEventSequence = 0;
+        }
+
+        private sealed class LayoutEventSnapshot
+        {
+            public readonly string EventType;
+            public readonly int SceneId;
+            public readonly string ScenePath;
+            public readonly int LayoutRevision;
+            public readonly int Seed;
+            public readonly List<LayoutPlacement> Placements;
+
+            public LayoutEventSnapshot(
+                string eventType,
+                int sceneId,
+                string scenePath,
+                int layoutRevision,
+                int seed,
+                List<LayoutPlacement> placements)
+            {
+                EventType = eventType;
+                SceneId = sceneId;
+                ScenePath = scenePath;
+                LayoutRevision = layoutRevision;
+                Seed = seed;
+                Placements = placements;
+            }
+        }
+
+        private enum RecordingWorkItemKind
+        {
+            ProductMovement,
+            LayoutEvent
+        }
+
+        private sealed class RecordingWorkItem
+        {
+            public readonly RecordingWorkItemKind Kind;
+            public readonly string Line;
+
+            public RecordingWorkItem(RecordingWorkItemKind kind, string line)
+            {
+                Kind = kind;
+                Line = line;
             }
         }
 

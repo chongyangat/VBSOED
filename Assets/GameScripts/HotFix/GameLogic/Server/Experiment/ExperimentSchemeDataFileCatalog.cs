@@ -18,6 +18,7 @@ namespace GameLogic
         public const string HandPalmWristType = "HandPalmWrist";
         public const string HandPalmWristSummaryType = "HandPalmWristSummary";
         public const string ProductMovementType = "ProductMovement";
+        public const string ProductLayoutEventsType = "ProductLayoutEvents";
 
         private sealed class ArtifactDefinition
         {
@@ -70,7 +71,12 @@ namespace GameLogic
                 ProductMovementType,
                 "ProductMovement_*.csv",
                 "商品 Unity 世界坐标运动数据文件",
-                5)
+                5),
+            new ArtifactDefinition(
+                ProductLayoutEventsType,
+                "ProductLayoutEvents_*.jsonl",
+                "商品布局初始化与随机重置事件快照",
+                6)
         };
 
         /// <summary>
