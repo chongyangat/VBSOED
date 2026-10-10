@@ -7,9 +7,9 @@ using UnityEngine.XR;
 namespace GameMain
 {
     /// <summary>
-    /// Low-cost scene brightness transition used for baked-light scenes.
-    /// The fade is a single XR camera-space unlit UI image, so it avoids
-    /// changing every baked-light receiver or enabling extra realtime lights.
+    /// Smooth brightness for baked-light scenes. Quest uses a URP full-screen
+    /// draw; desktop uses an overlay below the operator UI. Neither path changes
+    /// baked-light receivers or enables extra realtime lights.
     /// </summary>
     public sealed class SceneBrightnessFade : MonoBehaviour
     {
@@ -18,28 +18,31 @@ namespace GameMain
         private const float SmoothTimeSeconds = 0.22f;
         private const float VisualGamma = 1.35f;
         private const float ActiveAlphaEpsilon = 0.0005f;
-        private const float CameraRetrySeconds = 0.5f;
-        private const float CameraFadePlaneOffset = 0.001f;
-        private const int FadeCanvasSortingOrder = 32767;
         private const int DesktopFadeCanvasSortingOrder = -32768;
 
         private static SceneBrightnessFade s_Instance;
 
-        private Canvas m_Canvas;
         private Image m_Image;
-        private Camera m_Camera;
         private string m_ActiveScenePath;
         private float m_CurrentBrightness = 1f;
         private float m_TargetBrightness = 1f;
         private float m_SmoothVelocity;
-        private float m_NextCameraSearchAt;
         private bool m_HasTarget;
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
-        private static void Bootstrap()
+        /// <summary>Returns the local smoothed value used by the Quest render pass.</summary>
+        internal static bool TryGetQuestBrightness(out float brightness)
         {
-            EnsureInstance();
+            brightness = 1f;
+            if (s_Instance == null || Application.platform != RuntimePlatform.Android
+                || !XRSettings.isDeviceActive || !s_Instance.m_HasTarget)
+                return false;
+
+            brightness = Mathf.Clamp01(s_Instance.m_CurrentBrightness);
+            return brightness < 1f - ActiveAlphaEpsilon;
         }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void Bootstrap() => EnsureInstance();
 
         private static SceneBrightnessFade EnsureInstance()
         {
@@ -50,10 +53,7 @@ namespace GameMain
             return s_Instance;
         }
 
-        /// <summary>
-        /// Starts a new scene binding. The initial brightness is applied without
-        /// animating so scene entry does not flash from the previous scene.
-        /// </summary>
+        /// <summary>Apply the initial brightness immediately to avoid entry flashes.</summary>
         public static void BindScene(string scenePath, float initialIntensity)
         {
             var instance = EnsureInstance();
@@ -66,13 +66,13 @@ namespace GameMain
         {
             if (s_Instance == null || s_Instance.m_ActiveScenePath != (scenePath ?? string.Empty)) return;
             s_Instance.m_ActiveScenePath = string.Empty;
-            s_Instance.m_HasTarget = false;
             s_Instance.SetTargetIntensityInternal(MaxIntensity, true);
+            s_Instance.m_HasTarget = false;
         }
 
         /// <summary>
-        /// Updates the target only. The visual value is interpolated locally on
-        /// every client, so Slider changes remain smooth between network packets.
+        /// Interpolate locally on every client so slider changes remain smooth
+        /// between network packets.
         /// </summary>
         public static void SetTargetIntensity(string scenePath, float intensity)
         {
@@ -98,20 +98,10 @@ namespace GameMain
         private void LateUpdate()
         {
             if (!m_HasTarget) return;
-
-            if (m_Camera == null || !m_Camera.isActiveAndEnabled || Time.unscaledTime >= m_NextCameraSearchAt)
-            {
-                TryBindCamera();
-            }
-
             float previous = m_CurrentBrightness;
             m_CurrentBrightness = Mathf.SmoothDamp(
-                m_CurrentBrightness,
-                m_TargetBrightness,
-                ref m_SmoothVelocity,
-                SmoothTimeSeconds,
-                Mathf.Infinity,
-                Time.unscaledDeltaTime);
+                m_CurrentBrightness, m_TargetBrightness, ref m_SmoothVelocity,
+                SmoothTimeSeconds, Mathf.Infinity, Time.unscaledDeltaTime);
 
             if (Mathf.Abs(m_CurrentBrightness - m_TargetBrightness) < ActiveAlphaEpsilon)
             {
@@ -119,179 +109,47 @@ namespace GameMain
                 m_SmoothVelocity = 0f;
             }
 
-            if (m_Image != null && (previous != m_CurrentBrightness || m_Image.enabled))
-            {
-                ApplyImageState();
-            }
+            if (previous != m_CurrentBrightness) ApplyImageState();
         }
 
         private void SetTargetIntensityInternal(float intensity, bool immediate)
         {
             float normalized = Mathf.Clamp01(intensity / MaxIntensity);
-            float brightness = Mathf.Pow(normalized, VisualGamma);
-            m_TargetBrightness = brightness;
-
+            m_TargetBrightness = Mathf.Pow(normalized, VisualGamma);
             if (!m_HasTarget || immediate)
             {
-                m_CurrentBrightness = brightness;
+                m_CurrentBrightness = m_TargetBrightness;
                 m_SmoothVelocity = 0f;
             }
             m_HasTarget = true;
-            EnsureCanvas();
+            EnsureDesktopCanvas();
             ApplyImageState();
         }
 
-        private void EnsureCanvas()
+        private void EnsureDesktopCanvas()
         {
-            if (m_Canvas == null)
-            {
-                var canvasObject = new GameObject("Brightness Fade Canvas", typeof(RectTransform), typeof(Canvas));
-                canvasObject.transform.SetParent(transform, false);
-                m_Canvas = canvasObject.GetComponent<Canvas>();
-                m_Canvas.overrideSorting = true;
-                ConfigureCanvasMode();
-                int uiLayer = LayerMask.NameToLayer("UI");
-                if (uiLayer >= 0) canvasObject.layer = uiLayer;
+            if (Application.platform == RuntimePlatform.Android || m_Image != null) return;
+            var canvasObject = new GameObject("Brightness Fade Canvas", typeof(RectTransform), typeof(Canvas));
+            canvasObject.transform.SetParent(transform, false);
+            var canvas = canvasObject.GetComponent<Canvas>();
+            canvas.overrideSorting = true;
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            // Preserve the manager controls above the fade, including Lighting.
+            canvas.sortingOrder = DesktopFadeCanvasSortingOrder;
+            int uiLayer = LayerMask.NameToLayer("UI");
+            if (uiLayer >= 0) canvasObject.layer = uiLayer;
 
-                var imageObject = new GameObject("Brightness Fade", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-                imageObject.transform.SetParent(canvasObject.transform, false);
-                if (uiLayer >= 0) imageObject.layer = uiLayer;
-                var rect = imageObject.GetComponent<RectTransform>();
-                rect.anchorMin = Vector2.zero;
-                rect.anchorMax = Vector2.one;
-                rect.offsetMin = Vector2.zero;
-                rect.offsetMax = Vector2.zero;
-                m_Image = imageObject.GetComponent<Image>();
-                m_Image.color = Color.black;
-                m_Image.raycastTarget = false;
-            }
-
-            TryBindCamera();
-        }
-
-        private void ConfigureCanvasMode()
-        {
-            if (m_Canvas == null) return;
-
-            if (IsQuestRuntime())
-            {
-                m_Canvas.renderMode = RenderMode.ScreenSpaceCamera;
-                // The fade must be after scene transparents (glass, bottles and
-                // emissive materials), otherwise those renderers can draw over it.
-                m_Canvas.sortingOrder = FadeCanvasSortingOrder;
-            }
-            else
-            {
-                // A camera-space canvas is depth-tested against nearby geometry.
-                // In the PC view that left a bright shelf/floor strip in front of
-                // the fade. Overlay mode is one inexpensive full-screen quad and
-                // is composited after the URP camera color, while the negative
-                // order keeps the normal desktop UI canvases visible above it.
-                m_Canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-                m_Canvas.sortingOrder = DesktopFadeCanvasSortingOrder;
-                m_Canvas.worldCamera = null;
-            }
-        }
-
-        private static bool IsQuestRuntime()
-        {
-            return XRSettings.isDeviceActive && Application.platform == RuntimePlatform.Android;
-        }
-
-        private void TryBindCamera()
-        {
-            m_NextCameraSearchAt = Time.unscaledTime + CameraRetrySeconds;
-            // The manager is often debugged in the Unity editor while an OVR
-            // rig is still present in the scene. Only the Android Quest build
-            // should bind the fade to CenterEyeAnchor; editor/Windows builds
-            // must use the rendered PC manager camera.
-            bool xrActive = IsQuestRuntime();
-            ConfigureCanvasMode();
-            if (!xrActive)
-            {
-                m_Camera = null;
-                m_Canvas.enabled = true;
-                return;
-            }
-            GameObject centerEye = xrActive ? FindCenterEyeAnchor() : null;
-            Camera camera = xrActive ? FindActiveCamera(centerEye) : FindDesktopCamera();
-            // A Quest rig can exist for a short time before OVR enables its
-            // child camera. Do not bind the PC camera during that interval.
-            if (camera == null && xrActive && centerEye != null)
-            {
-                if (m_Canvas != null) m_Canvas.enabled = false;
-                m_Camera = null;
-                return;
-            }
-            if (camera == null) camera = FindDesktopCamera();
-            if (camera == null) camera = Camera.main;
-            if (camera == null || !camera.isActiveAndEnabled)
-            {
-                if (m_Canvas != null) m_Canvas.enabled = false;
-                m_Camera = null;
-                return;
-            }
-
-            if (m_Camera == camera && m_Canvas != null && m_Canvas.enabled) return;
-            m_Camera = camera;
-            m_Canvas.worldCamera = camera;
-            // Keep the camera-space quad just beyond the near plane.  A larger
-            // offset allows very close shelf geometry to depth-test in front of
-            // the fade and is the source of the thin bright strip seen at the
-            // bottom of the Quest view.
-            m_Canvas.planeDistance = Mathf.Max(camera.nearClipPlane + CameraFadePlaneOffset, 0.05f);
-            m_Canvas.enabled = true;
-        }
-
-        private static GameObject FindCenterEyeAnchor()
-        {
-            GameObject centerEye = GameObject.Find(
-                "UserClient/[BuildingBlock] Camera Rig/TrackingSpace/CenterEyeAnchor");
-            if (centerEye == null) centerEye = GameObject.Find("CenterEyeAnchor");
-            return centerEye;
-        }
-
-        private static Camera FindActiveCamera(GameObject centerEye)
-        {
-            if (centerEye == null) return null;
-            Camera[] cameras = centerEye.GetComponentsInChildren<Camera>(true);
-            for (int i = 0; i < cameras.Length; i++)
-            {
-                if (cameras[i] != null && cameras[i].isActiveAndEnabled) return cameras[i];
-            }
-            return null;
-        }
-
-        private static Camera FindDesktopCamera()
-        {
-            Camera namedFallback = null;
-            Camera[] cameras = Camera.allCameras;
-            for (int i = 0; i < cameras.Length; i++)
-            {
-                Camera camera = cameras[i];
-                if (camera == null || !camera.isActiveAndEnabled || camera.cameraType != CameraType.Game
-                    || camera.targetTexture != null)
-                {
-                    continue;
-                }
-
-                // The manager camera is the only desktop camera with the
-                // third-person controller. Avoid the duplicate Quest MainCamera
-                // tag while running the PC build in the editor.
-                if (camera.GetComponent("CameraController") != null)
-                {
-                    return camera;
-                }
-                if (camera.GetComponent("FreeCamera") != null)
-                {
-                    namedFallback = camera;
-                }
-                else if (namedFallback == null && camera.gameObject.name == "Main Camera")
-                {
-                    namedFallback = camera;
-                }
-            }
-            return namedFallback;
+            var imageObject = new GameObject("Brightness Fade", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            imageObject.transform.SetParent(canvasObject.transform, false);
+            if (uiLayer >= 0) imageObject.layer = uiLayer;
+            var rect = imageObject.GetComponent<RectTransform>();
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+            m_Image = imageObject.GetComponent<Image>();
+            m_Image.color = Color.black;
+            m_Image.raycastTarget = false;
         }
 
         private void ApplyImageState()
@@ -302,8 +160,7 @@ namespace GameMain
             m_Image.enabled = alpha > ActiveAlphaEpsilon;
         }
 #else
-        // Host-only smoke tests compile production files without Unity UI. Keep
-        // the API available while making the rendering helper a no-op there.
+        // Host-only smoke tests compile production files without Unity UI.
         public static void BindScene(string scenePath, float initialIntensity) { }
         public static void UnbindScene(string scenePath) { }
         public static void SetTargetIntensity(string scenePath, float intensity) { }

@@ -17,7 +17,8 @@ MonoBehaviour:
     hdrDebugViewPS: {fileID: 4800000, guid: 573620ae32aec764abd4d728906d2587, type: 3}
   m_RendererFeatures:
   - {fileID: 7108294500038192451}
-  m_RendererFeatureMap: 43ada3b92fbca562
+  - {fileID: -640987654321098765}
+  m_RendererFeatureMap: 43ada3b92fbca562f3afc7de1fc11af7
   m_UseNativeRenderPass: 1
   postProcessData: {fileID: 0}
   xrSystemData: {fileID: 11400000, guid: 60e1133243b97e347b653163a8c01b64, type: 2}
@@ -67,5 +68,18 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: b963cf44006244fd8a92f7878532ab1f, type: 3}
   m_Name: MOSAIC Vision Simulation
+  m_EditorClassIdentifier:
+  m_Active: 1
+--- !u!114 &-640987654321098765
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a4ce8bcf1571470ca5b31bf2346779a0, type: 3}
+  m_Name: MOSAIC Scene Brightness Fade
   m_EditorClassIdentifier:
   m_Active: 1
