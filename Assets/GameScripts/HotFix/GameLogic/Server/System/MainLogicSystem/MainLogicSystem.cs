@@ -253,13 +253,15 @@ namespace GameLogic
             {
                 await GameModule.UI.OpenUIFormAsync("Assets/AssetRaw/UI/Client/TaskC/StreetTasksListForm.prefab", "3DUIInHand", 0, false, null);
             }
-            // 先隐藏手部画布，避免手部画布一开始就挂在屏幕上，手都还没有触发。
-            // 找到手部画布位置
+            // PalmMenu 的 ActiveStateSelector 通过 UnityEvent 在手掌抬起/放下时
+            // 切换 CanvasMenu。不能把 CanvasMenu 永久 SetActive(false)，否则
+            // 选择器虽然仍在运行，但它的“抬手显示”事件无法再次显示任务菜单。
+            // 场景切换或上一次任务退出时若留下了禁用状态，这里恢复为可由
+            // ActiveStateSelector 管理的初始状态。
             var handCanvas = GameObject.Find("UserClient/PalmMenu/Menu/Visuals/CanvasMenu");
             if (handCanvas != null)
             {
-                // 隐藏手部画布
-                handCanvas.SetActive(false);
+                handCanvas.SetActive(true);
             }
             else
             {
@@ -892,11 +894,13 @@ namespace GameLogic
 
         private const int ProductLayoutColumnCount = 4;
         private const int ProductLayoutRowCount = 5;
+        // 商品在同一格内若共享近似的平面坐标，则表示它们是初始化时的
+        // 上下堆叠组。组内商品必须一起移动，否则随机化会把上层商品
+        // 换到另一个平面槽位，产生悬空或穿板。
+        private const float ProductStackPositionTolerance = 0.01f;
         // 货架几何边界：四个等价货架的分界约为 X=-0.7/0/0.7；五层分界约为 Y=0.3/0.7/1.0/1.4。
         private static readonly float[] ProductLayoutColumnBoundaries = { -0.7f, 0f, 0.7f };
         private static readonly float[] ProductLayoutRowBoundaries = { 0.3f, 0.7f, 1.0f, 1.4f };
-        // 货架板面高度，按底层到顶层排列。商品自身的 Y 偏移相对板面保留。
-        private static readonly float[] ProductLayoutRowAnchors = { 0.160f, 0.494f, 0.875f, 1.256f, 1.596f };
 
         private sealed class SpawnPlacement
         {
@@ -907,20 +911,55 @@ namespace GameLogic
         private sealed class ProductGrid
         {
             public readonly List<KeyValuePair<int, cfg.ObjBase>> Items = new();
-            public Vector3 Anchor;
 
             public void Add(KeyValuePair<int, cfg.ObjBase> item)
             {
                 Items.Add(item);
             }
+        }
 
-            public void Finish(float rowAnchorY)
+        private static List<List<KeyValuePair<int, cfg.ObjBase>>> BuildProductStackGroups(ProductGrid grid)
+        {
+            var groups = new List<List<KeyValuePair<int, cfg.ObjBase>>>();
+            foreach (var item in grid.Items.OrderBy(item => item.Key))
             {
-                Anchor = new Vector3(
-                    Items.Average(item => item.Value.Position.X),
-                    rowAnchorY,
-                    Items.Average(item => item.Value.Position.Z));
+                var itemPosition = item.Value.Position;
+                List<KeyValuePair<int, cfg.ObjBase>> matchingGroup = null;
+                foreach (var group in groups)
+                {
+                    var groupAnchor = group[0].Value.Position;
+                    if (Mathf.Abs(itemPosition.X - groupAnchor.X) <= ProductStackPositionTolerance
+                        && Mathf.Abs(itemPosition.Z - groupAnchor.Z) <= ProductStackPositionTolerance)
+                    {
+                        matchingGroup = group;
+                        break;
+                    }
+                }
+
+                if (matchingGroup == null)
+                {
+                    matchingGroup = new List<KeyValuePair<int, cfg.ObjBase>>();
+                    groups.Add(matchingGroup);
+                }
+                matchingGroup.Add(item);
             }
+
+            foreach (var group in groups)
+            {
+                group.Sort((left, right) =>
+                {
+                    int yComparison = left.Value.Position.Y.CompareTo(right.Value.Position.Y);
+                    return yComparison != 0 ? yComparison : left.Key.CompareTo(right.Key);
+                });
+            }
+            return groups;
+        }
+
+        private static string GetProductStackSignature(ProductGrid grid)
+        {
+            return string.Join(",", BuildProductStackGroups(grid)
+                .Select(group => group.Count)
+                .OrderByDescending(count => count));
         }
 
         private sealed class ProductAxisBand
@@ -1047,21 +1086,21 @@ namespace GameLogic
                         Log.Warning($"[ProductLayout] grid ({columnIndex},{rowIndex}) is empty; reset skipped");
                         return null;
                     }
-                    grid.Finish(ProductLayoutRowAnchors[rowIndex]);
                     grids.Add(grid);
                 }
             }
 
             var random = new System.Random(seed);
-            // 第一层随机化：只在同一层、商品数量相同的格子之间交换目标格。
+            // 第一层随机化：只在同一层、商品数量和堆叠结构相同的格子之间交换目标格。
             // 四个货梯在同一层等价；不同层的层板间距和容量不同，跨层交换会让
-            // 商品穿板或碰撞体重叠，Quest 端解冻后会整体倒落。
+            // 商品穿板或碰撞体重叠。堆叠结构也必须相同，否则上下商品无法一起落在
+            // 目标格子的有效支撑位置上。
             var targetGridIndices = new int[grids.Count];
             foreach (var gridGroup in Enumerable.Range(0, grids.Count)
                 .GroupBy(index => new
                 {
                     Row = index % yBands.Count,
-                    Count = grids[index].Items.Count
+                    Signature = GetProductStackSignature(grids[index])
                 }))
             {
                 var shuffledIndices = gridGroup.ToList();
@@ -1078,44 +1117,50 @@ namespace GameLogic
             for (int gridIndex = 0; gridIndex < grids.Count; gridIndex++)
             {
                 var grid = grids[gridIndex];
-                var sourceItems = grid.Items.OrderBy(item => item.Key).ToList();
+                var sourceGroups = BuildProductStackGroups(grid);
                 var targetGrid = grids[targetGridIndices[gridIndex]];
-                // 使用目标格子的真实平面槽位，而不是把源格子的密度/跨度带到目标格。
-                var localSlots = targetGrid.Items.OrderBy(item => item.Key)
-                    .Select(item => new SpawnPlacement
-                    {
-                        Position = new Vector3(item.Value.Position.X, item.Value.Position.Y, item.Value.Position.Z),
-                    })
-                    .ToList();
-                // 第二层随机化：在当前源格内部交换平面槽位。
-                // 商品自己的高度偏移和朝向不能跟随别的商品交换，否则不同尺寸、重心
-                // 或碰撞体的商品可能穿入层板/彼此重叠，Quest 端物理会立即将其推倒。
-                Shuffle(localSlots, random);
+                // 第二层随机化：在格子内部交换堆叠组的平面槽位。组内每个商品
+                // 都保留相对源组锚点的偏移，因此上下商品会共同移动，不会被拆开。
+                var targetGroups = BuildProductStackGroups(targetGrid);
+                Shuffle(targetGroups, random);
 
-                Vector3 targetAnchor = targetGrid.Anchor;
-                for (int itemIndex = 0; itemIndex < sourceItems.Count; itemIndex++)
+                for (int groupIndex = 0; groupIndex < sourceGroups.Count; groupIndex++)
                 {
-                    var sourceItem = sourceItems[itemIndex];
-                    var localSlot = localSlots[itemIndex];
-                    Vector3 localOffset = new Vector3(
-                        localSlot.Position.x - targetGrid.Anchor.x,
-                        sourceItem.Value.Position.Y - grid.Anchor.y,
-                        localSlot.Position.z - targetGrid.Anchor.z);
-                    placements[sourceItem.Key] = new SpawnPlacement
+                    var sourceGroup = sourceGroups[groupIndex];
+                    var targetGroup = targetGroups[groupIndex];
+                    Vector3 sourceGroupAnchor = AverageProductPosition(sourceGroup);
+                    Vector3 targetGroupAnchor = AverageProductPosition(targetGroup);
+                    foreach (var sourceItem in sourceGroup)
                     {
-                        Position = targetAnchor + localOffset,
-                        Rotation = new Vector3(
-                            sourceItem.Value.Rotation.X,
-                            sourceItem.Value.Rotation.Y,
-                            sourceItem.Value.Rotation.Z)
-                    };
+                        Vector3 sourcePosition = new Vector3(
+                            sourceItem.Value.Position.X,
+                            sourceItem.Value.Position.Y,
+                            sourceItem.Value.Position.Z);
+                        placements[sourceItem.Key] = new SpawnPlacement
+                        {
+                            Position = targetGroupAnchor + sourcePosition - sourceGroupAnchor,
+                            Rotation = new Vector3(
+                                sourceItem.Value.Rotation.X,
+                                sourceItem.Value.Rotation.Y,
+                                sourceItem.Value.Rotation.Z)
+                        };
+                    }
                 }
-                gridCounts.Add(sourceItems.Count);
+                gridCounts.Add(grid.Items.Count);
             }
 
             Log.Info($"[ProductLayout] seed={seed}, grids={xBands.Count}x{yBands.Count}, "
                 + $"counts={string.Join(",", gridCounts)}");
             return placements;
+        }
+
+        private static Vector3 AverageProductPosition(
+            List<KeyValuePair<int, cfg.ObjBase>> items)
+        {
+            return new Vector3(
+                items.Average(item => item.Value.Position.X),
+                items.Average(item => item.Value.Position.Y),
+                items.Average(item => item.Value.Position.Z));
         }
 
         private static List<ProductAxisBand> BuildAxisBands(

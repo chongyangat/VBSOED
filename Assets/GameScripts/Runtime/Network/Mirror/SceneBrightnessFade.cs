@@ -19,7 +19,9 @@ namespace GameMain
         private const float VisualGamma = 1.35f;
         private const float ActiveAlphaEpsilon = 0.0005f;
         private const float CameraRetrySeconds = 0.5f;
+        private const float CameraFadePlaneOffset = 0.001f;
         private const int FadeCanvasSortingOrder = 32767;
+        private const int DesktopFadeCanvasSortingOrder = -32768;
 
         private static SceneBrightnessFade s_Instance;
 
@@ -146,12 +148,8 @@ namespace GameMain
                 var canvasObject = new GameObject("Brightness Fade Canvas", typeof(RectTransform), typeof(Canvas));
                 canvasObject.transform.SetParent(transform, false);
                 m_Canvas = canvasObject.GetComponent<Canvas>();
-                m_Canvas.renderMode = RenderMode.ScreenSpaceCamera;
                 m_Canvas.overrideSorting = true;
-                // The fade must be after scene transparents (glass, bottles and
-                // emissive materials), otherwise those renderers can draw over it.
-                // Screen-space overlay UI is still composited by its own canvas.
-                m_Canvas.sortingOrder = FadeCanvasSortingOrder;
+                ConfigureCanvasMode();
                 int uiLayer = LayerMask.NameToLayer("UI");
                 if (uiLayer >= 0) canvasObject.layer = uiLayer;
 
@@ -171,6 +169,35 @@ namespace GameMain
             TryBindCamera();
         }
 
+        private void ConfigureCanvasMode()
+        {
+            if (m_Canvas == null) return;
+
+            if (IsQuestRuntime())
+            {
+                m_Canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                // The fade must be after scene transparents (glass, bottles and
+                // emissive materials), otherwise those renderers can draw over it.
+                m_Canvas.sortingOrder = FadeCanvasSortingOrder;
+            }
+            else
+            {
+                // A camera-space canvas is depth-tested against nearby geometry.
+                // In the PC view that left a bright shelf/floor strip in front of
+                // the fade. Overlay mode is one inexpensive full-screen quad and
+                // is composited after the URP camera color, while the negative
+                // order keeps the normal desktop UI canvases visible above it.
+                m_Canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                m_Canvas.sortingOrder = DesktopFadeCanvasSortingOrder;
+                m_Canvas.worldCamera = null;
+            }
+        }
+
+        private static bool IsQuestRuntime()
+        {
+            return XRSettings.isDeviceActive && Application.platform == RuntimePlatform.Android;
+        }
+
         private void TryBindCamera()
         {
             m_NextCameraSearchAt = Time.unscaledTime + CameraRetrySeconds;
@@ -178,7 +205,14 @@ namespace GameMain
             // rig is still present in the scene. Only the Android Quest build
             // should bind the fade to CenterEyeAnchor; editor/Windows builds
             // must use the rendered PC manager camera.
-            bool xrActive = XRSettings.isDeviceActive && Application.platform == RuntimePlatform.Android;
+            bool xrActive = IsQuestRuntime();
+            ConfigureCanvasMode();
+            if (!xrActive)
+            {
+                m_Camera = null;
+                m_Canvas.enabled = true;
+                return;
+            }
             GameObject centerEye = xrActive ? FindCenterEyeAnchor() : null;
             Camera camera = xrActive ? FindActiveCamera(centerEye) : FindDesktopCamera();
             // A Quest rig can exist for a short time before OVR enables its
@@ -201,7 +235,11 @@ namespace GameMain
             if (m_Camera == camera && m_Canvas != null && m_Canvas.enabled) return;
             m_Camera = camera;
             m_Canvas.worldCamera = camera;
-            m_Canvas.planeDistance = Mathf.Max(camera.nearClipPlane + 0.01f, 0.1f);
+            // Keep the camera-space quad just beyond the near plane.  A larger
+            // offset allows very close shelf geometry to depth-test in front of
+            // the fade and is the source of the thin bright strip seen at the
+            // bottom of the Quest view.
+            m_Canvas.planeDistance = Mathf.Max(camera.nearClipPlane + CameraFadePlaneOffset, 0.05f);
             m_Canvas.enabled = true;
         }
 
