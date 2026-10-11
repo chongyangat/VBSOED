@@ -13,6 +13,10 @@ namespace GameLogic
     /// </summary>
     public class ManagerSetupForm : UIFormLogic
     {
+#if MANAGER_SERVER
+        private ManagerQuestApplicationLaunchPanel m_QuestApplicationLaunchPanel;
+#endif
+
         #region 模式选择
 
         [Header("Mode Select")]
@@ -342,6 +346,15 @@ namespace GameLogic
         protected override void OnOpen(object userData)
         {
             base.OnOpen(userData);
+#if MANAGER_SERVER
+            if (m_QuestApplicationLaunchPanel == null)
+            {
+                m_QuestApplicationLaunchPanel = GetComponent<ManagerQuestApplicationLaunchPanel>();
+                if (m_QuestApplicationLaunchPanel == null)
+                    m_QuestApplicationLaunchPanel = gameObject.AddComponent<ManagerQuestApplicationLaunchPanel>();
+            }
+            m_QuestApplicationLaunchPanel.Open(m_VersionShower != null ? m_VersionShower.font : null);
+#endif
             EnsureEnglishSceneLabels();
             // 先重置界面
             ResetUI();
@@ -377,6 +390,9 @@ namespace GameLogic
         public override void OnClose(bool isShutdown, object userData)
         {
             base.OnClose(isShutdown, userData);
+#if MANAGER_SERVER
+            m_QuestApplicationLaunchPanel?.Close();
+#endif
             
             // 移除监听
             m_SupermarButton.onClick.RemoveListener(OnEnterSupermarket);
