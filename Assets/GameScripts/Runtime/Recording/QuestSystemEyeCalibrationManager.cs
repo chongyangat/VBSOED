@@ -87,15 +87,28 @@ namespace GameMain
         {
             try
             {
-                QuestSystemEyeCalibrationResult result = await m_Backend.StartAsync(token);
+                // PC users may not be comfortable operating the headset. Ask the new
+                // ADB bridge to send one guarded Start keyevent after the page opens.
+                // Older injected backends keep the legacy manual flow.
+                var autoStartBackend = m_Backend as IQuestSystemEyeCalibrationAutoStartAdb;
+                QuestSystemEyeCalibrationResult result = autoStartBackend != null
+                    ? await autoStartBackend.StartAsync(token, true)
+                    : await m_Backend.StartAsync(token);
                 if (this == null || !ReferenceEquals(owner, m_Owner)) return;
                 IsStarting = false;
                 Serial = result.Serial ?? "";
                 ReturnComponent = result.ReturnComponent ?? "";
                 m_LaunchAccepted = result.Success;
-                DisplayMessage = result.Success
-                    ? "已打开系统眼动校准。请按头显提示完成并退出，随后将自动返回刚才的实验应用。"
-                    : result.Message;
+                if (!result.Success)
+                    DisplayMessage = result.Message;
+                else if (!result.AutoStartRequested)
+                    DisplayMessage = "已打开系统眼动校准。请按头显提示完成并退出，随后将自动返回刚才的实验应用。";
+                else if (result.AutoStartCommandSucceeded)
+                    DisplayMessage = "已打开系统眼动校准，并发送 Start 操作（尚未确认头显页面已接受）。请按头显提示完成并退出，随后将自动返回刚才的实验应用。";
+                else
+                    DisplayMessage = "已打开系统眼动校准，但自动 Start 未成功：" +
+                        (string.IsNullOrEmpty(result.AutoStartMessage) ? result.Message : result.AutoStartMessage) +
+                        " 请在头显中手动点击 Start。";
                 // A timed-out launch can still have reached Android. Keep the guard
                 // until the selected device confirms that the activity is absent.
                 if (Serial.Length == 0 || (!result.Success && ReturnComponent.Length == 0))

@@ -17,6 +17,14 @@ internal static class Program
         "-s", "PRO123", "shell", "am", "start", "-W", "-n",
         "com.oculus.guidebook/.CalibrationNuxActivity", "--es", "uri", "/calibration_nux/EYE"
     };
+    private static readonly string[] AutoStartCenterArguments =
+    {
+        "-s", "PRO123", "shell", "input", "keyevent", "KEYCODE_DPAD_CENTER"
+    };
+    private static readonly string[] AutoStartEnterArguments =
+    {
+        "-s", "PRO123", "shell", "input", "keyevent", "KEYCODE_ENTER"
+    };
 
     private static async Task<int> Main(string[] args)
     {
@@ -123,6 +131,34 @@ internal static class Program
         Check(started.ReturnComponent == ExperimentComponent, "captures exact foreground experiment before calibration");
         Check(started.Message.Contains("不代表"), "launch success never claims calibration completion");
         happy.Complete();
+
+        var auto = new FakeRunner();
+        auto.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device\n"));
+        auto.Add(Model("PRO123"), Ok("Quest Pro\n"));
+        auto.Add(DumpArguments(), Ok(ExperimentForeground()));
+        auto.Add(LaunchArguments, Ok("Status: ok\n"));
+        auto.Add(AutoStartCenterArguments, Ok(""));
+        QuestSystemEyeCalibrationResult automatic = await Backend(auto).StartAsync(CancellationToken.None, true);
+        Check(automatic.Success && automatic.AutoStartRequested && automatic.AutoStartCommandSucceeded,
+            "opt-in auto-start sends one DPAD_CENTER command");
+        Check(!automatic.AutoStartConfirmed && automatic.AutoStartMessage.Contains("DPAD_CENTER"),
+            "auto-start reports command sent without claiming page confirmation");
+        auto.Complete();
+
+        var fallback = new FakeRunner();
+        fallback.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device\n"));
+        fallback.Add(Model("PRO123"), Ok("Quest Pro\n"));
+        fallback.Add(DumpArguments(), Ok(ExperimentForeground()));
+        fallback.Add(LaunchArguments, Ok("Status: ok\n"));
+        fallback.Add(AutoStartCenterArguments, new QuestSystemEyeCalibrationAdb.AdbProcessResult {
+            ExitCode = 1, StandardError = "input: unsupported keyevent"
+        });
+        fallback.Add(AutoStartEnterArguments, Ok(""));
+        QuestSystemEyeCalibrationResult fallbackResult = await Backend(fallback).StartAsync(CancellationToken.None, true);
+        Check(fallbackResult.Success && fallbackResult.AutoStartCommandSucceeded &&
+            fallbackResult.AutoStartMessage.Contains("KEYCODE_ENTER"),
+            "auto-start falls back to ENTER only after DPAD_CENTER command failure");
+        fallback.Complete();
 
         await RejectedListing("List of devices attached\n", "未检测");
         await RejectedListing("List of devices attached\nPRO123 unauthorized\n", "unauthorized");

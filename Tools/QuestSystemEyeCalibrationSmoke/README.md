@@ -11,6 +11,8 @@ dotnet build Tools/QuestSystemEyeCalibrationSmoke/BackendCompatibility.csproj --
 
 The second command separately checks the Unity 2022 .NET Standard 2.1 API surface. Checks cover unique authorized Quest Pro selection, refusal of unauthorized/offline/ambiguous devices, exact command arguments, launch failures and timeouts, retained device serial for recovery, Activity visibility versus historical records, concurrent stdout/stderr draining, argument quoting, bounded child-process cancellation, and bundled ADB discovery.
 
+The production PC manager opts into an automatic Start attempt after the calibration Activity reports `Status: ok`. It waits 700 ms and sends `shell input keyevent KEYCODE_DPAD_CENTER`; if that shell command itself fails, it tries `KEYCODE_ENTER` once. A successful ADB input command is reported as sent, not as proof that Meta's private calibration page accepted it. The smoke suite covers both the primary command and the failure-only fallback. The default `StartAsync(token)` remains the legacy manual flow for older integrations.
+
 Automatic return checks additionally cover selecting one truly resumed and visible experiment among multiple historical app versions, rejecting similar package-name prefixes, preserving the captured component and Activity/task identity, refusing to start calibration without a known return target, refusing to steal another app's foreground, refusing to cold-start a destroyed experiment, tolerating known transition frames after intent delivery, idempotent return when the target is already visible, manual reopening with a rebuilt-state notice, and rejecting `Status: ok` without observed foreground return.
 
 Optional read-only real-device query (substitute the authorized serial):

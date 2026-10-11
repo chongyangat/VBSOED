@@ -17,6 +17,14 @@ namespace GameMain
         Task<QuestSystemEyeCalibrationResult> RestoreExperimentAsync(string serial, string returnComponent, CancellationToken cancellationToken);
     }
 
+    // Kept separate from the legacy interface so injected backends from older
+    // manager builds remain source-compatible. The production implementation
+    // opts into this capability explicitly.
+    public interface IQuestSystemEyeCalibrationAutoStartAdb : IQuestSystemEyeCalibrationAdb
+    {
+        Task<QuestSystemEyeCalibrationResult> StartAsync(CancellationToken cancellationToken, bool autoStart);
+    }
+
     public sealed class QuestSystemEyeCalibrationResult
     {
         public bool Success { get; set; }
@@ -24,6 +32,13 @@ namespace GameMain
         public string Serial { get; set; }
         // Captured before calibration, never guessed from the list of installed packages.
         public string ReturnComponent { get; set; }
+        // Automatic Start is deliberately opt-in so old integrations retain the manual flow.
+        public bool AutoStartRequested { get; set; }
+        // True means Android accepted the keyevent command; it does not prove that the
+        // private Quest calibration page advanced to its next step.
+        public bool AutoStartCommandSucceeded { get; set; }
+        public bool AutoStartConfirmed { get; set; }
+        public string AutoStartMessage { get; set; }
     }
 
     public sealed class QuestSystemEyeCalibrationVisibilityResult
@@ -39,7 +54,7 @@ namespace GameMain
     /// PC-only ADB bridge, deliberately independent of Unity, recording and networking.
     /// Starting the system activity does not prove that the participant completed calibration.
     /// </summary>
-    public sealed class QuestSystemEyeCalibrationAdb : IQuestSystemEyeCalibrationAdb
+    public sealed class QuestSystemEyeCalibrationAdb : IQuestSystemEyeCalibrationAutoStartAdb
     {
         internal const string CalibrationComponent = "com.oculus.guidebook/.CalibrationNuxActivity";
         internal const string ExperimentPackagePrefix = "com.AovisVision.VisualBehaviorSimulationOfEyeDisease.User";
@@ -69,10 +84,17 @@ namespace GameMain
             this.run = run ?? throw new ArgumentNullException(nameof(run));
         }
 
-        public async Task<QuestSystemEyeCalibrationResult> StartAsync(CancellationToken cancellationToken = default)
+        public Task<QuestSystemEyeCalibrationResult> StartAsync(CancellationToken cancellationToken = default)
+        {
+            return StartAsync(cancellationToken, false);
+        }
+
+        public async Task<QuestSystemEyeCalibrationResult> StartAsync(CancellationToken cancellationToken, bool autoStart)
         {
             string serial = null;
             string returnComponent = null;
+            bool autoStartCommandSucceeded = false;
+            string autoStartMessage = autoStart ? "尚未发送自动开始操作。" : null;
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -117,16 +139,87 @@ namespace GameMain
                 RequireCommandSuccess(launch, "启动系统眼动校准");
                 if (!Regex.IsMatch(launch.StandardOutput, @"(?im)^\s*Status:\s*ok\s*$"))
                     throw new InvalidOperationException("ADB 未确认校准页面启动：" + Diagnostic(launch));
+                if (autoStart)
+                {
+                    // CalibrationNuxActivity needs a short frame window before it accepts
+                    // input. One successful DPAD_CENTER is enough; ENTER is used only when
+                    // the first command itself fails, so we never send two inputs on a
+                    // successful command and accidentally advance two calibration steps.
+                    await Task.Delay(700, cancellationToken).ConfigureAwait(false);
+                    AutoStartAttempt attempt = await SendAutoStartAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+                    autoStartCommandSucceeded = attempt.CommandSucceeded;
+                    autoStartMessage = attempt.Message;
+                }
+                string message = "已在 Quest Pro 启动系统眼动校准。";
+                if (autoStart)
+                {
+                    message += autoStartCommandSucceeded
+                        ? " 已发送开始操作，但无法从 ADB 确认校准页面是否已接受。"
+                        : " 自动发送开始操作未成功，请在头显中手动点击 Start。";
+                }
+                else message += " 请受试者按头显提示完成。";
+                message += "启动成功不代表校准已完成。";
                 return new QuestSystemEyeCalibrationResult
                 {
                     Success = true, Serial = serial, ReturnComponent = returnComponent,
-                    Message = "已在 Quest Pro 启动系统眼动校准，请受试者按头显提示完成。启动成功不代表校准已完成。"
+                    Message = message,
+                    AutoStartRequested = autoStart,
+                    AutoStartCommandSucceeded = autoStartCommandSucceeded,
+                    AutoStartConfirmed = false,
+                    AutoStartMessage = autoStartMessage
                 };
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception error)
             {
-                return new QuestSystemEyeCalibrationResult { Success = false, Serial = serial, ReturnComponent = returnComponent, Message = error.Message };
+                return new QuestSystemEyeCalibrationResult {
+                    Success = false, Serial = serial, ReturnComponent = returnComponent, Message = error.Message,
+                    AutoStartRequested = autoStart,
+                    AutoStartCommandSucceeded = autoStartCommandSucceeded,
+                    AutoStartConfirmed = false,
+                    AutoStartMessage = autoStartMessage
+                };
+            }
+        }
+
+        private async Task<AutoStartAttempt> SendAutoStartAsync(string adb, string serial,
+            CancellationToken cancellationToken)
+        {
+            string[] centerArguments = { "-s", serial, "shell", "input", "keyevent", "KEYCODE_DPAD_CENTER" };
+            AdbProcessResult center = await run(adb, centerArguments, processTimeoutMilliseconds,
+                cancellationToken).ConfigureAwait(false);
+            if (IsCommandSuccessful(center))
+                return new AutoStartAttempt(true, "已发送 KEYCODE_DPAD_CENTER；校准页面是否接受尚未确认。");
+            if (center.TimedOut)
+                return new AutoStartAttempt(false, "KEYCODE_DPAD_CENTER 命令超时，未继续发送 ENTER，以避免重复输入。");
+
+            // Some firmware versions expose the prompt as a normal Enter target. Fall
+            // back only when the first shell command failed, never merely because the
+            // private page did not expose an observable state to ADB.
+            string[] enterArguments = { "-s", serial, "shell", "input", "keyevent", "KEYCODE_ENTER" };
+            AdbProcessResult enter = await run(adb, enterArguments, processTimeoutMilliseconds,
+                cancellationToken).ConfigureAwait(false);
+            if (IsCommandSuccessful(enter))
+                return new AutoStartAttempt(true, "DPAD_CENTER 未成功，已发送 KEYCODE_ENTER；校准页面是否接受尚未确认。");
+            return new AutoStartAttempt(false, "自动开始命令失败：" + Diagnostic(center) + "；备用 ENTER 也失败：" + Diagnostic(enter));
+        }
+
+        private static bool IsCommandSuccessful(AdbProcessResult result)
+        {
+            if (result == null || result.TimedOut || result.ExitCode != 0) return false;
+            return !Regex.IsMatch(result.StandardOutput + "\n" + result.StandardError,
+                @"(?im)^\s*(?:Error(?:\s+type\s+\d+)?:|adb:\s*(?:error:|device\b)|SecurityException|java\.lang\.SecurityException|Permission Denial:|Exception occurred)");
+        }
+
+        private sealed class AutoStartAttempt
+        {
+            internal readonly bool CommandSucceeded;
+            internal readonly string Message;
+
+            internal AutoStartAttempt(bool commandSucceeded, string message)
+            {
+                CommandSucceeded = commandSucceeded;
+                Message = message;
             }
         }
 
