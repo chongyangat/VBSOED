@@ -431,7 +431,10 @@ namespace GameLogic
         /// Current PC endpoint on the active WLAN. LAN discovery remains the primary
         /// connection path; this address is used only when discovery receives no reply.
         /// </summary>
-        private const string ClientFallbackServerIp = "192.168.51.4";
+        // LAN discovery remains the primary path.  This is the current lab
+        // Ethernet endpoint used only when the Quest cannot receive the
+        // discovery broadcast; keep it aligned with the manager host NIC.
+        private const string ClientFallbackServerIp = "192.168.51.7";
 
         private const int ClientDiscoveryFallbackDelayMs = 6000;
         private int m_ClientDiscoveryGeneration;
@@ -1898,8 +1901,35 @@ namespace GameLogic
             // 等界面初始化好后，再启动网络。
 #if MANAGER_SERVER
             // 管理端以主机模式启动
-            ASUNetworkRoomManager.singleton.StartHost();
-            m_NetworkDiscovery.AdvertiseServer();
+            // On a Unity domain reload the logic system can be initialized again
+            // while Mirror still owns the KCP socket.  Do not issue a second
+            // StartHost call, and surface a bind failure instead of advertising
+            // a server that never reached the listening state.
+            if (!NetworkServer.active && !NetworkClient.active)
+            {
+                try
+                {
+                    ASUNetworkRoomManager.singleton.StartHost();
+                }
+                catch (System.Exception exception)
+                {
+                    Log.Error($"管理端 Host 启动失败，Quest 不会收到准备就绪链路：{exception.Message}");
+                    return;
+                }
+            }
+            else
+            {
+                Log.Info("管理端 Host 已在运行，跳过重复 StartHost。");
+            }
+
+            if (NetworkServer.active)
+            {
+                m_NetworkDiscovery.AdvertiseServer();
+            }
+            else
+            {
+                Log.Error("管理端 Host 尚未进入 active 状态，未发送 Quest 服务发现广播。");
+            }
 #else
             // 设置服务端地址
             //ASUNetworkRoomManager.singleton.networkAddress = ConfigSystem.Instance.Tables.Tbconstant.GetOrDefault(0).Param2;

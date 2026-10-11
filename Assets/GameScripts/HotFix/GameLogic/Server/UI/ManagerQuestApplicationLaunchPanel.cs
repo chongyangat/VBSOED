@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using GameMain;
+using Mirror;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -90,6 +91,11 @@ namespace GameLogic
         private void LaunchQuestApplication()
         {
             if (m_Pending != null && !m_Pending.IsCompleted) return;
+            if (!NetworkServer.active)
+            {
+                m_Status.text = "PC Host 尚未成功启动，暂不启动 Quest。请先退出重复的 Unity/PC 管理端实例后重试。";
+                return;
+            }
             m_Launch.interactable = false;
             m_Status.text = "正在检查 ADB 连接并识别 Quest Pro…";
             m_Cancellation?.Dispose();
