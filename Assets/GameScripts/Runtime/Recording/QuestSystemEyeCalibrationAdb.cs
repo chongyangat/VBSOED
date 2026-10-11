@@ -333,7 +333,7 @@ namespace GameMain
                 string contentDescription = ReadNodeAttribute(line, "content-desc");
                 string text = ReadNodeAttribute(line, "text");
                 bool isGuidebookDone = Regex.IsMatch(resourceId + " " + contentDescription + " " + text,
-                    "(?:guidebook|button)[^\"]*(?:done|完成)|(?:done|完成)",
+                    "(?:guidebook|button)[^\"]*(?:done|完成|continue|继续|confirm|确认)|(?:done|完成|continue|继续|confirm|确认)",
                     RegexOptions.IgnoreCase);
                 bool isSuccessButton = hasSuccessMarker && isGuidebookDone;
                 bool isConfirm = isExitConfirmation || isSuccessButton;
