@@ -152,6 +152,69 @@ internal static class Program
         Check(started.Message.Contains("不代表"), "launch success never claims calibration completion");
         happy.Complete();
 
+        // Re-entering after the PC manager was restarted must adopt an already
+        // visible Guidebook page. It must not launch a second page or inject Start.
+        var existingStart = new FakeRunner();
+        existingStart.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device\n"));
+        existingStart.Add(Model("PRO123"), Ok("Quest Pro\n"));
+        existingStart.Add(DumpArguments(), Ok(ExistingCalibrationForeground("RESUMED", "true")));
+        existingStart.Add(ActivityTopArguments, Ok(CalibrationActivityTopWithStart()));
+        QuestSystemEyeCalibrationResult adoptedStart = await Backend(existingStart).StartAsync();
+        Check(adoptedStart.Success && adoptedStart.CalibrationAlreadyOpen && adoptedStart.CalibrationStartVisible,
+            "already visible calibration Start page is adopted without relaunch");
+        Check(adoptedStart.ReturnComponent == ExperimentComponent,
+            "adopted Start page retains the exact experiment return target");
+        existingStart.Complete();
+
+        // A page past Start is adopted as an active calibration run so the manager
+        // can continue polling for Done and later restore the captured experiment.
+        var existingComplete = new FakeRunner();
+        existingComplete.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device\n"));
+        existingComplete.Add(Model("PRO123"), Ok("Quest Pro\n"));
+        existingComplete.Add(DumpArguments(), Ok(ExistingCalibrationForeground("RESUMED", "true")));
+        existingComplete.Add(ActivityTopArguments, Ok(CalibrationActivityTopWithoutStart()));
+        QuestSystemEyeCalibrationAdb existingCompleteBackend = Backend(existingComplete);
+        QuestSystemEyeCalibrationResult adoptedComplete = await existingCompleteBackend.StartAsync();
+        Check(adoptedComplete.Success && adoptedComplete.CalibrationAlreadyOpen && !adoptedComplete.CalibrationStartVisible,
+            "existing in-progress calibration is adopted without relaunch or Start input");
+        existingComplete.Add(DumpArguments(), Ok(HomeForeground()));
+        existingComplete.Add(RestoreArguments(), Ok("Status: ok\n"));
+        existingComplete.Add(DumpArguments(), Ok(HomeForeground().Replace("state=RESUMED", "state=STOPPED").Replace("mVisible=true", "mVisible=false")));
+        existingComplete.Add(DumpArguments(), Ok(ExperimentForeground()));
+        Check((await existingCompleteBackend.RestoreExperimentAsync(adoptedComplete.Serial, adoptedComplete.ReturnComponent)).Success,
+            "adopted calibration restores the captured original experiment instance");
+        existingComplete.Complete();
+
+        // A visible paused experiment is a valid return target while the system
+        // panel owns the resumed foreground.
+        var pausedTarget = new FakeRunner();
+        pausedTarget.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device\n"));
+        pausedTarget.Add(Model("PRO123"), Ok("Quest Pro\n"));
+        pausedTarget.Add(DumpArguments(), Ok(ExistingCalibrationForeground("PAUSED", "true")));
+        pausedTarget.Add(ActivityTopArguments, Ok(CalibrationActivityTopWithoutStart()));
+        Check((await Backend(pausedTarget).StartAsync()).Success,
+            "paused but visible experiment is accepted as the calibration return target");
+        pausedTarget.Complete();
+
+        // Calibration must never be adopted when its activity is ambiguous, the
+        // experiment is only background, or another visible application is present.
+        foreach (string unsafeExisting in new[]
+        {
+            Snapshot(Record(ExperimentComponent, "STOPPED", "false"), Record("com.oculus.guidebook/.CalibrationNuxActivity", "RESUMED", "true", "calib", 2)),
+            Snapshot(Record(ExperimentComponent, "RESUMED", "true"), Record("com.oculus.guidebook/.CalibrationNuxActivity", "RESUMED", "true", "calib1", 2), Record("com.oculus.guidebook/.CalibrationNuxActivity", "RESUMED", "true", "calib2", 3)),
+            ExistingCalibrationForeground("RESUMED", "true") + Record("com.example.other/.MainActivity", "RESUMED", "true", "other", 9)
+        })
+        {
+            var unsafeRunner = new FakeRunner();
+            unsafeRunner.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device\n"));
+            unsafeRunner.Add(Model("PRO123"), Ok("Quest Pro\n"));
+            unsafeRunner.Add(DumpArguments(), Ok(unsafeExisting));
+            QuestSystemEyeCalibrationResult rejectedExisting = await Backend(unsafeRunner).StartAsync();
+            Check(!rejectedExisting.Success && rejectedExisting.ReturnComponent == null,
+                "ambiguous or unsafe existing calibration page is rejected without commands");
+            unsafeRunner.Complete();
+        }
+
         var auto = new FakeRunner();
         auto.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device\n"));
         auto.Add(Model("PRO123"), Ok("Quest Pro\n"));
@@ -510,6 +573,9 @@ internal static class Program
         "      1: name='a65062a com.oculus.guidebook/com.oculus.guidebook.CalibrationNuxActivity', id=6805, displayId=363,\n" +
         "         paused=false, focusable=true, visible=true, frame=[0,0][1000,625], hasToken=true,\n" +
         "         touchableRegion=[0,0][1000,625]\n";
+    private static string ExistingCalibrationForeground(string experimentState, string experimentVisible) =>
+        Snapshot(Record(ExperimentComponent, experimentState, experimentVisible),
+            Record("com.oculus.guidebook/.CalibrationNuxActivity", "RESUMED", "true", "calib", 2));
     private static string CalibrationActivityTopWithStart() =>
         "  ACTIVITY com.oculus.guidebook/.CalibrationNuxActivity 22bf15f pid=11963\n" +
         "    mResumed=true mStopped=false\n" +

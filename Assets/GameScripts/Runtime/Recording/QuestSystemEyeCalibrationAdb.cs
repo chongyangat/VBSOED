@@ -41,6 +41,9 @@ namespace GameMain
         public string Serial { get; set; }
         // Captured before calibration, never guessed from the list of installed packages.
         public string ReturnComponent { get; set; }
+        // An existing system page is adopted without sending another launch or Start.
+        public bool CalibrationAlreadyOpen { get; set; }
+        public bool CalibrationStartVisible { get; set; }
         // Automatic Start is deliberately opt-in so old integrations retain the manual flow.
         public bool AutoStartRequested { get; set; }
         // True means the ADB input process returned without a reported error; it does
@@ -150,7 +153,29 @@ namespace GameMain
 
                 serial = questPros[0];
                 string beforeCalibration = await ReadActivitiesAsync(adb, serial, cancellationToken).ConfigureAwait(false);
-                ActivitySnapshot experiment = FindForegroundExperiment(beforeCalibration);
+                QuestSystemEyeCalibrationVisibilityResult existingCalibration = ParseVisibility(beforeCalibration);
+                if (!existingCalibration.Success)
+                    throw new InvalidOperationException("系统校准页面状态尚不明确，请保持头显唤醒后重试：" + existingCalibration.Message);
+                ActivitySnapshot experiment = FindForegroundExperiment(beforeCalibration, existingCalibration.IsVisible);
+                if (existingCalibration.IsVisible)
+                {
+                    // Quest can keep its Unity experiment visible behind the system panel.
+                    // Re-enter after a PC restart/recompile by observing the existing page;
+                    // launching it again would reset the participant's current progress.
+                    bool? startVisible = await IsCalibrationStartVisibleAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+                    if (!startVisible.HasValue)
+                        throw new InvalidOperationException("Quest 系统眼动校准页已打开，但暂时无法读取页面状态。请保持头显唤醒后重试。");
+                    lock (captureGate)
+                        capturedExperiment = new CapturedExperiment { Serial = serial, Activity = experiment };
+                    return new QuestSystemEyeCalibrationResult
+                    {
+                        Success = true, Serial = serial, ReturnComponent = experiment.Component,
+                        CalibrationAlreadyOpen = true, CalibrationStartVisible = startVisible.Value,
+                        Message = startVisible.Value
+                            ? "已接续 Quest 上的系统眼动校准页，等待 PC Start。"
+                            : "已接续 Quest 上的系统眼动校准流程，将继续检查完成确认并返回实验应用。"
+                    };
+                }
                 returnComponent = experiment.Component;
                 lock (captureGate)
                     capturedExperiment = new CapturedExperiment { Serial = serial, Activity = experiment };
@@ -611,16 +636,29 @@ namespace GameMain
             };
         }
 
-        internal static ActivitySnapshot FindForegroundExperiment(string text)
+        internal static ActivitySnapshot FindForegroundExperiment(string text, bool allowCalibrationPage = false)
         {
             List<ActivitySnapshot> activities = ReadActivityRecords(text);
-            List<ActivitySnapshot> candidates = activities.Where(a => IsExperimentComponent(a.Component) && a.IsResumedVisible).ToList();
+            string calibrationComponent = NormalizeComponent(CalibrationComponent);
+            if (allowCalibrationPage)
+            {
+                List<ActivitySnapshot> panels = activities.Where(a => a.Component == calibrationComponent &&
+                    !a.Finishing && a.Visible != false).ToList();
+                if (panels.Count != 1 || panels[0].Visible != true || !panels[0].HasProcess ||
+                    panels[0].TaskId <= 0 || (panels[0].State != "RESUMED" && panels[0].State != "PAUSED" && panels[0].State != "PAUSING"))
+                    throw new InvalidOperationException("无法确认唯一的活动系统眼动校准页，请保持头显唤醒后重试。");
+            }
+            List<ActivitySnapshot> candidates = activities.Where(a => IsExperimentComponent(a.Component) &&
+                (a.IsResumedVisible || (allowCalibrationPage && a.Visible == true &&
+                    (a.State == "PAUSED" || a.State == "PAUSING")))).ToList();
             if (candidates.Count != 1)
-                throw new InvalidOperationException("无法确定唯一的前台 VBSOED 实验应用。请先在 Quest Pro 中打开想返回的实验版本，再开始系统眼动校准。");
+                throw new InvalidOperationException(allowCalibrationPage
+                    ? "Quest 系统眼动校准页已打开，但无法确定唯一可见的 VBSOED 返回目标。请先结束当前校准并打开本轮实验应用后重试。"
+                    : "无法确定唯一的前台 VBSOED 实验应用。请先在 Quest Pro 中打开想返回的实验版本，再开始系统眼动校准。");
             ActivitySnapshot target = candidates[0];
             if (!target.HasProcess || target.TaskId <= 0 || target.Finishing)
                 throw new InvalidOperationException("前台实验 Activity 尚未就绪。请先打开并保持实验页面可见，再开始校准。");
-            EnsureOnlySafeForeground(activities, target.Component);
+            EnsureOnlySafeForeground(activities, target.Component, allowCalibrationPage: allowCalibrationPage);
             return target;
         }
 
@@ -652,15 +690,18 @@ namespace GameMain
             return false;
         }
 
-        private static void EnsureOnlySafeForeground(List<ActivitySnapshot> activities, string targetComponent, bool allowTransition = false)
+        private static void EnsureOnlySafeForeground(List<ActivitySnapshot> activities, string targetComponent,
+            bool allowTransition = false, bool allowCalibrationPage = false)
         {
             foreach (ActivitySnapshot activity in activities)
             {
                 if (activity.Finishing || activity.State == "STOPPED" || activity.State == "DESTROYED" || activity.Visible == false) continue;
                 if (activity.Component == targetComponent || IsSystemHomeOrShell(activity.Component)) continue;
+                if (allowCalibrationPage && activity.Component == NormalizeComponent(CalibrationComponent)) continue;
                 throw new InvalidOperationException("头显当前有其他应用或无法确认的页面在前台（" + activity.Component + "）。请先回到系统主页后重试；不会抢占该应用。");
             }
-            if (!allowTransition && !activities.Any(a => a.IsResumedVisible && (a.Component == targetComponent || IsSystemHomeOrShell(a.Component))))
+            if (!allowTransition && !activities.Any(a => a.IsResumedVisible && (a.Component == targetComponent ||
+                IsSystemHomeOrShell(a.Component) || (allowCalibrationPage && a.Component == NormalizeComponent(CalibrationComponent)))))
                 throw new InvalidOperationException("尚未确认头显已唤醒并显示系统主页或原实验页面。请保持头显唤醒后重试。");
         }
 

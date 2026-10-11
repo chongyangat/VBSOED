@@ -110,10 +110,18 @@ namespace GameMain
                 else
                 {
                     var remote = m_Backend as IQuestSystemEyeCalibrationRemoteInputAdb;
-                    if (remote != null)
+                    if (remote != null && result.CalibrationAlreadyOpen && !result.CalibrationStartVisible)
+                    {
+                        IsWaitingForExit = true;
+                        m_CalibrationStarted = true;
+                        m_AutoStartNotice = "已接续头显中正在显示的校准流程。";
+                        DisplayMessage = m_AutoStartNotice + " 完成后 PC 将自动点击 Done 并返回实验应用。";
+                    }
+                    else if (remote != null)
                     {
                         IsWaitingForStart = true;
-                        DisplayMessage = "已打开系统眼动校准，请在 PC 界面点击“Start 校准”后才开始。";
+                        DisplayMessage = (result.CalibrationAlreadyOpen ? "已接续当前系统眼动校准页" : "已打开系统眼动校准") +
+                            "，请在 PC 界面点击“Start 校准”后才开始。";
                     }
                     else
                     {
