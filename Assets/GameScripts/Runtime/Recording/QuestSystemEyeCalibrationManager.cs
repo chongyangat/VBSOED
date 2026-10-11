@@ -10,6 +10,8 @@ namespace GameMain
     {
         public static QuestSystemEyeCalibrationManager Instance { get; private set; }
         public bool IsStarting { get; private set; }
+        public bool IsWaitingForStart { get; private set; }
+        public bool IsStartingCalibration { get; private set; }
         public bool IsWaitingForExit { get; private set; }
         public bool IsReturning { get; private set; }
         public bool ReturnFailed { get; private set; }
@@ -23,6 +25,7 @@ namespace GameMain
         private object m_Owner;
         private float m_NextQuery;
         private bool m_QueryPending, m_LaunchAccepted;
+        private bool m_StartRequestPending, m_CalibrationStarted, m_ConfirmationAttempted;
         private int m_AbsentChecks;
         private string m_AutoStartNotice;
 
@@ -72,6 +75,7 @@ namespace GameMain
             m_Cancellation = new CancellationTokenSource();
             m_AbsentChecks = 0;
             m_LaunchAccepted = false;
+            m_StartRequestPending = m_CalibrationStarted = m_ConfirmationAttempted = false;
             m_AutoStartNotice = null;
             Serial = "";
             ReturnComponent = "";
@@ -89,13 +93,10 @@ namespace GameMain
         {
             try
             {
-                // PC users may not be comfortable operating the headset. Ask the new
-                // ADB bridge to send one guarded Start keyevent after the page opens.
-                // Older injected backends keep the legacy manual flow.
-                var autoStartBackend = m_Backend as IQuestSystemEyeCalibrationAutoStartAdb;
-                QuestSystemEyeCalibrationResult result = autoStartBackend != null
-                    ? await autoStartBackend.StartAsync(token, true)
-                    : await m_Backend.StartAsync(token);
+                // Opening the private Quest page and pressing its Start button are
+                // intentionally separate operator actions. This prevents a newly
+                // opened page from advancing before the PC operator is ready.
+                QuestSystemEyeCalibrationResult result = await m_Backend.StartAsync(token);
                 if (this == null || !ReferenceEquals(owner, m_Owner)) return;
                 IsStarting = false;
                 Serial = result.Serial ?? "";
@@ -103,21 +104,19 @@ namespace GameMain
                 m_LaunchAccepted = result.Success;
                 if (!result.Success)
                     DisplayMessage = result.Message;
-                else if (!result.AutoStartRequested)
-                    DisplayMessage = "已打开系统眼动校准。请按头显提示完成并退出，随后将自动返回刚才的实验应用。";
-                else if (result.AutoStartCommandSucceeded)
-                {
-                    m_AutoStartNotice = result.AutoStartConfirmed
-                        ? "已向校准页的 VR 显示屏发送 Start 操作，并观察到 Start 卡片已前进。"
-                        : "已向校准页的 VR 显示屏发送一次 Start 操作（尚未确认页面已接受）。";
-                    DisplayMessage = m_AutoStartNotice + " 请按头显提示完成并退出，随后将自动返回刚才的实验应用。";
-                }
                 else
                 {
-                    m_AutoStartNotice = "自动 Start 未成功：" +
-                        (string.IsNullOrEmpty(result.AutoStartMessage) ? result.Message : result.AutoStartMessage) +
-                        " 请在头显中手动点击 Start。";
-                    DisplayMessage = "已打开系统眼动校准。" + m_AutoStartNotice;
+                    var remote = m_Backend as IQuestSystemEyeCalibrationRemoteInputAdb;
+                    if (remote != null)
+                    {
+                        IsWaitingForStart = true;
+                        DisplayMessage = "已打开系统眼动校准，请在 PC 界面点击“Start 校准”后才开始。";
+                    }
+                    else
+                    {
+                        IsWaitingForExit = true;
+                        DisplayMessage = "已打开系统眼动校准。请按头显提示完成并退出，随后将自动返回刚才的实验应用。";
+                    }
                 }
                 // A timed-out launch can still have reached Android. Keep the guard
                 // until the selected device confirms that the activity is absent.
@@ -126,8 +125,11 @@ namespace GameMain
                     Release(owner);
                     return;
                 }
-                IsWaitingForExit = true;
-                m_NextQuery = Time.unscaledTime + 2f;
+                if (!IsWaitingForStart)
+                {
+                    IsWaitingForExit = true;
+                    m_NextQuery = Time.unscaledTime + 2f;
+                }
             }
             catch (OperationCanceledException)
             {
@@ -138,6 +140,61 @@ namespace GameMain
                 if (this == null || !ReferenceEquals(owner, m_Owner)) return;
                 DisplayMessage = "无法启动系统校准：" + exception.Message;
                 Release(owner);
+            }
+        }
+
+        public void StartCalibration()
+        {
+#if MANAGER_SERVER
+            if (!IsWaitingForStart || IsStartingCalibration || m_StartRequestPending || m_Owner == null)
+                return;
+            var remote = m_Backend as IQuestSystemEyeCalibrationRemoteInputAdb;
+            if (remote == null)
+            {
+                IsWaitingForStart = false;
+                IsWaitingForExit = true;
+                DisplayMessage = "当前校准后端不支持 PC 远程 Start，请按头显提示操作。";
+                m_NextQuery = Time.unscaledTime + 2f;
+                return;
+            }
+            IsStartingCalibration = m_StartRequestPending = true;
+            DisplayMessage = "正在向 Quest 校准页发送 Start…";
+            StartCalibrationAsync(remote, m_Owner, m_Cancellation.Token);
+#endif
+        }
+
+        private async void StartCalibrationAsync(IQuestSystemEyeCalibrationRemoteInputAdb remote,
+            object owner, CancellationToken token)
+        {
+            try
+            {
+                QuestSystemEyeCalibrationResult result = await remote.SendStartAsync(Serial, token);
+                if (this == null || !ReferenceEquals(owner, m_Owner)) return;
+                IsStartingCalibration = false;
+                m_StartRequestPending = false;
+                if (!result.Success)
+                {
+                    DisplayMessage = string.IsNullOrEmpty(result.AutoStartMessage) ? result.Message : result.AutoStartMessage;
+                    return;
+                }
+                IsWaitingForStart = false;
+                IsWaitingForExit = true;
+                m_CalibrationStarted = true;
+                m_AutoStartNotice = result.AutoStartConfirmed
+                    ? "已向校准页的 VR 显示屏发送 Start，并观察到 Start 卡片已前进。"
+                    : "已向校准页发送 Start。";
+                DisplayMessage = m_AutoStartNotice + " 请按头显提示完成校准，完成后 PC 将自动确认并返回实验应用。";
+                m_NextQuery = Time.unscaledTime + 2f;
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception exception)
+            {
+                if (this != null && ReferenceEquals(owner, m_Owner))
+                {
+                    IsStartingCalibration = false;
+                    m_StartRequestPending = false;
+                    DisplayMessage = "发送校准 Start 失败：" + exception.Message;
+                }
             }
         }
 
@@ -180,8 +237,29 @@ namespace GameMain
                 if (result.IsVisible)
                 {
                     m_AbsentChecks = 0;
+                    var remote = m_Backend as IQuestSystemEyeCalibrationRemoteInputAdb;
+                    if (m_CalibrationStarted && !m_ConfirmationAttempted && remote != null)
+                    {
+                        QuestSystemEyeCalibrationResult confirmation = await remote.TryConfirmAsync(Serial, token);
+                        if (this == null || !ReferenceEquals(owner, m_Owner)) return;
+                        if (confirmation.ConfirmationUiDetected)
+                        {
+                            m_ConfirmationAttempted = true;
+                            if (confirmation.ConfirmationConfirmed)
+                            {
+                                m_AutoStartNotice = "已自动点击校准完成确认，正在等待 Quest 返回实验应用。";
+                                DisplayMessage = m_AutoStartNotice;
+                            }
+                            else
+                            {
+                                DisplayMessage = "已识别校准完成确认按钮，但自动点击未确认成功：" +
+                                    (string.IsNullOrEmpty(confirmation.ConfirmationMessage) ? "请保持头显连接并手动确认。" : confirmation.ConfirmationMessage);
+                            }
+                            return;
+                        }
+                    }
                     DisplayMessage = (string.IsNullOrEmpty(m_AutoStartNotice) ? "" : m_AutoStartNotice + " ") +
-                        "请在头显内完成并退出系统校准，随后自动返回实验应用；校准结果以头显提示为准。";
+                        "请在头显内完成系统校准；完成确认后将自动返回实验应用。校准结果以头显提示为准。";
                     return;
                 }
                 // Require two separate observations; a transitional frame must not
@@ -239,7 +317,8 @@ namespace GameMain
             if (!ReferenceEquals(owner, m_Owner)) return;
             QuestSystemEyeCalibrationGate.Release(owner);
             m_Owner = null;
-            IsStarting = IsWaitingForExit = IsReturning = ReturnFailed = false;
+            IsStarting = IsWaitingForStart = IsStartingCalibration = IsWaitingForExit = IsReturning = ReturnFailed = false;
+            m_StartRequestPending = m_CalibrationStarted = m_ConfirmationAttempted = false;
             m_Cancellation?.Dispose();
             m_Cancellation = null;
         }

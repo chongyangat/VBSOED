@@ -25,6 +25,15 @@ namespace GameMain
         Task<QuestSystemEyeCalibrationResult> StartAsync(CancellationToken cancellationToken, bool autoStart);
     }
 
+    // Optional remote input controls used by the current PC operator panel. Keeping
+    // this separate from the legacy interface lets older injected backends continue
+    // to launch the calibration page without requiring private Quest UI automation.
+    public interface IQuestSystemEyeCalibrationRemoteInputAdb : IQuestSystemEyeCalibrationAdb
+    {
+        Task<QuestSystemEyeCalibrationResult> SendStartAsync(string serial, CancellationToken cancellationToken);
+        Task<QuestSystemEyeCalibrationResult> TryConfirmAsync(string serial, CancellationToken cancellationToken);
+    }
+
     public sealed class QuestSystemEyeCalibrationResult
     {
         public bool Success { get; set; }
@@ -39,6 +48,10 @@ namespace GameMain
         public bool AutoStartCommandSucceeded { get; set; }
         public bool AutoStartConfirmed { get; set; }
         public string AutoStartMessage { get; set; }
+        public bool ConfirmationUiDetected { get; set; }
+        public bool ConfirmationCommandSucceeded { get; set; }
+        public bool ConfirmationConfirmed { get; set; }
+        public string ConfirmationMessage { get; set; }
     }
 
     public sealed class QuestSystemEyeCalibrationVisibilityResult
@@ -54,7 +67,8 @@ namespace GameMain
     /// PC-only ADB bridge, deliberately independent of Unity, recording and networking.
     /// Starting the system activity does not prove that the participant completed calibration.
     /// </summary>
-    public sealed class QuestSystemEyeCalibrationAdb : IQuestSystemEyeCalibrationAutoStartAdb
+    public sealed class QuestSystemEyeCalibrationAdb : IQuestSystemEyeCalibrationAutoStartAdb,
+        IQuestSystemEyeCalibrationRemoteInputAdb
     {
         internal const string CalibrationComponent = "com.oculus.guidebook/.CalibrationNuxActivity";
         internal const string ExperimentPackagePrefix = "com.AovisVision.VisualBehaviorSimulationOfEyeDisease.User";
@@ -186,6 +200,166 @@ namespace GameMain
                     AutoStartMessage = autoStartMessage
                 };
             }
+        }
+
+        public async Task<QuestSystemEyeCalibrationResult> SendStartAsync(string serial,
+            CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                ValidateSerial(serial);
+                string adb = ResolveAdbPath();
+                AutoStartAttempt attempt = await SendAutoStartAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+                return new QuestSystemEyeCalibrationResult
+                {
+                    Success = attempt.CommandSucceeded && attempt.Confirmed,
+                    Serial = serial,
+                    AutoStartRequested = true,
+                    AutoStartCommandSucceeded = attempt.CommandSucceeded,
+                    AutoStartConfirmed = attempt.Confirmed,
+                    AutoStartMessage = attempt.Message,
+                    Message = attempt.Message
+                };
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception error)
+            {
+                return new QuestSystemEyeCalibrationResult
+                {
+                    Success = false, Serial = serial, AutoStartRequested = true,
+                    AutoStartMessage = error.Message, Message = error.Message
+                };
+            }
+        }
+
+        public async Task<QuestSystemEyeCalibrationResult> TryConfirmAsync(string serial,
+            CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                ValidateSerial(serial);
+                string adb = ResolveAdbPath();
+                CalibrationInputTarget inputTarget = await FindCalibrationInputTargetAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+                if (inputTarget == null)
+                    return ConfirmationResult(serial, false, false, false,
+                        "未找到校准页的 VR 输入显示屏，暂不发送确认操作。");
+
+                CalibrationConfirmObservation observation = await FindCalibrationConfirmTargetAsync(adb, serial,
+                    cancellationToken).ConfigureAwait(false);
+                if (!observation.Readable || observation.Target == null)
+                    return ConfirmationResult(serial, false, false, false,
+                        observation.Readable
+                            ? "尚未识别到唯一可点击的校准完成确认按钮，暂不发送输入。"
+                            : "无法读取校准页的可访问节点，暂不发送确认输入。");
+
+                string displayId = inputTarget.DisplayId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                string[] tapArguments = { "-s", serial, "shell", "input", "touchscreen", "-d", displayId,
+                    "tap", observation.Target.CenterX.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    observation.Target.CenterY.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+                AdbProcessResult tap = await run(adb, tapArguments, processTimeoutMilliseconds,
+                    cancellationToken).ConfigureAwait(false);
+                if (!IsCommandSuccessful(tap))
+                    return ConfirmationResult(serial, true, false, false,
+                        "已识别完成确认按钮，但发送确认触摸失败：" + Diagnostic(tap));
+
+                await Task.Delay(300, cancellationToken).ConfigureAwait(false);
+                CalibrationConfirmObservation remaining = await FindCalibrationConfirmTargetAsync(adb, serial,
+                    cancellationToken).ConfigureAwait(false);
+                bool confirmed = remaining.Readable && remaining.Target == null;
+                return ConfirmationResult(serial, true, true, confirmed,
+                    confirmed
+                        ? "已向校准完成确认按钮发送一次定向触摸，并观察到确认按钮已消失。"
+                        : remaining.Readable
+                            ? "已发送校准完成确认触摸，但暂未观察到确认按钮消失。请保持头显唤醒。"
+                            : "已发送校准完成确认触摸，但无法读取后续页面状态。请保持头显唤醒。 ");
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception error)
+            {
+                return ConfirmationResult(serial, false, false, false, error.Message);
+            }
+        }
+
+        private async Task<CalibrationConfirmObservation> FindCalibrationConfirmTargetAsync(string adb,
+            string serial, CancellationToken cancellationToken)
+        {
+            string xml = await ReadUiAutomatorXmlAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+            return new CalibrationConfirmObservation
+            {
+                Readable = !string.IsNullOrWhiteSpace(xml),
+                Target = ParseCalibrationConfirmTarget(xml)
+            };
+        }
+
+        private async Task<string> ReadUiAutomatorXmlAsync(string adb, string serial,
+            CancellationToken cancellationToken)
+        {
+            string remotePath = "/sdcard/mosaic_calibration_ui.xml";
+            AdbProcessResult dump = await run(adb, new[] { "-s", serial, "shell", "uiautomator", "dump",
+                "--compressed", remotePath }, processTimeoutMilliseconds,
+                cancellationToken).ConfigureAwait(false);
+            if (!IsCommandSuccessful(dump)) return null;
+            AdbProcessResult read = await run(adb, new[] { "-s", serial, "shell", "cat", remotePath },
+                processTimeoutMilliseconds, cancellationToken).ConfigureAwait(false);
+            await run(adb, new[] { "-s", serial, "shell", "rm", "-f", remotePath },
+                processTimeoutMilliseconds, cancellationToken).ConfigureAwait(false);
+            return IsCommandSuccessful(read) ? read.StandardOutput : null;
+        }
+
+        internal static CalibrationConfirmTarget ParseCalibrationConfirmTarget(string xml)
+        {
+            if (string.IsNullOrWhiteSpace(xml)) return null;
+            var matches = new List<CalibrationConfirmTarget>();
+            string[] lines = Regex.Split(xml, "(?=<node\\b)");
+            foreach (string line in lines)
+            {
+                if (!Regex.IsMatch(line, "\\b(?:enabled=\"true\"|clickable=\"true\")") ||
+                    !Regex.IsMatch(line, "\\benabled=\"true\"") || !Regex.IsMatch(line, "\\bclickable=\"true\""))
+                    continue;
+                // The only stable completion control identified in the supported
+                // Guidebook bundle is the exit-confirmation overlay's exit button.
+                // Generic Done/Continue controls are accepted only when the same
+                // XML also exposes the success wording; those controls otherwise
+                // appear in intermediate setup/mirroring flows.
+                bool isExitConfirmation = Regex.IsMatch(line,
+                    "(?:resource-id|content-desc)=\"journey:calibration-nux\\$exit-confirmation:exit-button\"",
+                    RegexOptions.IgnoreCase);
+                bool hasSuccessMarker = Regex.IsMatch(xml,
+                    "calibration\\s+was\\s+successful|calibrationSuccess|校准[^\"<]{0,12}成功",
+                    RegexOptions.IgnoreCase);
+                bool isSuccessButton = hasSuccessMarker && Regex.IsMatch(line,
+                    "(?:resource-id|content-desc)=\"[^\"]*(?:button\\$done[12]?|button[_$]continue|buttonDone|confirm|done|完成|确认)[^\"]*\"",
+                    RegexOptions.IgnoreCase);
+                bool isConfirm = isExitConfirmation || isSuccessButton;
+                if (!isConfirm || Regex.IsMatch(line,
+                    "(?:resource-id|content-desc)=\"[^\"]*(?:cancel|retry|redo|skip)[^\"]*\"",
+                    RegexOptions.IgnoreCase)) continue;
+                Match bounds = Regex.Match(line, "bounds=\"\\[(?<x1>\\d+),(?<y1>\\d+)\\]\\[(?<x2>\\d+),(?<y2>\\d+)\\]\"");
+                if (!bounds.Success) continue;
+                int x1, y1, x2, y2;
+                if (!int.TryParse(bounds.Groups["x1"].Value, out x1) || !int.TryParse(bounds.Groups["y1"].Value, out y1) ||
+                    !int.TryParse(bounds.Groups["x2"].Value, out x2) || !int.TryParse(bounds.Groups["y2"].Value, out y2) ||
+                    x2 <= x1 || y2 <= y1) continue;
+                matches.Add(new CalibrationConfirmTarget
+                {
+                    CenterX = x1 + (x2 - x1) / 2,
+                    CenterY = y1 + (y2 - y1) / 2
+                });
+            }
+            return matches.Count == 1 ? matches[0] : null;
+        }
+
+        private static QuestSystemEyeCalibrationResult ConfirmationResult(string serial, bool detected,
+            bool commandSucceeded, bool confirmed, string message)
+        {
+            return new QuestSystemEyeCalibrationResult
+            {
+                Success = confirmed, Serial = serial, ConfirmationUiDetected = detected,
+                ConfirmationCommandSucceeded = commandSucceeded, ConfirmationConfirmed = confirmed,
+                ConfirmationMessage = message, Message = message
+            };
         }
 
         private async Task<AutoStartAttempt> SendAutoStartAsync(string adb, string serial,
@@ -337,6 +511,18 @@ namespace GameMain
                 Confirmed = confirmed;
                 Message = message;
             }
+        }
+
+        internal sealed class CalibrationConfirmTarget
+        {
+            internal int CenterX;
+            internal int CenterY;
+        }
+
+        private sealed class CalibrationConfirmObservation
+        {
+            internal bool Readable;
+            internal CalibrationConfirmTarget Target;
         }
 
         internal sealed class CalibrationInputTarget

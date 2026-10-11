@@ -33,6 +33,18 @@ internal static class Program
     {
         "-s", "PRO123", "shell", "input", "dpad", "-d", "363", "keyevent", "KEYCODE_DPAD_CENTER"
     };
+    private static readonly string[] CalibrationUiDumpArguments =
+    {
+        "-s", "PRO123", "shell", "uiautomator", "dump", "--compressed", "/sdcard/mosaic_calibration_ui.xml"
+    };
+    private static readonly string[] CalibrationUiReadArguments =
+    {
+        "-s", "PRO123", "shell", "cat", "/sdcard/mosaic_calibration_ui.xml"
+    };
+    private static readonly string[] CalibrationUiRemoveArguments =
+    {
+        "-s", "PRO123", "shell", "rm", "-f", "/sdcard/mosaic_calibration_ui.xml"
+    };
 
     private static async Task<int> Main(string[] args)
     {
@@ -156,6 +168,30 @@ internal static class Program
             "auto-start resolves the VR input display and observes the Start card advance");
         auto.Complete();
 
+        var remoteStart = new FakeRunner();
+        remoteStart.Add(CalibrationInputArguments, Ok(CalibrationInputDump()));
+        remoteStart.Add(ActivityTopArguments, Ok(CalibrationActivityTopWithStart()));
+        remoteStart.Add(AutoStartTapArguments, Ok(""));
+        remoteStart.Add(ActivityTopArguments, Ok(CalibrationActivityTopWithoutStart()));
+        QuestSystemEyeCalibrationResult remoteStartResult = await Backend(remoteStart).SendStartAsync("PRO123");
+        Check(remoteStartResult.Success && remoteStartResult.AutoStartConfirmed,
+            "PC Start action is a separate display-targeted operation after launch");
+        remoteStart.Complete();
+
+        var confirmRunner = new FakeRunner();
+        confirmRunner.Add(CalibrationInputArguments, Ok(CalibrationInputDump()));
+        confirmRunner.Add(CalibrationUiDumpArguments, Ok("UI hierchary dumped to: /sdcard/mosaic_calibration_ui.xml"));
+        confirmRunner.Add(CalibrationUiReadArguments, Ok(CalibrationUiWithConfirm()));
+        confirmRunner.Add(CalibrationUiRemoveArguments, Ok(""));
+        confirmRunner.Add(new[] { "-s", "PRO123", "shell", "input", "touchscreen", "-d", "363", "tap", "342", "398" }, Ok(""));
+        confirmRunner.Add(CalibrationUiDumpArguments, Ok("UI hierchary dumped to: /sdcard/mosaic_calibration_ui.xml"));
+        confirmRunner.Add(CalibrationUiReadArguments, Ok(CalibrationUiWithoutConfirm()));
+        confirmRunner.Add(CalibrationUiRemoveArguments, Ok(""));
+        QuestSystemEyeCalibrationResult confirmation = await Backend(confirmRunner).TryConfirmAsync("PRO123");
+        Check(confirmation.Success && confirmation.ConfirmationUiDetected && confirmation.ConfirmationConfirmed,
+            "completion confirmation is sent only for the uniquely identified exit-confirmation control");
+        confirmRunner.Complete();
+
         var fallback = new FakeRunner();
         fallback.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device\n"));
         fallback.Add(Model("PRO123"), Ok("Quest Pro\n"));
@@ -179,6 +215,16 @@ internal static class Program
             QuestSystemEyeCalibrationAdb.ParseCalibrationInputTarget(CalibrationInputDump());
         Check(inputTarget != null && inputTarget.DisplayId == 363,
             "calibration input parser selects the visible non-shell VR display");
+        QuestSystemEyeCalibrationAdb.CalibrationConfirmTarget confirmTarget =
+            QuestSystemEyeCalibrationAdb.ParseCalibrationConfirmTarget(CalibrationUiWithConfirm());
+        Check(confirmTarget != null && confirmTarget.CenterX == 342 && confirmTarget.CenterY == 398,
+            "calibration confirm parser selects the unique enabled exit-confirmation button");
+        Check(QuestSystemEyeCalibrationAdb.ParseCalibrationConfirmTarget(CalibrationUiWithGenericDone()) == null,
+            "generic intermediate Done controls are not treated as calibration completion");
+        QuestSystemEyeCalibrationAdb.CalibrationConfirmTarget successDone =
+            QuestSystemEyeCalibrationAdb.ParseCalibrationConfirmTarget(CalibrationUiWithSuccessDone());
+        Check(successDone != null && successDone.CenterX == 342 && successDone.CenterY == 398,
+            "generic completion control is accepted only with the success marker");
 
         await RejectedListing("List of devices attached\n", "未检测");
         await RejectedListing("List of devices attached\nPRO123 unauthorized\n", "unauthorized");
@@ -468,6 +514,26 @@ internal static class Program
         "  ACTIVITY com.oculus.guidebook/.CalibrationNuxActivity 22bf15f pid=11963\n" +
         "    mResumed=true mStopped=false\n" +
         "      X.0Ct{53476ea V.E...... ......ID 30,178-460,448 #166}\n";
+    private static string CalibrationUiWithConfirm() =>
+        "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy>" +
+        "<node class=\"android.view.View\" resource-id=\"journey:calibration-nux$root-container\"" +
+        " text=\"Calibration was successful\" enabled=\"true\" clickable=\"false\" bounds=\"[0,0][1000,625]\">" +
+        "<node class=\"android.widget.Button\" resource-id=\"journey:calibration-nux$exit-confirmation:exit-button\"" +
+        " content-desc=\"Confirm\" text=\"\" enabled=\"true\" clickable=\"true\" bounds=\"[250,373][435,423]\"/></node></hierarchy>";
+    private static string CalibrationUiWithGenericDone() =>
+        "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy>" +
+        "<node class=\"android.widget.Button\" resource-id=\"guidebook:calibration-nux$mirroring:button$done1\"" +
+        " content-desc=\"Done\" text=\"\" enabled=\"true\" clickable=\"true\" bounds=\"[250,373][435,423]\"/></hierarchy>";
+    private static string CalibrationUiWithoutConfirm() =>
+        "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy>" +
+        "<node class=\"android.view.View\" resource-id=\"journey:calibration-nux$root-container\"" +
+        " text=\"Calibration progress\" enabled=\"true\" clickable=\"false\" bounds=\"[0,0][1000,625]\"/></hierarchy>";
+    private static string CalibrationUiWithSuccessDone() =>
+        "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy>" +
+        "<node class=\"android.view.View\" text=\"If the object follows where your eyes are looking, calibration was successful.\"" +
+        " enabled=\"true\" clickable=\"false\" bounds=\"[0,0][1000,625]\">" +
+        "<node class=\"android.widget.Button\" resource-id=\"guidebook:calibration-nux$button$done1\"" +
+        " content-desc=\"Done\" text=\"\" enabled=\"true\" clickable=\"true\" bounds=\"[250,373][435,423]\"/></node></hierarchy>";
     private static string[] RestoreArguments() => new[] { "-s", "PRO123", "shell", "am", "start", "-W",
         "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", ExperimentComponent, "-f", "0x10000000" };
     private static string ExperimentForeground() => Snapshot(Record(ExperimentComponent, "RESUMED", "true"));

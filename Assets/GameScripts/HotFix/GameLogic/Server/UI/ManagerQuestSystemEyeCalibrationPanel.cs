@@ -14,7 +14,8 @@ namespace GameLogic
         private RectTransform m_Rect;
         private TMP_FontAsset m_Font;
         private TextMeshProUGUI m_Label, m_Status, m_CheckLabel, m_ToggleLabel;
-        private Button m_Start, m_Check, m_Toggle;
+        private Button m_Start, m_StartCalibration, m_Check, m_Toggle;
+        private TextMeshProUGUI m_StartCalibrationLabel;
         private Func<string> m_BlockingReason;
         private ManagerEyeMotionCalibrationPanel m_Head;
         private ManagerEyeTrackingValidationPanel m_Validation;
@@ -93,6 +94,14 @@ namespace GameLogic
             Refresh();
         }
 
+        private void StartQuestCalibration()
+        {
+            QuestSystemEyeCalibrationManager manager = QuestSystemEyeCalibrationManager.Instance;
+            if (manager == null || !manager.IsWaitingForStart) return;
+            manager.StartCalibration();
+            Refresh();
+        }
+
         private void ToggleDetails()
         {
             m_ShowDetails = !m_ShowDetails;
@@ -113,6 +122,7 @@ namespace GameLogic
             m_Start.interactable = !busy && string.IsNullOrEmpty(reason);
             m_Label.text = manager != null && manager.IsReturning ? "系统眼动校准 · 返回实验中"
                 : manager != null && manager.ReturnFailed ? "系统眼动校准 · 等待返回"
+                : manager != null && manager.IsWaitingForStart ? "系统眼动校准 · 等待 PC Start"
                 : busy ? "系统眼动校准 · 进行中" : "系统眼动校准";
             // Background status updates must respect the operator's collapse choice.
             bool details = m_ShowDetails;
@@ -121,6 +131,11 @@ namespace GameLogic
             m_Status.text = !string.IsNullOrEmpty(reason) && !busy ? reason :
                 !string.IsNullOrEmpty(m_LocalMessage) && !busy ? m_LocalMessage :
                 manager != null ? manager.DisplayMessage : "连接 Quest Pro 并允许 USB 调试；保持佩戴后点击开始。";
+            bool waitingForStart = manager != null && manager.IsWaitingForStart;
+            bool startingCalibration = manager != null && manager.IsStartingCalibration;
+            m_StartCalibration.gameObject.SetActive(waitingForStart || startingCalibration);
+            m_StartCalibration.interactable = waitingForStart && !startingCalibration;
+            m_StartCalibrationLabel.text = startingCalibration ? "正在发送 Start…" : "Start 校准";
             m_Check.gameObject.SetActive(manager != null && (manager.IsWaitingForExit || manager.ReturnFailed));
             m_CheckLabel.text = manager != null && manager.ReturnFailed ? "重试返回" : "检查状态";
             RectTransform parent = transform as RectTransform;
@@ -159,6 +174,9 @@ namespace GameLogic
             m_Status.fontSizeMin = 16f;
             m_Status.fontSizeMax = 18f;
             m_Status.overflowMode = TextOverflowModes.Ellipsis;
+            m_StartCalibration = MakeButton(m_Details.transform, "StartQuestEyeCalibration", "Start 校准", new Vector2(14f, 6f),
+                new Vector2(170f, 30f), StartQuestCalibration);
+            m_StartCalibrationLabel = m_StartCalibration.GetComponentInChildren<TextMeshProUGUI>();
             m_Check = MakeButton(m_Details.transform, "CheckStatus", "检查状态", new Vector2(258f, 6f),
                 new Vector2(148f, 30f), () => QuestSystemEyeCalibrationManager.Instance?.CheckAgain());
             m_CheckLabel = m_Check.GetComponentInChildren<TextMeshProUGUI>();
