@@ -225,6 +225,10 @@ internal static class Program
             QuestSystemEyeCalibrationAdb.ParseCalibrationConfirmTarget(CalibrationUiWithSuccessDone());
         Check(successDone != null && successDone.CenterX == 342 && successDone.CenterY == 398,
             "generic completion control is accepted only with the success marker");
+        QuestSystemEyeCalibrationAdb.CalibrationConfirmTarget completeDone =
+            QuestSystemEyeCalibrationAdb.ParseCalibrationConfirmTarget(CalibrationUiWithCompleteDone());
+        Check(completeDone != null && completeDone.CenterX == 342 && completeDone.CenterY == 398,
+            "Guidebook Done control is accepted on the Calibration is complete page");
 
         await RejectedListing("List of devices attached\n", "未检测");
         await RejectedListing("List of devices attached\nPRO123 unauthorized\n", "unauthorized");
@@ -533,6 +537,12 @@ internal static class Program
         "<node class=\"android.view.View\" text=\"If the object follows where your eyes are looking, calibration was successful.\"" +
         " enabled=\"true\" clickable=\"false\" bounds=\"[0,0][1000,625]\">" +
         "<node class=\"android.widget.Button\" resource-id=\"guidebook:calibration-nux$button$done1\"" +
+        " content-desc=\"Done\" text=\"\" enabled=\"true\" clickable=\"true\" bounds=\"[250,373][435,423]\"/></node></hierarchy>";
+    private static string CalibrationUiWithCompleteDone() =>
+        "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy>" +
+        "<node class=\"android.view.View\" text=\"Calibration is complete\"" +
+        " enabled=\"true\" clickable=\"false\" bounds=\"[0,0][1000,625]\">" +
+        "<node class=\"android.widget.Button\" resource-id=\"guidebook:calibration-nux$done\"" +
         " content-desc=\"Done\" text=\"\" enabled=\"true\" clickable=\"true\" bounds=\"[250,373][435,423]\"/></node></hierarchy>";
     private static string[] RestoreArguments() => new[] { "-s", "PRO123", "shell", "am", "start", "-W",
         "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", ExperimentComponent, "-f", "0x10000000" };

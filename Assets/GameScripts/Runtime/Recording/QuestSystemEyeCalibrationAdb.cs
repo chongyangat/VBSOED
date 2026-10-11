@@ -318,20 +318,24 @@ namespace GameMain
                 if (!Regex.IsMatch(line, "\\b(?:enabled=\"true\"|clickable=\"true\")") ||
                     !Regex.IsMatch(line, "\\benabled=\"true\"") || !Regex.IsMatch(line, "\\bclickable=\"true\""))
                     continue;
-                // The only stable completion control identified in the supported
-                // Guidebook bundle is the exit-confirmation overlay's exit button.
-                // Generic Done/Continue controls are accepted only when the same
-                // XML also exposes the success wording; those controls otherwise
-                // appear in intermediate setup/mirroring flows.
+                // The supported Guidebook builds expose either the stable
+                // exit-confirmation resource id or a guidebook Done button on a
+                // page whose text says that calibration is complete.  Require
+                // that completion marker for the generic control: setup and
+                // mirroring pages also contain enabled/clickable Done buttons.
                 bool isExitConfirmation = Regex.IsMatch(line,
                     "(?:resource-id|content-desc)=\"journey:calibration-nux\\$exit-confirmation:exit-button\"",
                     RegexOptions.IgnoreCase);
                 bool hasSuccessMarker = Regex.IsMatch(xml,
-                    "calibration\\s+was\\s+successful|calibrationSuccess|校准[^\"<]{0,12}成功",
+                    "calibration\\s+(?:was\\s+successful|is\\s+complete|complete)|calibrationSuccess|校准[^\"<]{0,12}(?:成功|完成)",
                     RegexOptions.IgnoreCase);
-                bool isSuccessButton = hasSuccessMarker && Regex.IsMatch(line,
-                    "(?:resource-id|content-desc)=\"[^\"]*(?:button\\$done[12]?|button[_$]continue|buttonDone|confirm|done|完成|确认)[^\"]*\"",
+                string resourceId = ReadNodeAttribute(line, "resource-id");
+                string contentDescription = ReadNodeAttribute(line, "content-desc");
+                string text = ReadNodeAttribute(line, "text");
+                bool isGuidebookDone = Regex.IsMatch(resourceId + " " + contentDescription + " " + text,
+                    "(?:guidebook|button)[^\"]*(?:done|完成)|(?:done|完成)",
                     RegexOptions.IgnoreCase);
+                bool isSuccessButton = hasSuccessMarker && isGuidebookDone;
                 bool isConfirm = isExitConfirmation || isSuccessButton;
                 if (!isConfirm || Regex.IsMatch(line,
                     "(?:resource-id|content-desc)=\"[^\"]*(?:cancel|retry|redo|skip)[^\"]*\"",
@@ -349,6 +353,14 @@ namespace GameMain
                 });
             }
             return matches.Count == 1 ? matches[0] : null;
+        }
+
+        private static string ReadNodeAttribute(string node, string attribute)
+        {
+            if (string.IsNullOrEmpty(node) || string.IsNullOrEmpty(attribute)) return string.Empty;
+            Match match = Regex.Match(node, "\\b" + Regex.Escape(attribute) + "=\"(?<value>[^\"]*)\"",
+                RegexOptions.IgnoreCase);
+            return match.Success ? match.Groups["value"].Value : string.Empty;
         }
 
         private static QuestSystemEyeCalibrationResult ConfirmationResult(string serial, bool detected,

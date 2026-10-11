@@ -25,7 +25,9 @@ namespace GameMain
         private object m_Owner;
         private float m_NextQuery;
         private bool m_QueryPending, m_LaunchAccepted;
-        private bool m_StartRequestPending, m_CalibrationStarted, m_ConfirmationAttempted;
+        private const int MaxConfirmationAttempts = 3;
+        private bool m_StartRequestPending, m_CalibrationStarted, m_ConfirmationConfirmed;
+        private int m_ConfirmationAttempts;
         private int m_AbsentChecks;
         private string m_AutoStartNotice;
 
@@ -75,7 +77,8 @@ namespace GameMain
             m_Cancellation = new CancellationTokenSource();
             m_AbsentChecks = 0;
             m_LaunchAccepted = false;
-            m_StartRequestPending = m_CalibrationStarted = m_ConfirmationAttempted = false;
+            m_StartRequestPending = m_CalibrationStarted = m_ConfirmationConfirmed = false;
+            m_ConfirmationAttempts = 0;
             m_AutoStartNotice = null;
             Serial = "";
             ReturnComponent = "";
@@ -238,25 +241,38 @@ namespace GameMain
                 {
                     m_AbsentChecks = 0;
                     var remote = m_Backend as IQuestSystemEyeCalibrationRemoteInputAdb;
-                    if (m_CalibrationStarted && !m_ConfirmationAttempted && remote != null)
+                    if (m_CalibrationStarted && !m_ConfirmationConfirmed &&
+                        m_ConfirmationAttempts < MaxConfirmationAttempts && remote != null)
                     {
                         QuestSystemEyeCalibrationResult confirmation = await remote.TryConfirmAsync(Serial, token);
                         if (this == null || !ReferenceEquals(owner, m_Owner)) return;
                         if (confirmation.ConfirmationUiDetected)
                         {
-                            m_ConfirmationAttempted = true;
+                            // A transient ADB/UIAutomator failure should not leave
+                            // the participant stuck with a Done button forever.
+                            // Retry the same uniquely identified control a few times,
+                            // while still bounding input injection on the Quest page.
+                            m_ConfirmationAttempts++;
                             if (confirmation.ConfirmationConfirmed)
                             {
+                                m_ConfirmationConfirmed = true;
                                 m_AutoStartNotice = "已自动点击校准完成确认，正在等待 Quest 返回实验应用。";
                                 DisplayMessage = m_AutoStartNotice;
                             }
                             else
                             {
-                                DisplayMessage = "已识别校准完成确认按钮，但自动点击未确认成功：" +
-                                    (string.IsNullOrEmpty(confirmation.ConfirmationMessage) ? "请保持头显连接并手动确认。" : confirmation.ConfirmationMessage);
+                                DisplayMessage = "已识别校准完成确认按钮，但自动点击未确认成功（" +
+                                    m_ConfirmationAttempts + "/" + MaxConfirmationAttempts + "）：" +
+                                    (string.IsNullOrEmpty(confirmation.ConfirmationMessage) ? "请保持头显连接。" : confirmation.ConfirmationMessage);
+                                m_NextQuery = Time.unscaledTime + 2f;
                             }
                             return;
                         }
+                    }
+                    if (m_ConfirmationConfirmed)
+                    {
+                        DisplayMessage = "已确认校准完成，正在等待 Quest 返回实验应用。";
+                        return;
                     }
                     DisplayMessage = (string.IsNullOrEmpty(m_AutoStartNotice) ? "" : m_AutoStartNotice + " ") +
                         "请在头显内完成系统校准；完成确认后将自动返回实验应用。校准结果以头显提示为准。";
@@ -318,7 +334,8 @@ namespace GameMain
             QuestSystemEyeCalibrationGate.Release(owner);
             m_Owner = null;
             IsStarting = IsWaitingForStart = IsStartingCalibration = IsWaitingForExit = IsReturning = ReturnFailed = false;
-            m_StartRequestPending = m_CalibrationStarted = m_ConfirmationAttempted = false;
+            m_StartRequestPending = m_CalibrationStarted = m_ConfirmationConfirmed = false;
+            m_ConfirmationAttempts = 0;
             m_Cancellation?.Dispose();
             m_Cancellation = null;
         }
