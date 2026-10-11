@@ -154,10 +154,28 @@ namespace GameMain
                 serial = questPros[0];
                 string beforeCalibration = await ReadActivitiesAsync(adb, serial, cancellationToken).ConfigureAwait(false);
                 QuestSystemEyeCalibrationVisibilityResult existingCalibration = ParseVisibility(beforeCalibration);
+                bool? calibrationTopVisible = null;
                 if (!existingCalibration.Success)
+                    calibrationTopVisible = await IsCalibrationActivityTopAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+                if (!existingCalibration.Success && !calibrationTopVisible.HasValue)
+                {
+                    // Some Quest builds omit mResumed/mStopped from activity top while
+                    // the private VR panel is already accepting input. The input window
+                    // is an independent, stronger foreground signal for that case.
+                    CalibrationInputTarget inputTarget = await FindCalibrationInputTargetAsync(adb, serial,
+                        cancellationToken).ConfigureAwait(false);
+                    if (inputTarget != null)
+                        calibrationTopVisible = true;
+                }
+                if (!existingCalibration.Success && !calibrationTopVisible.HasValue)
                     throw new InvalidOperationException("系统校准页面状态尚不明确，请保持头显唤醒后重试：" + existingCalibration.Message);
-                ActivitySnapshot experiment = FindForegroundExperiment(beforeCalibration, existingCalibration.IsVisible);
-                if (existingCalibration.IsVisible)
+                bool calibrationAlreadyOpen = calibrationTopVisible == true ||
+                    (calibrationTopVisible != false && existingCalibration.Success && existingCalibration.IsVisible);
+                bool ignoreStaleCalibration = !calibrationAlreadyOpen &&
+                    (calibrationTopVisible == false || (existingCalibration.Success && !existingCalibration.IsVisible));
+                ActivitySnapshot experiment = FindForegroundExperiment(beforeCalibration, calibrationAlreadyOpen,
+                    ignoreStaleCalibration);
+                if (calibrationAlreadyOpen)
                 {
                     // Quest can keep its Unity experiment visible behind the system panel.
                     // Re-enter after a PC restart/recompile by observing the existing page;
@@ -463,11 +481,26 @@ namespace GameMain
                 processTimeoutMilliseconds, cancellationToken).ConfigureAwait(false);
             if (!IsCommandSuccessful(top)) return null;
             Match activity = Regex.Match(top.StandardOutput,
-                @"(?ms)^[ \t]*ACTIVITY[ \t]+com\.oculus\.guidebook/\.CalibrationNuxActivity\b(?<body>.*?)(?=^[ \t]*ACTIVITY[ \t]+|\z)");
+                @"(?ms)^[ \t]*ACTIVITY[ \t]+com\.oculus\.guidebook/(?:\.CalibrationNuxActivity|com\.oculus\.guidebook\.CalibrationNuxActivity)\b(?<body>.*?)(?=^[ \t]*ACTIVITY[ \t]+|\z)");
             if (!activity.Success) return false;
             string body = activity.Groups["body"].Value;
             if (!Regex.IsMatch(body, @"\bmResumed=true\b") || Regex.IsMatch(body, @"\bmStopped=true\b")) return false;
             return Regex.IsMatch(body, @"\b250,373-435,423\b");
+        }
+
+        private async Task<bool?> IsCalibrationActivityTopAsync(string adb, string serial,
+            CancellationToken cancellationToken)
+        {
+            AdbProcessResult top = await run(adb, new[] { "-s", serial, "shell", "dumpsys", "activity", "top" },
+                processTimeoutMilliseconds, cancellationToken).ConfigureAwait(false);
+            if (!IsCommandSuccessful(top)) return null;
+            Match activity = Regex.Match(top.StandardOutput,
+                @"(?ms)^\s*ACTIVITY\s+com\.oculus\.guidebook/(?:\.CalibrationNuxActivity|com\.oculus\.guidebook\.CalibrationNuxActivity)\b(?<body>.*?)(?=^\s*ACTIVITY\s+|\z)");
+            if (!activity.Success) return false;
+            string body = activity.Groups["body"].Value;
+            if (Regex.IsMatch(body, @"\bmStopped=true\b|\bmResumed=false\b")) return false;
+            if (Regex.IsMatch(body, @"\bmResumed=true\b")) return true;
+            return null;
         }
 
         private async Task<CalibrationInputTarget> FindCalibrationInputTargetAsync(string adb, string serial,
@@ -636,7 +669,8 @@ namespace GameMain
             };
         }
 
-        internal static ActivitySnapshot FindForegroundExperiment(string text, bool allowCalibrationPage = false)
+        internal static ActivitySnapshot FindForegroundExperiment(string text, bool allowCalibrationPage = false,
+            bool ignoreStaleCalibrationPage = false)
         {
             List<ActivitySnapshot> activities = ReadActivityRecords(text);
             string calibrationComponent = NormalizeComponent(CalibrationComponent);
@@ -644,12 +678,12 @@ namespace GameMain
             {
                 List<ActivitySnapshot> panels = activities.Where(a => a.Component == calibrationComponent &&
                     !a.Finishing && a.Visible != false).ToList();
-                if (panels.Count != 1 || panels[0].Visible != true || !panels[0].HasProcess ||
+                if (panels.Count != 1 || panels[0].Visible == false || !panels[0].HasProcess ||
                     panels[0].TaskId <= 0 || (panels[0].State != "RESUMED" && panels[0].State != "PAUSED" && panels[0].State != "PAUSING"))
                     throw new InvalidOperationException("无法确认唯一的活动系统眼动校准页，请保持头显唤醒后重试。");
             }
             List<ActivitySnapshot> candidates = activities.Where(a => IsExperimentComponent(a.Component) &&
-                (a.IsResumedVisible || (allowCalibrationPage && a.Visible == true &&
+                (a.IsResumedVisible || (allowCalibrationPage && a.Visible != false &&
                     (a.State == "PAUSED" || a.State == "PAUSING")))).ToList();
             if (candidates.Count != 1)
                 throw new InvalidOperationException(allowCalibrationPage
@@ -658,7 +692,8 @@ namespace GameMain
             ActivitySnapshot target = candidates[0];
             if (!target.HasProcess || target.TaskId <= 0 || target.Finishing)
                 throw new InvalidOperationException("前台实验 Activity 尚未就绪。请先打开并保持实验页面可见，再开始校准。");
-            EnsureOnlySafeForeground(activities, target.Component, allowCalibrationPage: allowCalibrationPage);
+            EnsureOnlySafeForeground(activities, target.Component, allowCalibrationPage: allowCalibrationPage,
+                ignoreStaleCalibrationPage: ignoreStaleCalibrationPage);
             return target;
         }
 
@@ -691,17 +726,22 @@ namespace GameMain
         }
 
         private static void EnsureOnlySafeForeground(List<ActivitySnapshot> activities, string targetComponent,
-            bool allowTransition = false, bool allowCalibrationPage = false)
+            bool allowTransition = false, bool allowCalibrationPage = false, bool ignoreStaleCalibrationPage = false)
         {
             foreach (ActivitySnapshot activity in activities)
             {
                 if (activity.Finishing || activity.State == "STOPPED" || activity.State == "DESTROYED" || activity.Visible == false) continue;
                 if (activity.Component == targetComponent || IsSystemHomeOrShell(activity.Component)) continue;
                 if (allowCalibrationPage && activity.Component == NormalizeComponent(CalibrationComponent)) continue;
+                if (ignoreStaleCalibrationPage && activity.Component == NormalizeComponent(CalibrationComponent)) continue;
                 throw new InvalidOperationException("头显当前有其他应用或无法确认的页面在前台（" + activity.Component + "）。请先回到系统主页后重试；不会抢占该应用。");
             }
-            if (!allowTransition && !activities.Any(a => a.IsResumedVisible && (a.Component == targetComponent ||
-                IsSystemHomeOrShell(a.Component) || (allowCalibrationPage && a.Component == NormalizeComponent(CalibrationComponent)))))
+            bool hasSafeForeground = activities.Any(a => a.IsResumedVisible && (a.Component == targetComponent ||
+                IsSystemHomeOrShell(a.Component) || (allowCalibrationPage && a.Component == NormalizeComponent(CalibrationComponent))));
+            if (allowCalibrationPage)
+                hasSafeForeground |= activities.Any(a => a.Component == targetComponent && a.HasProcess &&
+                    a.Visible != false && (a.State == "PAUSED" || a.State == "PAUSING"));
+            if (!allowTransition && !hasSafeForeground)
                 throw new InvalidOperationException("尚未确认头显已唤醒并显示系统主页或原实验页面。请保持头显唤醒后重试。");
         }
 

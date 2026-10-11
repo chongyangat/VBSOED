@@ -152,6 +152,36 @@ internal static class Program
         Check(started.Message.Contains("不代表"), "launch success never claims calibration completion");
         happy.Complete();
 
+        // A stale PAUSED calibration record without visibility fields is not proof
+        // that the page is active. The top-activity probe lets the normal launch
+        // continue without treating historical Guidebook state as foreground.
+        var staleUnknown = new FakeRunner();
+        staleUnknown.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device\n"));
+        staleUnknown.Add(Model("PRO123"), Ok("Quest Pro\n"));
+        staleUnknown.Add(DumpArguments(), Ok(Snapshot(
+            Record(ExperimentComponent, "RESUMED", "true"),
+            Record("com.oculus.guidebook/.CalibrationNuxActivity", "PAUSED", null, "oldcalib", 2))));
+        staleUnknown.Add(ActivityTopArguments, Ok(ActivityTopWithoutCalibration()));
+        staleUnknown.Add(LaunchArguments, Ok("Status: ok\n"));
+        Check((await Backend(staleUnknown).StartAsync()).Success,
+            "stale calibration Activity without visibility fields does not block a fresh launch");
+        staleUnknown.Complete();
+
+        // If the same incomplete record is confirmed by the current top Activity,
+        // adopt it instead of resetting the participant's in-progress calibration.
+        var activeUnknown = new FakeRunner();
+        activeUnknown.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device\n"));
+        activeUnknown.Add(Model("PRO123"), Ok("Quest Pro\n"));
+        activeUnknown.Add(DumpArguments(), Ok(Snapshot(
+            Record(ExperimentComponent, "PAUSED", "true"),
+            Record("com.oculus.guidebook/.CalibrationNuxActivity", "RESUMED", null, "activecalib", 2))));
+        activeUnknown.Add(ActivityTopArguments, Ok(CalibrationActivityTopWithoutStart()
+            .Replace("com.oculus.guidebook/.CalibrationNuxActivity", "com.oculus.guidebook/com.oculus.guidebook.CalibrationNuxActivity")));
+        QuestSystemEyeCalibrationResult activeAdoption = await Backend(activeUnknown).StartAsync();
+        Check(activeAdoption.Success && activeAdoption.CalibrationAlreadyOpen && !activeAdoption.CalibrationStartVisible,
+            "top Activity evidence adopts an in-progress calibration with incomplete visibility fields");
+        activeUnknown.Complete();
+
         // Re-entering after the PC manager was restarted must adopt an already
         // visible Guidebook page. It must not launch a second page or inject Start.
         var existingStart = new FakeRunner();
@@ -439,6 +469,8 @@ internal static class Program
             fake.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device\n"));
             fake.Add(Model("PRO123"), Ok("Quest Pro\n"));
             fake.Add(DumpArguments(), Ok(invalidCapture));
+            if (invalidCapture == "unrecognized snapshot")
+                fake.Add(ActivityTopArguments, Ok(ActivityTopWithoutCalibration()));
             var failure = await Backend(fake).StartAsync();
             Check(!failure.Success && failure.ReturnComponent == null, "unsafe/ambiguous/background experiment refuses calibration before am start");
             fake.Complete();
@@ -584,6 +616,9 @@ internal static class Program
         "  ACTIVITY com.oculus.guidebook/.CalibrationNuxActivity 22bf15f pid=11963\n" +
         "    mResumed=true mStopped=false\n" +
         "      X.0Ct{53476ea V.E...... ......ID 30,178-460,448 #166}\n";
+    private static string ActivityTopWithoutCalibration() =>
+        "  ACTIVITY com.AovisVision.VisualBehaviorSimulationOfEyeDisease.User.Experimental/com.unity3d.player.UnityPlayerActivity 22bf15f pid=11963\n" +
+        "    mResumed=true mStopped=false\n";
     private static string CalibrationUiWithConfirm() =>
         "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy>" +
         "<node class=\"android.view.View\" resource-id=\"journey:calibration-nux$root-container\"" +
