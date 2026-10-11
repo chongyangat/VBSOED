@@ -24,6 +24,7 @@ namespace GameMain
         private float m_NextQuery;
         private bool m_QueryPending, m_LaunchAccepted;
         private int m_AbsentChecks;
+        private string m_AutoStartNotice;
 
         public static QuestSystemEyeCalibrationManager EnsureInstance()
         {
@@ -71,6 +72,7 @@ namespace GameMain
             m_Cancellation = new CancellationTokenSource();
             m_AbsentChecks = 0;
             m_LaunchAccepted = false;
+            m_AutoStartNotice = null;
             Serial = "";
             ReturnComponent = "";
             IsReturning = ReturnFailed = false;
@@ -104,11 +106,19 @@ namespace GameMain
                 else if (!result.AutoStartRequested)
                     DisplayMessage = "已打开系统眼动校准。请按头显提示完成并退出，随后将自动返回刚才的实验应用。";
                 else if (result.AutoStartCommandSucceeded)
-                    DisplayMessage = "已打开系统眼动校准，并发送 Start 操作（尚未确认头显页面已接受）。请按头显提示完成并退出，随后将自动返回刚才的实验应用。";
+                {
+                    m_AutoStartNotice = result.AutoStartConfirmed
+                        ? "已向校准页的 VR 显示屏发送 Start 操作，并观察到 Start 卡片已前进。"
+                        : "已向校准页的 VR 显示屏发送一次 Start 操作（尚未确认页面已接受）。";
+                    DisplayMessage = m_AutoStartNotice + " 请按头显提示完成并退出，随后将自动返回刚才的实验应用。";
+                }
                 else
-                    DisplayMessage = "已打开系统眼动校准，但自动 Start 未成功：" +
+                {
+                    m_AutoStartNotice = "自动 Start 未成功：" +
                         (string.IsNullOrEmpty(result.AutoStartMessage) ? result.Message : result.AutoStartMessage) +
                         " 请在头显中手动点击 Start。";
+                    DisplayMessage = "已打开系统眼动校准。" + m_AutoStartNotice;
+                }
                 // A timed-out launch can still have reached Android. Keep the guard
                 // until the selected device confirms that the activity is absent.
                 if (Serial.Length == 0 || (!result.Success && ReturnComponent.Length == 0))
@@ -170,7 +180,8 @@ namespace GameMain
                 if (result.IsVisible)
                 {
                     m_AbsentChecks = 0;
-                    DisplayMessage = "请在头显内完成并退出系统校准，随后自动返回实验应用；校准结果以头显提示为准。";
+                    DisplayMessage = (string.IsNullOrEmpty(m_AutoStartNotice) ? "" : m_AutoStartNotice + " ") +
+                        "请在头显内完成并退出系统校准，随后自动返回实验应用；校准结果以头显提示为准。";
                     return;
                 }
                 // Require two separate observations; a transitional frame must not

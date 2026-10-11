@@ -34,8 +34,8 @@ namespace GameMain
         public string ReturnComponent { get; set; }
         // Automatic Start is deliberately opt-in so old integrations retain the manual flow.
         public bool AutoStartRequested { get; set; }
-        // True means Android accepted the keyevent command; it does not prove that the
-        // private Quest calibration page advanced to its next step.
+        // True means the ADB input process returned without a reported error; it does
+        // not prove Android dispatched the input or the calibration page advanced.
         public bool AutoStartCommandSucceeded { get; set; }
         public bool AutoStartConfirmed { get; set; }
         public string AutoStartMessage { get; set; }
@@ -58,6 +58,11 @@ namespace GameMain
     {
         internal const string CalibrationComponent = "com.oculus.guidebook/.CalibrationNuxActivity";
         internal const string ExperimentPackagePrefix = "com.AovisVision.VisualBehaviorSimulationOfEyeDisease.User";
+        // The Quest Pro system calibration card is a 1000x625 native VR panel. These
+        // coordinates are the center of its Start button on the supported guidebook UI;
+        // the display id is resolved at runtime because it is not the Android default display.
+        internal const int CalibrationStartButtonX = 342;
+        internal const int CalibrationStartButtonY = 398;
         private readonly string[] searchRoots;
         private readonly string explicitAdbPath;
         private readonly int processTimeoutMilliseconds;
@@ -94,6 +99,7 @@ namespace GameMain
             string serial = null;
             string returnComponent = null;
             bool autoStartCommandSucceeded = false;
+            bool autoStartConfirmed = false;
             string autoStartMessage = autoStart ? "尚未发送自动开始操作。" : null;
             try
             {
@@ -141,13 +147,13 @@ namespace GameMain
                     throw new InvalidOperationException("ADB 未确认校准页面启动：" + Diagnostic(launch));
                 if (autoStart)
                 {
-                    // CalibrationNuxActivity needs a short frame window before it accepts
-                    // input. One successful DPAD_CENTER is enough; ENTER is used only when
-                    // the first command itself fails, so we never send two inputs on a
-                    // successful command and accidentally advance two calibration steps.
+                    // CalibrationNuxActivity is rendered on a private VR display. An
+                    // unqualified input keyevent goes to the shell focus and does not reach
+                    // this panel, so resolve its input display before sending one tap.
                     await Task.Delay(700, cancellationToken).ConfigureAwait(false);
                     AutoStartAttempt attempt = await SendAutoStartAsync(adb, serial, cancellationToken).ConfigureAwait(false);
                     autoStartCommandSucceeded = attempt.CommandSucceeded;
+                    autoStartConfirmed = attempt.Confirmed;
                     autoStartMessage = attempt.Message;
                 }
                 string message = "已在 Quest Pro 启动系统眼动校准。";
@@ -165,7 +171,7 @@ namespace GameMain
                     Message = message,
                     AutoStartRequested = autoStart,
                     AutoStartCommandSucceeded = autoStartCommandSucceeded,
-                    AutoStartConfirmed = false,
+                    AutoStartConfirmed = autoStartConfirmed,
                     AutoStartMessage = autoStartMessage
                 };
             }
@@ -176,7 +182,7 @@ namespace GameMain
                     Success = false, Serial = serial, ReturnComponent = returnComponent, Message = error.Message,
                     AutoStartRequested = autoStart,
                     AutoStartCommandSucceeded = autoStartCommandSucceeded,
-                    AutoStartConfirmed = false,
+                    AutoStartConfirmed = autoStartConfirmed,
                     AutoStartMessage = autoStartMessage
                 };
             }
@@ -185,42 +191,157 @@ namespace GameMain
         private async Task<AutoStartAttempt> SendAutoStartAsync(string adb, string serial,
             CancellationToken cancellationToken)
         {
-            string[] centerArguments = { "-s", serial, "shell", "input", "keyevent", "KEYCODE_DPAD_CENTER" };
-            AdbProcessResult center = await run(adb, centerArguments, processTimeoutMilliseconds,
-                cancellationToken).ConfigureAwait(false);
-            if (IsCommandSuccessful(center))
-                return new AutoStartAttempt(true, "已发送 KEYCODE_DPAD_CENTER；校准页面是否接受尚未确认。");
-            if (center.TimedOut)
-                return new AutoStartAttempt(false, "KEYCODE_DPAD_CENTER 命令超时，未继续发送 ENTER，以避免重复输入。");
+            CalibrationInputTarget target = await FindCalibrationInputTargetAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+            if (target == null)
+                return new AutoStartAttempt(false, "已启动校准页，但未找到其可接收输入的 VR 显示屏；未发送未定向按键。请在头显中手动点击 Start。");
 
-            // Some firmware versions expose the prompt as a normal Enter target. Fall
-            // back only when the first shell command failed, never merely because the
-            // private page did not expose an observable state to ADB.
-            string[] enterArguments = { "-s", serial, "shell", "input", "keyevent", "KEYCODE_ENTER" };
-            AdbProcessResult enter = await run(adb, enterArguments, processTimeoutMilliseconds,
+            string displayId = target.DisplayId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            bool? startBeforeInput = await IsCalibrationStartVisibleAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+            if (startBeforeInput != true)
+                return new AutoStartAttempt(false, false,
+                    startBeforeInput == false
+                        ? "已打开校准页，但未观察到 Start 卡片；为避免误触后续校准步骤，未发送自动输入。请在头显中手动点击 Start。"
+                        : "已打开校准页，但无法读取 Start 卡片状态；为避免误触后续校准步骤，未发送自动输入。请在头显中手动点击 Start。");
+
+            string[] tapArguments = { "-s", serial, "shell", "input", "touchscreen", "-d", displayId,
+                "tap", CalibrationStartButtonX.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                CalibrationStartButtonY.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+            AdbProcessResult tap = await run(adb, tapArguments, processTimeoutMilliseconds,
                 cancellationToken).ConfigureAwait(false);
-            if (IsCommandSuccessful(enter))
-                return new AutoStartAttempt(true, "DPAD_CENTER 未成功，已发送 KEYCODE_ENTER；校准页面是否接受尚未确认。");
-            return new AutoStartAttempt(false, "自动开始命令失败：" + Diagnostic(center) + "；备用 ENTER 也失败：" + Diagnostic(enter));
+            if (tap.TimedOut)
+                return new AutoStartAttempt(false, false, "向校准页 Start 按钮发送触摸时超时，未继续发送备用按键，以避免重复输入。");
+
+            await Task.Delay(250, cancellationToken).ConfigureAwait(false);
+            bool? stillOnStart = await IsCalibrationStartVisibleAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+            if (IsCommandSuccessful(tap))
+            {
+                if (stillOnStart == false)
+                    return new AutoStartAttempt(true, true, "已向校准页 VR 显示屏 " + displayId + " 的 Start 按钮发送一次触摸，并观察到 Start 卡片已前进。");
+                if (stillOnStart == null)
+                    return new AutoStartAttempt(true, false, "已向校准页 VR 显示屏 " + displayId + " 的 Start 按钮发送一次触摸，但无法读取 Start 卡片状态。");
+                // AOSP's input shell can return exit code 0 even when its injected event
+                // was ignored. Only send the fallback after an observation still shows
+                // the Start card, which prevents duplicate activation on a successful tap.
+            }
+            if (stillOnStart != true)
+                return new AutoStartAttempt(false, false, "Start 触摸命令失败，且无法确认 Start 卡片仍在显示；未继续发送备用按键。");
+
+            // Some firmware versions reject touchscreen injection on the VR display but
+            // still accept a display-targeted controller-style confirmation. Fall back only
+            // while the post-tap observation still shows Start; never send blindly to a
+            // later calibration step.
+            string[] dpadArguments = { "-s", serial, "shell", "input", "dpad", "-d", displayId,
+                "keyevent", "KEYCODE_DPAD_CENTER" };
+            AdbProcessResult dpad = await run(adb, dpadArguments, processTimeoutMilliseconds,
+                cancellationToken).ConfigureAwait(false);
+            if (IsCommandSuccessful(dpad))
+            {
+                await Task.Delay(250, cancellationToken).ConfigureAwait(false);
+                bool? afterDpadStart = await IsCalibrationStartVisibleAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+                return new AutoStartAttempt(true, afterDpadStart == false,
+                    "触摸命令未使 Start 卡片前进，已向校准页 VR 显示屏 " + displayId +
+                    " 发送一次定向 DPAD_CENTER；" + (afterDpadStart == false ? "已观察到 Start 卡片已前进。" : "页面是否接受尚未确认。"));
+            }
+            return new AutoStartAttempt(false, false, "自动 Start 触摸失败：" + Diagnostic(tap) + "；备用定向按键也失败：" + Diagnostic(dpad));
+        }
+
+        private async Task<bool?> IsCalibrationStartVisibleAsync(string adb, string serial,
+            CancellationToken cancellationToken)
+        {
+            AdbProcessResult top = await run(adb, new[] { "-s", serial, "shell", "dumpsys", "activity", "top" },
+                processTimeoutMilliseconds, cancellationToken).ConfigureAwait(false);
+            if (!IsCommandSuccessful(top)) return null;
+            Match activity = Regex.Match(top.StandardOutput,
+                @"(?ms)^[ \t]*ACTIVITY[ \t]+com\.oculus\.guidebook/\.CalibrationNuxActivity\b(?<body>.*?)(?=^[ \t]*ACTIVITY[ \t]+|\z)");
+            if (!activity.Success) return false;
+            string body = activity.Groups["body"].Value;
+            if (!Regex.IsMatch(body, @"\bmResumed=true\b") || Regex.IsMatch(body, @"\bmStopped=true\b")) return false;
+            return Regex.IsMatch(body, @"\b250,373-435,423\b");
+        }
+
+        private async Task<CalibrationInputTarget> FindCalibrationInputTargetAsync(string adb, string serial,
+            CancellationToken cancellationToken)
+        {
+            // The calibration Activity is a normal Android Activity backed by a private
+            // Quest input display. It can take several frames to register its input
+            // channel after am start; do not send an event to the default display while
+            // waiting, because the Quest shell owns that focus.
+            for (int attempt = 0; attempt < 16; attempt++)
+            {
+                AdbProcessResult input = await run(adb, new[] { "-s", serial, "shell", "dumpsys", "input" },
+                    processTimeoutMilliseconds, cancellationToken).ConfigureAwait(false);
+                if (IsCommandSuccessful(input))
+                {
+                    CalibrationInputTarget target = ParseCalibrationInputTarget(input.StandardOutput);
+                    if (target != null) return target;
+                }
+                if (attempt < 15) await Task.Delay(250, cancellationToken).ConfigureAwait(false);
+            }
+            return null;
         }
 
         private static bool IsCommandSuccessful(AdbProcessResult result)
         {
             if (result == null || result.TimedOut || result.ExitCode != 0) return false;
             return !Regex.IsMatch(result.StandardOutput + "\n" + result.StandardError,
-                @"(?im)^\s*(?:Error(?:\s+type\s+\d+)?:|adb:\s*(?:error:|device\b)|SecurityException|java\.lang\.SecurityException|Permission Denial:|Exception occurred)");
+                @"(?im)^\s*(?:Error(?:\s+type\s+\d+)?:|adb:\s*(?:error:|device\b)|input:\s*|SecurityException|java\.lang\.SecurityException|Permission Denial:|Exception occurred)");
+        }
+
+        internal static CalibrationInputTarget ParseCalibrationInputTarget(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            CalibrationInputTarget target = null;
+            string[] lines = text.Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                if (!Regex.IsMatch(line, @"^\s*\d+: name='[A-Za-z0-9]+ com\.oculus\.guidebook/com\.oculus\.guidebook\.CalibrationNuxActivity',")) continue;
+                var block = new StringBuilder(line);
+                for (int j = i + 1; j < lines.Length && j <= i + 8; j++)
+                {
+                    if (lines[j].Trim().Length != 0 && CountIndentation(lines[j]) <= CountIndentation(line)) break;
+                    block.Append('\n').Append(lines[j]);
+                }
+                string details = block.ToString();
+                Match display = Regex.Match(details, @"\bdisplayId=(?<id>\d+)\b");
+                if (!display.Success || !Regex.IsMatch(details, @"\bfocusable=true\b") ||
+                    !Regex.IsMatch(details, @"\bvisible=true\b") || Regex.IsMatch(details, @"\b(?:visible=false|paused=true)\b") ||
+                    !Regex.IsMatch(details, @"\bframe=\[0,0\]\[1000,625\]") ||
+                    !Regex.IsMatch(details, @"\btouchableRegion=\[0,0\]\[1000,625\]") ||
+                    !details.Contains("hasToken=true") || details.Contains("NO_INPUT_CHANNEL")) continue;
+                int displayId;
+                if (!int.TryParse(display.Groups["id"].Value, out displayId) || displayId <= 0) continue;
+                if (target != null) return null; // Never guess between multiple calibration panels.
+                target = new CalibrationInputTarget
+                {
+                    DisplayId = displayId
+                };
+            }
+            return target;
         }
 
         private sealed class AutoStartAttempt
         {
             internal readonly bool CommandSucceeded;
+            internal readonly bool Confirmed;
             internal readonly string Message;
 
             internal AutoStartAttempt(bool commandSucceeded, string message)
+                : this(commandSucceeded, false, message)
+            {
+            }
+
+            internal AutoStartAttempt(bool commandSucceeded, bool confirmed, string message)
             {
                 CommandSucceeded = commandSucceeded;
+                Confirmed = confirmed;
                 Message = message;
             }
+        }
+
+        internal sealed class CalibrationInputTarget
+        {
+            internal int DisplayId;
         }
 
         public async Task<QuestSystemEyeCalibrationResult> RestoreExperimentAsync(string serial, string returnComponent,

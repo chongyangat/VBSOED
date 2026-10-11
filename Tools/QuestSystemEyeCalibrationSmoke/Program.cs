@@ -17,13 +17,21 @@ internal static class Program
         "-s", "PRO123", "shell", "am", "start", "-W", "-n",
         "com.oculus.guidebook/.CalibrationNuxActivity", "--es", "uri", "/calibration_nux/EYE"
     };
-    private static readonly string[] AutoStartCenterArguments =
+    private static readonly string[] CalibrationInputArguments =
     {
-        "-s", "PRO123", "shell", "input", "keyevent", "KEYCODE_DPAD_CENTER"
+        "-s", "PRO123", "shell", "dumpsys", "input"
     };
-    private static readonly string[] AutoStartEnterArguments =
+    private static readonly string[] AutoStartTapArguments =
     {
-        "-s", "PRO123", "shell", "input", "keyevent", "KEYCODE_ENTER"
+        "-s", "PRO123", "shell", "input", "touchscreen", "-d", "363", "tap", "342", "398"
+    };
+    private static readonly string[] ActivityTopArguments =
+    {
+        "-s", "PRO123", "shell", "dumpsys", "activity", "top"
+    };
+    private static readonly string[] AutoStartDpadArguments =
+    {
+        "-s", "PRO123", "shell", "input", "dpad", "-d", "363", "keyevent", "KEYCODE_DPAD_CENTER"
     };
 
     private static async Task<int> Main(string[] args)
@@ -137,12 +145,15 @@ internal static class Program
         auto.Add(Model("PRO123"), Ok("Quest Pro\n"));
         auto.Add(DumpArguments(), Ok(ExperimentForeground()));
         auto.Add(LaunchArguments, Ok("Status: ok\n"));
-        auto.Add(AutoStartCenterArguments, Ok(""));
+        auto.Add(CalibrationInputArguments, Ok(CalibrationInputDump()));
+        auto.Add(ActivityTopArguments, Ok(CalibrationActivityTopWithStart()));
+        auto.Add(AutoStartTapArguments, Ok(""));
+        auto.Add(ActivityTopArguments, Ok(CalibrationActivityTopWithoutStart()));
         QuestSystemEyeCalibrationResult automatic = await Backend(auto).StartAsync(CancellationToken.None, true);
         Check(automatic.Success && automatic.AutoStartRequested && automatic.AutoStartCommandSucceeded,
-            "opt-in auto-start sends one DPAD_CENTER command");
-        Check(!automatic.AutoStartConfirmed && automatic.AutoStartMessage.Contains("DPAD_CENTER"),
-            "auto-start reports command sent without claiming page confirmation");
+            "opt-in auto-start sends one display-targeted Start tap");
+        Check(automatic.AutoStartConfirmed && automatic.AutoStartMessage.Contains("VR 显示屏 363"),
+            "auto-start resolves the VR input display and observes the Start card advance");
         auto.Complete();
 
         var fallback = new FakeRunner();
@@ -150,15 +161,24 @@ internal static class Program
         fallback.Add(Model("PRO123"), Ok("Quest Pro\n"));
         fallback.Add(DumpArguments(), Ok(ExperimentForeground()));
         fallback.Add(LaunchArguments, Ok("Status: ok\n"));
-        fallback.Add(AutoStartCenterArguments, new QuestSystemEyeCalibrationAdb.AdbProcessResult {
-            ExitCode = 1, StandardError = "input: unsupported keyevent"
+        fallback.Add(CalibrationInputArguments, Ok(CalibrationInputDump()));
+        fallback.Add(ActivityTopArguments, Ok(CalibrationActivityTopWithStart()));
+        fallback.Add(AutoStartTapArguments, new QuestSystemEyeCalibrationAdb.AdbProcessResult {
+            ExitCode = 1, StandardError = "input: unsupported touchscreen"
         });
-        fallback.Add(AutoStartEnterArguments, Ok(""));
+        fallback.Add(ActivityTopArguments, Ok(CalibrationActivityTopWithStart()));
+        fallback.Add(AutoStartDpadArguments, Ok(""));
+        fallback.Add(ActivityTopArguments, Ok(CalibrationActivityTopWithoutStart()));
         QuestSystemEyeCalibrationResult fallbackResult = await Backend(fallback).StartAsync(CancellationToken.None, true);
         Check(fallbackResult.Success && fallbackResult.AutoStartCommandSucceeded &&
-            fallbackResult.AutoStartMessage.Contains("KEYCODE_ENTER"),
-            "auto-start falls back to ENTER only after DPAD_CENTER command failure");
+            fallbackResult.AutoStartConfirmed && fallbackResult.AutoStartMessage.Contains("定向 DPAD_CENTER"),
+            "auto-start falls back to display-targeted DPAD only after tap failure and a visible Start card");
         fallback.Complete();
+
+        QuestSystemEyeCalibrationAdb.CalibrationInputTarget inputTarget =
+            QuestSystemEyeCalibrationAdb.ParseCalibrationInputTarget(CalibrationInputDump());
+        Check(inputTarget != null && inputTarget.DisplayId == 363,
+            "calibration input parser selects the visible non-shell VR display");
 
         await RejectedListing("List of devices attached\n", "未检测");
         await RejectedListing("List of devices attached\nPRO123 unauthorized\n", "unauthorized");
@@ -432,6 +452,22 @@ internal static class Program
     }
 
     private static string[] DumpArguments() => new[] { "-s", "PRO123", "shell", "dumpsys", "activity", "activities" };
+    private static string CalibrationInputDump() =>
+        "  FocusedWindows:\n" +
+        "    displayId=0, name='FocusPlaceholderActivity'\n" +
+        "      0: name='e0715fe ActivityRecordInputSink com.oculus.guidebook/.CalibrationNuxActivity', id=6809, displayId=363,\n" +
+        "         paused=false, focusable=false, visible=false,\n" +
+        "      1: name='a65062a com.oculus.guidebook/com.oculus.guidebook.CalibrationNuxActivity', id=6805, displayId=363,\n" +
+        "         paused=false, focusable=true, visible=true, frame=[0,0][1000,625], hasToken=true,\n" +
+        "         touchableRegion=[0,0][1000,625]\n";
+    private static string CalibrationActivityTopWithStart() =>
+        "  ACTIVITY com.oculus.guidebook/.CalibrationNuxActivity 22bf15f pid=11963\n" +
+        "    mResumed=true mStopped=false\n" +
+        "      X.0Ct{5a84c24 V.E...... ......ID 250,373-435,423 #162}\n";
+    private static string CalibrationActivityTopWithoutStart() =>
+        "  ACTIVITY com.oculus.guidebook/.CalibrationNuxActivity 22bf15f pid=11963\n" +
+        "    mResumed=true mStopped=false\n" +
+        "      X.0Ct{53476ea V.E...... ......ID 30,178-460,448 #166}\n";
     private static string[] RestoreArguments() => new[] { "-s", "PRO123", "shell", "am", "start", "-W",
         "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", ExperimentComponent, "-f", "0x10000000" };
     private static string ExperimentForeground() => Snapshot(Record(ExperimentComponent, "RESUMED", "true"));
