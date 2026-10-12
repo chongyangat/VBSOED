@@ -13,7 +13,7 @@ PlayerSettings:
   useOnDemandResources: 0
   accelerometerFrequency: 60
   companyName: AovisVision
-  productName: "VBSOE\u7528\u6237\u7AEF_\u65E0\u6570\u5B57\u4EBA"
+  productName: "\u89C6\u89C9\u884C\u4E3A\u6A21\u62DF\u4E0E\u5206\u6790-\u7528\u6237\u7AEF"
   defaultCursor: {fileID: 0}
   cursorHotspot: {x: 0, y: 0}
   m_SplashScreenBackgroundColor: {r: 0.13725491, g: 0.12156863, b: 0.1254902, a: 1}
@@ -141,7 +141,7 @@ PlayerSettings:
   loadStoreDebugModeEnabled: 0
   visionOSBundleVersion: 1.0
   tvOSBundleVersion: 1.0
-  bundleVersion: 1.4.9.3.26071504_Debug
+  bundleVersion: 1.4.9.4.261012_Debug
   preloadedAssets:
   - {fileID: 11400000, guid: f8a442de0c8906f4d9c00184993fc289, type: 2}
   - {fileID: 11400000, guid: a7885df29c9f0bd4b838ca9b0601cd6c, type: 2}
