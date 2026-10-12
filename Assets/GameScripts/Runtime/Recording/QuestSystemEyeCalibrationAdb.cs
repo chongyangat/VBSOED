@@ -80,6 +80,14 @@ namespace GameMain
         // the display id is resolved at runtime because it is not the Android default display.
         internal const int CalibrationStartButtonX = 342;
         internal const int CalibrationStartButtonY = 398;
+        // Quest Pro's Android default display is 3648x1920. When the vrshell
+        // FocusPlaceholderActivity owns focus, one center touch dismisses the
+        // floating system bars. It is sent only after the captured experiment
+        // is already foreground.
+        internal const int SystemMenuDisplayId = 0;
+        internal const int SystemMenuDismissX = 1824;
+        internal const int SystemMenuDismissY = 960;
+        internal const string SystemMenuActivity = "com.oculus.vrshell/.FocusPlaceholderActivity";
         private readonly string[] searchRoots;
         private readonly string explicitAdbPath;
         private readonly int processTimeoutMilliseconds;
@@ -619,7 +627,11 @@ namespace GameMain
                 string beforeRestore = await ReadActivitiesAsync(adb, serial, cancellationToken).ConfigureAwait(false);
                 bool originalInstance;
                 if (CheckRestoreState(beforeRestore, capture, false, out originalInstance))
-                    return Restored(serial, component, !originalInstance);
+                {
+                    string menuMessage = await DismissSystemMenuIfVisibleAsync(adb, serial, beforeRestore,
+                        cancellationToken).ConfigureAwait(false);
+                    return Restored(serial, component, !originalInstance, menuMessage);
+                }
 
                 // The project's UnityPlayerActivity uses singleTask. NEW_TASK returns to its
                 // existing task. Never RESET_TASK_IF_NEEDED, CLEAR_TOP, CLEAR_TASK or -S.
@@ -636,7 +648,12 @@ namespace GameMain
                 {
                     if (attempt > 0) await Task.Delay(400, cancellationToken).ConfigureAwait(false);
                     string afterRestore = await ReadActivitiesAsync(adb, serial, cancellationToken).ConfigureAwait(false);
-                    if (CheckRestoreState(afterRestore, capture, true, out originalInstance)) return Restored(serial, component, !originalInstance);
+                    if (CheckRestoreState(afterRestore, capture, true, out originalInstance))
+                    {
+                        string menuMessage = await DismissSystemMenuIfVisibleAsync(adb, serial, afterRestore,
+                            cancellationToken).ConfigureAwait(false);
+                        return Restored(serial, component, !originalInstance, menuMessage);
+                    }
                 }
                 throw new InvalidOperationException("已发送返回请求，但尚未确认原实验页面回到前台。请保持头显唤醒后重试返回。");
             }
@@ -658,14 +675,55 @@ namespace GameMain
             return snapshot.StandardOutput;
         }
 
-        private static QuestSystemEyeCalibrationResult Restored(string serial, string component, bool recreated)
+        private async Task<string> DismissSystemMenuIfVisibleAsync(string adb, string serial, string activitySnapshot,
+            CancellationToken cancellationToken)
         {
+            if (!HasVisibleSystemMenu(activitySnapshot)) return null;
+
+            string[] tapArguments = { "-s", serial, "shell", "input", "touchscreen", "-d",
+                SystemMenuDisplayId.ToString(System.Globalization.CultureInfo.InvariantCulture), "tap",
+                SystemMenuDismissX.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                SystemMenuDismissY.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+            AdbProcessResult tap = await run(adb, tapArguments, processTimeoutMilliseconds,
+                cancellationToken).ConfigureAwait(false);
+            RequireCommandSuccess(tap, "收起 Quest 系统菜单");
+
+            // Give vrshell one frame to release its focus placeholder, then verify
+            // the same Activity state used to decide whether the click was needed.
+            await Task.Delay(350, cancellationToken).ConfigureAwait(false);
+            string afterTap = await ReadActivitiesAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+            if (HasVisibleSystemMenu(afterTap))
+                throw new InvalidOperationException("已发送一次虚拟单击，但 Quest 系统菜单仍在前台；请保持头显唤醒后重试返回。");
+            return "已自动发送一次虚拟单击，收起 Quest 系统菜单。";
+        }
+
+        private static bool HasVisibleSystemMenu(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            try
+            {
+                string component = NormalizeComponent(SystemMenuActivity);
+                return ReadActivityRecords(text).Any(activity => activity.Component == component &&
+                    activity.IsResumedVisible);
+            }
+            catch (InvalidOperationException)
+            {
+                // An unparseable snapshot must never cause an unsolicited tap.
+                return false;
+            }
+        }
+
+        private static QuestSystemEyeCalibrationResult Restored(string serial, string component, bool recreated,
+            string menuMessage = null)
+        {
+            string message = recreated
+                ? "已确认所选实验应用在头显前台，但原 Activity 已重建，请检查实验状态。"
+                : "已确认校准前的实验应用回到头显前台。校准是否成功仍以头显提示为准。";
+            if (!string.IsNullOrEmpty(menuMessage)) message += " " + menuMessage;
             return new QuestSystemEyeCalibrationResult
             {
                 Success = true, Serial = serial, ReturnComponent = component,
-                Message = recreated
-                    ? "已确认所选实验应用在头显前台，但原 Activity 已重建，请检查实验状态。"
-                    : "已确认校准前的实验应用回到头显前台。校准是否成功仍以头显提示为准。"
+                Message = message
             };
         }
 

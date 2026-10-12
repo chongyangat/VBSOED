@@ -486,6 +486,18 @@ internal static class Program
         Check(restored.Success && restored.ReturnComponent == ExperimentComponent, "restore only succeeds after captured component is resumed and visible");
         success.Complete();
 
+        var menuDismissed = new FakeRunner();
+        var menuDismissedBackend = await StartedBackend(menuDismissed);
+        menuDismissed.Add(DumpArguments(), Ok(Snapshot(
+            Record(ExperimentComponent, "RESUMED", "true"),
+            Record(QuestSystemEyeCalibrationAdb.SystemMenuActivity, "RESUMED", "true", "menu", 2))));
+        menuDismissed.Add(SystemMenuDismissArguments(), Ok(""));
+        menuDismissed.Add(DumpArguments(), Ok(ExperimentForeground()));
+        var menuDismissedResult = await menuDismissedBackend.RestoreExperimentAsync("PRO123", ExperimentComponent);
+        Check(menuDismissedResult.Success && menuDismissedResult.Message.Contains("虚拟单击"),
+            "foreground Quest system menu is dismissed with one targeted virtual click before release");
+        menuDismissed.Complete();
+
         var transition = new FakeRunner();
         var transitionBackend = await StartedBackend(transition);
         transition.Add(DumpArguments(), Ok(HomeForeground()));
@@ -647,6 +659,9 @@ internal static class Program
         " content-desc=\"Done\" text=\"\" enabled=\"true\" clickable=\"true\" bounds=\"[285,393][485,443]\"/></node></hierarchy>";
     private static string[] RestoreArguments() => new[] { "-s", "PRO123", "shell", "am", "start", "-W",
         "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", ExperimentComponent, "-f", "0x10000000" };
+    private static string[] SystemMenuDismissArguments() => new[] { "-s", "PRO123", "shell", "input", "touchscreen", "-d",
+        "0", "tap", QuestSystemEyeCalibrationAdb.SystemMenuDismissX.ToString(),
+        QuestSystemEyeCalibrationAdb.SystemMenuDismissY.ToString() };
     private static string ExperimentForeground() => Snapshot(Record(ExperimentComponent, "RESUMED", "true"));
     private static string HomeForeground() => Snapshot(Record(ExperimentComponent, "STOPPED", "false"),
         Record("com.oculus.shellenv/.ShellEnvActivity", "RESUMED", "true", "shell", 2));
