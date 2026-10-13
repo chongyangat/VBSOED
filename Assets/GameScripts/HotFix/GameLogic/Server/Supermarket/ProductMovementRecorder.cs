@@ -168,6 +168,49 @@ namespace GameLogic
             }
         }
 
+        /// <summary>
+        /// Stable experimental condition attached to a layout snapshot.  This is
+        /// deliberately separate from the PRNG seed: a replay must identify the
+        /// authored condition (for example S2) even when the implementation that
+        /// produced it changes.  All fields are optional so captures made before
+        /// the fixed-layout protocol remain valid.
+        /// </summary>
+        public sealed class LayoutConditionMetadata
+        {
+            public readonly string Difficulty;
+            public readonly string LayoutId;
+            public readonly int LayoutVersion;
+            public readonly string LayoutHash;
+            public readonly string TaskSetId;
+            public readonly string TrialId;
+
+            public LayoutConditionMetadata(
+                string difficulty = "",
+                string layoutId = "",
+                int layoutVersion = 0,
+                string layoutHash = "",
+                string taskSetId = "",
+                string trialId = "")
+            {
+                Difficulty = difficulty ?? string.Empty;
+                LayoutId = layoutId ?? string.Empty;
+                LayoutVersion = layoutVersion;
+                LayoutHash = layoutHash ?? string.Empty;
+                TaskSetId = taskSetId ?? string.Empty;
+                TrialId = trialId ?? string.Empty;
+            }
+
+            public bool IsEmpty
+            {
+                get
+                {
+                    return string.IsNullOrEmpty(Difficulty) && string.IsNullOrEmpty(LayoutId)
+                        && LayoutVersion == 0 && string.IsNullOrEmpty(LayoutHash)
+                        && string.IsNullOrEmpty(TaskSetId) && string.IsNullOrEmpty(TrialId);
+                }
+            }
+        }
+
         #endregion
 
         #region Unity生命周期
@@ -360,6 +403,23 @@ namespace GameLogic
             int seed,
             IEnumerable<LayoutPlacement> placements)
         {
+            RecordLayoutApplied(eventType, sceneId, scenePath, layoutRevision, seed, placements, null);
+        }
+
+        /// <summary>
+        /// Records a layout and optional fixed-condition metadata.  The overload
+        /// keeps source compatibility with captures and callers from before the
+        /// S/M/H condition library existed.
+        /// </summary>
+        public void RecordLayoutApplied(
+            string eventType,
+            int sceneId,
+            string scenePath,
+            int layoutRevision,
+            int seed,
+            IEnumerable<LayoutPlacement> placements,
+            LayoutConditionMetadata condition)
+        {
             if (string.IsNullOrEmpty(eventType) || placements == null)
             {
                 return;
@@ -371,7 +431,8 @@ namespace GameLogic
                 scenePath,
                 layoutRevision,
                 seed,
-                placements.ToList());
+                placements.ToList(),
+                condition);
 
             _latestLayoutSnapshot = snapshot;
 
@@ -660,7 +721,8 @@ namespace GameLogic
                 metadata != null ? metadata.ScenePath : string.Empty,
                 metadata != null ? metadata.LayoutRevision : 0,
                 metadata != null ? metadata.Seed : 0,
-                placements);
+                placements,
+                metadata != null ? metadata.Condition : null);
         }
 
         private void WriteLayoutEvent(LayoutEventSnapshot snapshot, DateTimeOffset eventTime)
@@ -685,6 +747,15 @@ namespace GameLogic
                     AppendJsonString(json, "scenePath", snapshot.ScenePath);
                     AppendJsonNumber(json, "layoutRevision", snapshot.LayoutRevision);
                     AppendJsonNumber(json, "seed", snapshot.Seed);
+                    if (snapshot.Condition != null && !snapshot.Condition.IsEmpty)
+                    {
+                        AppendJsonString(json, "difficulty", snapshot.Condition.Difficulty);
+                        AppendJsonString(json, "layoutId", snapshot.Condition.LayoutId);
+                        AppendJsonNumber(json, "layoutVersion", snapshot.Condition.LayoutVersion);
+                        AppendJsonString(json, "layoutHash", snapshot.Condition.LayoutHash);
+                        AppendJsonString(json, "taskSetId", snapshot.Condition.TaskSetId);
+                        AppendJsonString(json, "trialId", snapshot.Condition.TrialId);
+                    }
                     AppendJsonNumber(json, "timePcMs", eventTime.ToUnixTimeMilliseconds());
                     AppendJsonString(json, "timestamp", eventTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture));
                     json.Append(",\"placements\":[");
@@ -841,6 +912,7 @@ namespace GameLogic
             public readonly string ScenePath;
             public readonly int LayoutRevision;
             public readonly int Seed;
+            public readonly LayoutConditionMetadata Condition;
             public readonly List<LayoutPlacement> Placements;
 
             public LayoutEventSnapshot(
@@ -849,13 +921,15 @@ namespace GameLogic
                 string scenePath,
                 int layoutRevision,
                 int seed,
-                List<LayoutPlacement> placements)
+                List<LayoutPlacement> placements,
+                LayoutConditionMetadata condition = null)
             {
                 EventType = eventType;
                 SceneId = sceneId;
                 ScenePath = scenePath;
                 LayoutRevision = layoutRevision;
                 Seed = seed;
+                Condition = condition;
                 Placements = placements;
             }
         }

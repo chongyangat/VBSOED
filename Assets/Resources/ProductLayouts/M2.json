@@ -1,0 +1,3516 @@
+{
+  "schemaVersion": 1,
+  "layoutVersion": 1,
+  "layoutId": "M2",
+  "difficulty": "M",
+  "layoutNumber": 2,
+  "sceneId": 10001,
+  "scenePath": "Assets/AssetRaw/Scenes/Supermarket/SupermarketForZBLib2.unity",
+  "taskSetId": 10102,
+  "baselineSignature": "e6b297d7010fbdfe9ddcdc07ef319de0b7310d8905df2e4ad32df6b00af4d702",
+  "layoutHash": "fc06116f994ec8c0114b6d2af6de60311c64022ed3618f31cf33cfde544f2f29",
+  "placements": [
+    {
+      "productId": 1,
+      "productName": "AdGai (1)",
+      "position": {
+        "x": -0.635062575340271,
+        "y": 0.8899999856948853,
+        "z": -1.7979960441589355
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.9582353234291077,
+        "z": 0.0
+      },
+      "sourceCell": "0-2",
+      "targetCell": "1-2",
+      "stackGroup": 0
+    },
+    {
+      "productId": 2,
+      "productName": "AdGai (2)",
+      "position": {
+        "x": -0.528038501739502,
+        "y": 0.8899999856948853,
+        "z": -1.9367010593414307
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-2",
+      "targetCell": "1-2",
+      "stackGroup": 1
+    },
+    {
+      "productId": 3,
+      "productName": "AdGai (3)",
+      "position": {
+        "x": -0.635039210319519,
+        "y": 0.8899999856948853,
+        "z": -1.9357789754867554
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-2",
+      "targetCell": "1-2",
+      "stackGroup": 2
+    },
+    {
+      "productId": 4,
+      "productName": "AdGai (4)",
+      "position": {
+        "x": -0.5280619263648987,
+        "y": 0.8899999856948853,
+        "z": -1.7989180088043213
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-2",
+      "targetCell": "1-2",
+      "stackGroup": 3
+    },
+    {
+      "productId": 5,
+      "productName": "Aoliao_nailao (1)",
+      "position": {
+        "x": 0.3432686924934387,
+        "y": 1.2690500020980835,
+        "z": -1.8415930271148682
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-3",
+      "targetCell": "2-3",
+      "stackGroup": 0
+    },
+    {
+      "productId": 6,
+      "productName": "Aoliao_nailao (2)",
+      "position": {
+        "x": 0.3432686924934387,
+        "y": 1.3159500360488892,
+        "z": -1.8415930271148682
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-3",
+      "targetCell": "2-3",
+      "stackGroup": 0
+    },
+    {
+      "productId": 7,
+      "productName": "Aoliao_nailao (3)",
+      "position": {
+        "x": 0.3432343900203705,
+        "y": 1.2690500020980835,
+        "z": -1.7943929433822632
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-3",
+      "targetCell": "2-3",
+      "stackGroup": 1
+    },
+    {
+      "productId": 8,
+      "productName": "Aoliao_nailao (3)",
+      "position": {
+        "x": 0.3432343900203705,
+        "y": 1.3159500360488892,
+        "z": -1.7943929433822632
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-3",
+      "targetCell": "2-3",
+      "stackGroup": 1
+    },
+    {
+      "productId": 9,
+      "productName": "Aoliao_shengri (1)",
+      "position": {
+        "x": 0.11697100102901459,
+        "y": 1.2688999772071838,
+        "z": -1.844957947731018
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-3",
+      "targetCell": "2-3",
+      "stackGroup": 2
+    },
+    {
+      "productId": 10,
+      "productName": "Aoliao_shengri (2)",
+      "position": {
+        "x": 0.11697100102901459,
+        "y": 1.3166000247001648,
+        "z": -1.844957947731018
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-3",
+      "targetCell": "2-3",
+      "stackGroup": 2
+    },
+    {
+      "productId": 11,
+      "productName": "Aoliao_shengri (3)",
+      "position": {
+        "x": 0.11693470180034637,
+        "y": 1.2688999772071838,
+        "z": -1.7951580286026
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-3",
+      "targetCell": "2-3",
+      "stackGroup": 3
+    },
+    {
+      "productId": 12,
+      "productName": "Aoliao_shengri (3)",
+      "position": {
+        "x": 0.11693470180034637,
+        "y": 1.3166000247001648,
+        "z": -1.7951580286026
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-3",
+      "targetCell": "2-3",
+      "stackGroup": 3
+    },
+    {
+      "productId": 13,
+      "productName": "Aoliao_yuanwei (1)",
+      "position": {
+        "x": 0.5659689903259277,
+        "y": 1.2685499787330627,
+        "z": -1.8421310186386108
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-3",
+      "targetCell": "2-3",
+      "stackGroup": 4
+    },
+    {
+      "productId": 14,
+      "productName": "Aoliao_yuanwei (2)",
+      "position": {
+        "x": 0.5659338235855103,
+        "y": 1.3149500489234924,
+        "z": -1.7938309907913208
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-3",
+      "targetCell": "2-3",
+      "stackGroup": 5
+    },
+    {
+      "productId": 15,
+      "productName": "Aoliao_yuanwei (3)",
+      "position": {
+        "x": 0.5659338235855103,
+        "y": 1.2685499787330627,
+        "z": -1.7938309907913208
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-3",
+      "targetCell": "2-3",
+      "stackGroup": 5
+    },
+    {
+      "productId": 16,
+      "productName": "Aoliao_yuanwei (3)",
+      "position": {
+        "x": 0.5659689903259277,
+        "y": 1.3149500489234924,
+        "z": -1.8421310186386108
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-3",
+      "targetCell": "2-3",
+      "stackGroup": 4
+    },
+    {
+      "productId": 17,
+      "productName": "BaiChun_caomei (1)",
+      "position": {
+        "x": 1.020928978919983,
+        "y": 1.2666000127792358,
+        "z": -1.786010980606079
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "3-3",
+      "targetCell": "3-3",
+      "stackGroup": 0
+    },
+    {
+      "productId": 18,
+      "productName": "BaiChun_caomei (1)",
+      "position": {
+        "x": 1.0210130214691162,
+        "y": 1.2666000127792358,
+        "z": -1.9020119905471802
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "3-3",
+      "targetCell": "3-3",
+      "stackGroup": 1
+    },
+    {
+      "productId": 19,
+      "productName": "BaiChun_hongjiu (1)",
+      "position": {
+        "x": 1.1549290418624878,
+        "y": 1.2680000066757202,
+        "z": -1.7859139442443848
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "3-3",
+      "targetCell": "3-3",
+      "stackGroup": 2
+    },
+    {
+      "productId": 20,
+      "productName": "BaiChun_hongjiu (1)",
+      "position": {
+        "x": 1.1550140380859375,
+        "y": 1.2680000066757202,
+        "z": -1.9019140005111694
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "3-3",
+      "targetCell": "3-3",
+      "stackGroup": 3
+    },
+    {
+      "productId": 21,
+      "productName": "BaiChun_qiaokeli (1)",
+      "position": {
+        "x": 1.2929290533065796,
+        "y": 1.2680000066757202,
+        "z": -1.7858129739761353
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "3-3",
+      "targetCell": "3-3",
+      "stackGroup": 4
+    },
+    {
+      "productId": 22,
+      "productName": "BaiChun_qiaokeli (1)",
+      "position": {
+        "x": 1.2930129766464233,
+        "y": 1.2680000066757202,
+        "z": -1.9018139839172363
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "3-3",
+      "targetCell": "3-3",
+      "stackGroup": 5
+    },
+    {
+      "productId": 23,
+      "productName": "BaiChun_tilamisu (1)",
+      "position": {
+        "x": 0.7619268894195557,
+        "y": 1.2689000368118286,
+        "z": -1.7832000255584717
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "3-3",
+      "targetCell": "3-3",
+      "stackGroup": 6
+    },
+    {
+      "productId": 24,
+      "productName": "BaiChun_tilamisu (1)",
+      "position": {
+        "x": 0.7620112895965576,
+        "y": 1.2689000368118286,
+        "z": -1.8991999626159668
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "3-3",
+      "targetCell": "3-3",
+      "stackGroup": 7
+    },
+    {
+      "productId": 25,
+      "productName": "BaiChun_zhenren (1)",
+      "position": {
+        "x": 0.8902277946472168,
+        "y": 1.2675000429153442,
+        "z": -1.7849069833755493
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "3-3",
+      "targetCell": "3-3",
+      "stackGroup": 8
+    },
+    {
+      "productId": 26,
+      "productName": "BaiChun_zhenren (1)",
+      "position": {
+        "x": 0.8903123736381531,
+        "y": 1.2675000429153442,
+        "z": -1.900907039642334
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "3-3",
+      "targetCell": "3-3",
+      "stackGroup": 9
+    },
+    {
+      "productId": 27,
+      "productName": "Baishi (1)",
+      "position": {
+        "x": -1.1279029846191406,
+        "y": 1.6109999418258667,
+        "z": -1.767300009727478
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-4",
+      "targetCell": "0-4",
+      "stackGroup": 0
+    },
+    {
+      "productId": 28,
+      "productName": "Baishi (2)",
+      "position": {
+        "x": -1.1275219917297363,
+        "y": 1.6109999418258667,
+        "z": -1.8613840341567993
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-4",
+      "targetCell": "0-4",
+      "stackGroup": 1
+    },
+    {
+      "productId": 29,
+      "productName": "Baishi (3)",
+      "position": {
+        "x": -1.021828055381775,
+        "y": 1.6109999418258667,
+        "z": -1.767380952835083
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-4",
+      "targetCell": "0-4",
+      "stackGroup": 2
+    },
+    {
+      "productId": 30,
+      "productName": "Baishi (3)",
+      "position": {
+        "x": -1.021446943283081,
+        "y": 1.6109999418258667,
+        "z": -1.8614649772644043
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-4",
+      "targetCell": "0-4",
+      "stackGroup": 3
+    },
+    {
+      "productId": 31,
+      "productName": "Baixiang_laniurou (1)",
+      "position": {
+        "x": 0.5959352254867554,
+        "y": 0.15970000624656677,
+        "z": -1.7958085536956787
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 89.958251953125,
+        "z": 0.0
+      },
+      "sourceCell": "3-0",
+      "targetCell": "2-0",
+      "stackGroup": 0
+    },
+    {
+      "productId": 32,
+      "productName": "Baixiang_laniurou (1)",
+      "position": {
+        "x": 0.5959352254867554,
+        "y": 0.26429998874664307,
+        "z": -1.7958095073699951
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 89.958251953125,
+        "z": 0.0
+      },
+      "sourceCell": "3-0",
+      "targetCell": "2-0",
+      "stackGroup": 0
+    },
+    {
+      "productId": 33,
+      "productName": "Baixiang_laomuji (1)",
+      "position": {
+        "x": 0.0769229531288147,
+        "y": 0.15970000624656677,
+        "z": -1.7791869640350342
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 89.958251953125,
+        "z": 0.0
+      },
+      "sourceCell": "3-0",
+      "targetCell": "2-0",
+      "stackGroup": 1
+    },
+    {
+      "productId": 34,
+      "productName": "Baixiang_laomuji (1)",
+      "position": {
+        "x": 0.0769229531288147,
+        "y": 0.26429998874664307,
+        "z": -1.7791869640350342
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 89.958251953125,
+        "z": 0.0
+      },
+      "sourceCell": "3-0",
+      "targetCell": "2-0",
+      "stackGroup": 1
+    },
+    {
+      "productId": 35,
+      "productName": "Baixiang_yangrou (1)",
+      "position": {
+        "x": 0.2519274055957794,
+        "y": 0.15970000624656677,
+        "z": -1.7850595712661743
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 89.958251953125,
+        "z": 0.0
+      },
+      "sourceCell": "3-0",
+      "targetCell": "2-0",
+      "stackGroup": 2
+    },
+    {
+      "productId": 36,
+      "productName": "Baixiang_yangrou (1)",
+      "position": {
+        "x": 0.2519274055957794,
+        "y": 0.26429998874664307,
+        "z": -1.7850605249404907
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 89.958251953125,
+        "z": 0.0
+      },
+      "sourceCell": "3-0",
+      "targetCell": "2-0",
+      "stackGroup": 2
+    },
+    {
+      "productId": 37,
+      "productName": "Baixiang_zhugu (1)",
+      "position": {
+        "x": 0.43293140828609467,
+        "y": 0.15970000624656677,
+        "z": -1.7909274697303772
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 89.958251953125,
+        "z": 0.0
+      },
+      "sourceCell": "3-0",
+      "targetCell": "2-0",
+      "stackGroup": 3
+    },
+    {
+      "productId": 38,
+      "productName": "Baixiang_zhugu (1)",
+      "position": {
+        "x": 0.43293140828609467,
+        "y": 0.26429998874664307,
+        "z": -1.7909285426139832
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 89.958251953125,
+        "z": 0.0
+      },
+      "sourceCell": "3-0",
+      "targetCell": "2-0",
+      "stackGroup": 3
+    },
+    {
+      "productId": 39,
+      "productName": "BingHongCha (1)",
+      "position": {
+        "x": -1.1283040046691895,
+        "y": 0.5054895281791687,
+        "z": -1.7902430295944214
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 0
+    },
+    {
+      "productId": 40,
+      "productName": "BingHongCha (2)",
+      "position": {
+        "x": -1.204813003540039,
+        "y": 0.5054895281791687,
+        "z": -1.9877530336380005
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 1
+    },
+    {
+      "productId": 41,
+      "productName": "BingHongCha (3)",
+      "position": {
+        "x": -1.3580689430236816,
+        "y": 0.5054895281791687,
+        "z": -1.7902050018310547
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 2
+    },
+    {
+      "productId": 42,
+      "productName": "BingHongCha (4)",
+      "position": {
+        "x": -1.3579939603805542,
+        "y": 0.5054895281791687,
+        "z": -1.8932050466537476
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 3
+    },
+    {
+      "productId": 43,
+      "productName": "BingHongCha (5)",
+      "position": {
+        "x": -1.2817840576171875,
+        "y": 0.5054895281791687,
+        "z": -1.8933550119400024
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 4
+    },
+    {
+      "productId": 44,
+      "productName": "BingHongCha (5)",
+      "position": {
+        "x": -1.2816029787063599,
+        "y": 0.5054895281791687,
+        "z": -1.9880139827728271
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 5
+    },
+    {
+      "productId": 45,
+      "productName": "BingTangXueLi (1)",
+      "position": {
+        "x": -1.281859040260315,
+        "y": 0.5054895281791687,
+        "z": -1.7903549671173096
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 6
+    },
+    {
+      "productId": 46,
+      "productName": "BingTangXueLi (2)",
+      "position": {
+        "x": -1.3578130006790161,
+        "y": 0.5054895281791687,
+        "z": -1.9878640174865723
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 7
+    },
+    {
+      "productId": 47,
+      "productName": "BingTangXueLi (3)",
+      "position": {
+        "x": -0.8810735940933228,
+        "y": 0.5054895281791687,
+        "z": -1.7838579416275024
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 8
+    },
+    {
+      "productId": 48,
+      "productName": "BingTangXueLi (4)",
+      "position": {
+        "x": -0.8809986114501953,
+        "y": 0.5054895281791687,
+        "z": -1.8868579864501953
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 9
+    },
+    {
+      "productId": 49,
+      "productName": "BingTangXueLi (5)",
+      "position": {
+        "x": -0.8021100759506226,
+        "y": 0.5054895281791687,
+        "z": -1.8871409893035889
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 10
+    },
+    {
+      "productId": 50,
+      "productName": "BingTangXueLi (5)",
+      "position": {
+        "x": -0.8019294142723083,
+        "y": 0.5054895281791687,
+        "z": -1.9817999601364136
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 11
+    },
+    {
+      "productId": 51,
+      "productName": "DaJiao (1)",
+      "position": {
+        "x": -1.3571360111236572,
+        "y": 0.16300000250339508,
+        "z": -1.6992039680480957
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-0",
+      "targetCell": "0-0",
+      "stackGroup": 0
+    },
+    {
+      "productId": 52,
+      "productName": "DaJiao (2)",
+      "position": {
+        "x": -1.357591986656189,
+        "y": 0.16300000250339508,
+        "z": -1.9023619890213013
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-0",
+      "targetCell": "0-0",
+      "stackGroup": 1
+    },
+    {
+      "productId": 53,
+      "productName": "DaJiao (3)",
+      "position": {
+        "x": -1.2531360387802124,
+        "y": 0.16300000250339508,
+        "z": -1.6991289854049683
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-0",
+      "targetCell": "0-0",
+      "stackGroup": 2
+    },
+    {
+      "productId": 54,
+      "productName": "DaJiao (3)",
+      "position": {
+        "x": -1.2535920143127441,
+        "y": 0.16300000250339508,
+        "z": -1.9022860527038574
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-0",
+      "targetCell": "0-0",
+      "stackGroup": 3
+    },
+    {
+      "productId": 55,
+      "productName": "DaJiao_Hong (1)",
+      "position": {
+        "x": -0.9151245951652527,
+        "y": 0.16187569499015808,
+        "z": -1.7138819694519043
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 355.5692138671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-0",
+      "targetCell": "0-0",
+      "stackGroup": 4
+    },
+    {
+      "productId": 56,
+      "productName": "DaJiao_Hong (2)",
+      "position": {
+        "x": -0.9155809879302979,
+        "y": 0.16187569499015808,
+        "z": -1.9170399904251099
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 355.5692138671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-0",
+      "targetCell": "0-0",
+      "stackGroup": 5
+    },
+    {
+      "productId": 57,
+      "productName": "DaJiao_Hong (3)",
+      "position": {
+        "x": -0.8061246275901794,
+        "y": 0.16187569499015808,
+        "z": -1.7138030529022217
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 355.5692138671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-0",
+      "targetCell": "0-0",
+      "stackGroup": 6
+    },
+    {
+      "productId": 58,
+      "productName": "DaJiao_Hong (3)",
+      "position": {
+        "x": -0.8065810203552246,
+        "y": 0.16187569499015808,
+        "z": -1.9169609546661377
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 355.5692138671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-0",
+      "targetCell": "0-0",
+      "stackGroup": 7
+    },
+    {
+      "productId": 59,
+      "productName": "DaJiao_lv (1)",
+      "position": {
+        "x": -1.142825961112976,
+        "y": 0.16187569499015808,
+        "z": -1.710226058959961
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 357.7023010253906,
+        "z": 0.0
+      },
+      "sourceCell": "1-0",
+      "targetCell": "0-0",
+      "stackGroup": 8
+    },
+    {
+      "productId": 60,
+      "productName": "DaJiao_lv (2)",
+      "position": {
+        "x": -1.1432820558547974,
+        "y": 0.16187569499015808,
+        "z": -1.913383960723877
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 357.7023010253906,
+        "z": 0.0
+      },
+      "sourceCell": "1-0",
+      "targetCell": "0-0",
+      "stackGroup": 9
+    },
+    {
+      "productId": 61,
+      "productName": "DaJiao_lv (3)",
+      "position": {
+        "x": -1.0211269855499268,
+        "y": 0.16187569499015808,
+        "z": -1.7099599838256836
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 357.7023010253906,
+        "z": 0.0
+      },
+      "sourceCell": "1-0",
+      "targetCell": "0-0",
+      "stackGroup": 10
+    },
+    {
+      "productId": 62,
+      "productName": "DaJiao_lv (3)",
+      "position": {
+        "x": -1.0215840339660645,
+        "y": 0.16187569499015808,
+        "z": -1.9131180047988892
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 357.7023010253906,
+        "z": 0.0
+      },
+      "sourceCell": "1-0",
+      "targetCell": "0-0",
+      "stackGroup": 11
+    },
+    {
+      "productId": 63,
+      "productName": "DongFangBaicha (1)",
+      "position": {
+        "x": -0.40708011388778687,
+        "y": 1.2660000324249268,
+        "z": -1.7738300561904907
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 1.004269003868103,
+        "z": 0.0
+      },
+      "sourceCell": "0-3",
+      "targetCell": "1-3",
+      "stackGroup": 0
+    },
+    {
+      "productId": 64,
+      "productName": "DongFangBaicha (2)",
+      "position": {
+        "x": -0.3040963113307953,
+        "y": 1.2660000324249268,
+        "z": -1.8576760292053223
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 1.004269003868103,
+        "z": 0.0
+      },
+      "sourceCell": "0-3",
+      "targetCell": "1-3",
+      "stackGroup": 1
+    },
+    {
+      "productId": 65,
+      "productName": "DongFangBaicha (3)",
+      "position": {
+        "x": -0.3040800988674164,
+        "y": 1.2660000324249268,
+        "z": -1.7737549543380737
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 1.004269003868103,
+        "z": 0.0
+      },
+      "sourceCell": "0-3",
+      "targetCell": "1-3",
+      "stackGroup": 2
+    },
+    {
+      "productId": 66,
+      "productName": "DongFangBaicha (3)",
+      "position": {
+        "x": -0.4070962965488434,
+        "y": 1.2660000324249268,
+        "z": -1.8577510118484497
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 1.004269003868103,
+        "z": 0.0
+      },
+      "sourceCell": "0-3",
+      "targetCell": "1-3",
+      "stackGroup": 3
+    },
+    {
+      "productId": 67,
+      "productName": "DongFangPuer (1)",
+      "position": {
+        "x": -0.6390786170959473,
+        "y": 1.2619999647140503,
+        "z": -1.7759989500045776
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.00024930189829319715,
+        "z": 0.0
+      },
+      "sourceCell": "0-3",
+      "targetCell": "1-3",
+      "stackGroup": 4
+    },
+    {
+      "productId": 68,
+      "productName": "DongFangPuer (2)",
+      "position": {
+        "x": -0.6390948295593262,
+        "y": 1.2619999647140503,
+        "z": -1.8599200248718262
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.00024930189829319715,
+        "z": 0.0
+      },
+      "sourceCell": "0-3",
+      "targetCell": "1-3",
+      "stackGroup": 5
+    },
+    {
+      "productId": 69,
+      "productName": "DongFangPuer (3)",
+      "position": {
+        "x": -0.515078604221344,
+        "y": 1.2619999647140503,
+        "z": -1.7759089469909668
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.00024930189829319715,
+        "z": 0.0
+      },
+      "sourceCell": "0-3",
+      "targetCell": "1-3",
+      "stackGroup": 6
+    },
+    {
+      "productId": 70,
+      "productName": "DongFangPuer (3)",
+      "position": {
+        "x": -0.5150948166847229,
+        "y": 1.2619999647140503,
+        "z": -1.8598289489746094
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.00024930189829319715,
+        "z": 0.0
+      },
+      "sourceCell": "0-3",
+      "targetCell": "1-3",
+      "stackGroup": 7
+    },
+    {
+      "productId": 71,
+      "productName": "DongFangWulong (1)",
+      "position": {
+        "x": -0.20607499778270721,
+        "y": 1.2660000324249268,
+        "z": -1.780683994293213
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.00024930189829319715,
+        "z": 0.0
+      },
+      "sourceCell": "0-3",
+      "targetCell": "1-3",
+      "stackGroup": 8
+    },
+    {
+      "productId": 72,
+      "productName": "DongFangWulong (2)",
+      "position": {
+        "x": -0.09609118103981018,
+        "y": 1.2660000324249268,
+        "z": -1.864524006843567
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.00024930189829319715,
+        "z": 0.0
+      },
+      "sourceCell": "0-3",
+      "targetCell": "1-3",
+      "stackGroup": 9
+    },
+    {
+      "productId": 73,
+      "productName": "DongFangWulong (3)",
+      "position": {
+        "x": -0.09607496857643127,
+        "y": 1.2660000324249268,
+        "z": -1.780603051185608
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.00024930189829319715,
+        "z": 0.0
+      },
+      "sourceCell": "0-3",
+      "targetCell": "1-3",
+      "stackGroup": 10
+    },
+    {
+      "productId": 74,
+      "productName": "DongFangWulong (3)",
+      "position": {
+        "x": -0.20609119534492493,
+        "y": 1.2660000324249268,
+        "z": -1.8646039962768555
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.00024930189829319715,
+        "z": 0.0
+      },
+      "sourceCell": "0-3",
+      "targetCell": "1-3",
+      "stackGroup": 11
+    },
+    {
+      "productId": 75,
+      "productName": "DongPeng (1)",
+      "position": {
+        "x": -0.20822839438915253,
+        "y": 0.5089998841285706,
+        "z": -1.79715096950531
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-1",
+      "targetCell": "1-1",
+      "stackGroup": 0
+    },
+    {
+      "productId": 76,
+      "productName": "DongPeng (2)",
+      "position": {
+        "x": -0.20812639594078064,
+        "y": 0.5089998841285706,
+        "z": -1.937150001525879
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-1",
+      "targetCell": "1-1",
+      "stackGroup": 1
+    },
+    {
+      "productId": 77,
+      "productName": "DongPeng (3)",
+      "position": {
+        "x": -0.10006339848041534,
+        "y": 0.5089998841285706,
+        "z": -1.7966059446334839
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-1",
+      "targetCell": "1-1",
+      "stackGroup": 2
+    },
+    {
+      "productId": 78,
+      "productName": "DongPeng (3)",
+      "position": {
+        "x": -0.0999613106250763,
+        "y": 0.5089998841285706,
+        "z": -1.9366060495376587
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-1",
+      "targetCell": "1-1",
+      "stackGroup": 3
+    },
+    {
+      "productId": 79,
+      "productName": "DouNai (1)",
+      "position": {
+        "x": -0.20605319738388062,
+        "y": 0.8849999904632568,
+        "z": -1.8106839656829834
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-2",
+      "targetCell": "1-2",
+      "stackGroup": 4
+    },
+    {
+      "productId": 80,
+      "productName": "DouNai (2)",
+      "position": {
+        "x": -0.2059665024280548,
+        "y": 0.8849999904632568,
+        "z": -1.929682970046997
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-2",
+      "targetCell": "1-2",
+      "stackGroup": 5
+    },
+    {
+      "productId": 81,
+      "productName": "DouNai (3)",
+      "position": {
+        "x": -0.09605302661657333,
+        "y": 0.8849999904632568,
+        "z": -1.8106030225753784
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-2",
+      "targetCell": "1-2",
+      "stackGroup": 6
+    },
+    {
+      "productId": 82,
+      "productName": "DouNai (3)",
+      "position": {
+        "x": -0.09596642851829529,
+        "y": 0.8849999904632568,
+        "z": -1.9296029806137085
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-2",
+      "targetCell": "1-2",
+      "stackGroup": 7
+    },
+    {
+      "productId": 83,
+      "productName": "FenDa (1)",
+      "position": {
+        "x": -0.9148687124252319,
+        "y": 1.6095999479293823,
+        "z": -1.7704980373382568
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-4",
+      "targetCell": "0-4",
+      "stackGroup": 4
+    },
+    {
+      "productId": 84,
+      "productName": "FenDa (2)",
+      "position": {
+        "x": -0.8089510202407837,
+        "y": 1.6095999479293823,
+        "z": -1.8786530494689941
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-4",
+      "targetCell": "0-4",
+      "stackGroup": 5
+    },
+    {
+      "productId": 85,
+      "productName": "FenDa (3)",
+      "position": {
+        "x": -0.8088316917419434,
+        "y": 1.6095999479293823,
+        "z": -1.7715779542922974
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-4",
+      "targetCell": "0-4",
+      "stackGroup": 6
+    },
+    {
+      "productId": 86,
+      "productName": "FenDa (3)",
+      "position": {
+        "x": -0.9149879813194275,
+        "y": 1.6095999479293823,
+        "z": -1.877573013305664
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-4",
+      "targetCell": "0-4",
+      "stackGroup": 7
+    },
+    {
+      "productId": 87,
+      "productName": "HaerBin (1)",
+      "position": {
+        "x": -0.44312378764152527,
+        "y": 0.16187560558319092,
+        "z": -1.7138559818267822
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 3.4722819328308105,
+        "z": 0.0
+      },
+      "sourceCell": "0-0",
+      "targetCell": "1-0",
+      "stackGroup": 0
+    },
+    {
+      "productId": 88,
+      "productName": "HaerBin (2)",
+      "position": {
+        "x": -0.3393535017967224,
+        "y": 0.16187560558319092,
+        "z": -1.9450340270996094
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 3.4722819328308105,
+        "z": 0.0
+      },
+      "sourceCell": "0-0",
+      "targetCell": "1-0",
+      "stackGroup": 1
+    },
+    {
+      "productId": 89,
+      "productName": "HaerBin (3)",
+      "position": {
+        "x": -0.33912378549575806,
+        "y": 0.16187560558319092,
+        "z": -1.7137809991836548
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 3.4722819328308105,
+        "z": 0.0
+      },
+      "sourceCell": "0-0",
+      "targetCell": "1-0",
+      "stackGroup": 2
+    },
+    {
+      "productId": 90,
+      "productName": "HaerBin (3)",
+      "position": {
+        "x": -0.4433535039424896,
+        "y": 0.16187560558319092,
+        "z": -1.9451090097427368
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 3.4722819328308105,
+        "z": 0.0
+      },
+      "sourceCell": "0-0",
+      "targetCell": "1-0",
+      "stackGroup": 3
+    },
+    {
+      "productId": 91,
+      "productName": "haoliyou_caomei (1)",
+      "position": {
+        "x": 0.10194189846515656,
+        "y": 0.8859999775886536,
+        "z": -1.8051689863204956
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 180.00030517578125,
+        "z": 0.0
+      },
+      "sourceCell": "3-2",
+      "targetCell": "2-2",
+      "stackGroup": 0
+    },
+    {
+      "productId": 92,
+      "productName": "haoliyou_caomei (1)",
+      "position": {
+        "x": 0.10204459726810455,
+        "y": 0.8859999775886536,
+        "z": -1.9461690187454224
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 180.00030517578125,
+        "z": 0.0
+      },
+      "sourceCell": "3-2",
+      "targetCell": "2-2",
+      "stackGroup": 1
+    },
+    {
+      "productId": 93,
+      "productName": "haoliyou_mocha (1)",
+      "position": {
+        "x": 0.3469376862049103,
+        "y": 0.8840000033378601,
+        "z": -1.79899001121521
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 180.00030517578125,
+        "z": 0.0
+      },
+      "sourceCell": "3-2",
+      "targetCell": "2-2",
+      "stackGroup": 2
+    },
+    {
+      "productId": 94,
+      "productName": "haoliyou_mocha (1)",
+      "position": {
+        "x": 0.3470405042171478,
+        "y": 0.8840000033378601,
+        "z": -1.9399900436401367
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 180.00030517578125,
+        "z": 0.0
+      },
+      "sourceCell": "3-2",
+      "targetCell": "2-2",
+      "stackGroup": 3
+    },
+    {
+      "productId": 95,
+      "productName": "haoliyou_yuanwei (1)",
+      "position": {
+        "x": 0.5579373836517334,
+        "y": 0.8870000243186951,
+        "z": -1.7988369464874268
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 180.00030517578125,
+        "z": 0.0
+      },
+      "sourceCell": "3-2",
+      "targetCell": "2-2",
+      "stackGroup": 4
+    },
+    {
+      "productId": 96,
+      "productName": "haoliyou_yuanwei (1)",
+      "position": {
+        "x": 0.5580400824546814,
+        "y": 0.8870000243186951,
+        "z": -1.9398369789123535
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 180.00030517578125,
+        "z": 0.0
+      },
+      "sourceCell": "3-2",
+      "targetCell": "2-2",
+      "stackGroup": 5
+    },
+    {
+      "productId": 97,
+      "productName": "HongNiu (1)",
+      "position": {
+        "x": -0.4248160123825073,
+        "y": 1.608299970626831,
+        "z": -1.777066946029663
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "0-4",
+      "targetCell": "1-4",
+      "stackGroup": 0
+    },
+    {
+      "productId": 98,
+      "productName": "HongNiu (2)",
+      "position": {
+        "x": -0.32831019163131714,
+        "y": 1.608299970626831,
+        "z": -1.874951958656311
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "0-4",
+      "targetCell": "1-4",
+      "stackGroup": 1
+    },
+    {
+      "productId": 99,
+      "productName": "HongNiu (3)",
+      "position": {
+        "x": -0.329077810049057,
+        "y": 1.608299970626831,
+        "z": -1.7767729759216309
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "0-4",
+      "targetCell": "1-4",
+      "stackGroup": 2
+    },
+    {
+      "productId": 100,
+      "productName": "HongNiu (3)",
+      "position": {
+        "x": -0.42439308762550354,
+        "y": 1.608299970626831,
+        "z": -1.8752559423446655
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "0-4",
+      "targetCell": "1-4",
+      "stackGroup": 3
+    },
+    {
+      "productId": 101,
+      "productName": "Kele (1)",
+      "position": {
+        "x": -1.3453199863433838,
+        "y": 1.6096999645233154,
+        "z": -1.7739410400390625
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-4",
+      "targetCell": "0-4",
+      "stackGroup": 8
+    },
+    {
+      "productId": 102,
+      "productName": "Kele (2)",
+      "position": {
+        "x": -1.3454389572143555,
+        "y": 1.6096999645233154,
+        "z": -1.8810149431228638
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-4",
+      "targetCell": "0-4",
+      "stackGroup": 9
+    },
+    {
+      "productId": 103,
+      "productName": "Kele (3)",
+      "position": {
+        "x": -1.2312500476837158,
+        "y": 1.6096999645233154,
+        "z": -1.7743289470672607
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-4",
+      "targetCell": "0-4",
+      "stackGroup": 10
+    },
+    {
+      "productId": 104,
+      "productName": "Kele (3)",
+      "position": {
+        "x": -1.231369972229004,
+        "y": 1.6096999645233154,
+        "z": -1.8814040422439575
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "1-4",
+      "targetCell": "0-4",
+      "stackGroup": 11
+    },
+    {
+      "productId": 105,
+      "productName": "KeleP1 (1)",
+      "position": {
+        "x": -1.1150790452957153,
+        "y": 1.2710000276565552,
+        "z": -1.776028037071228
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 92.20426940917969,
+        "z": 0.0
+      },
+      "sourceCell": "1-3",
+      "targetCell": "0-3",
+      "stackGroup": 0
+    },
+    {
+      "productId": 106,
+      "productName": "KeleP1 (2)",
+      "position": {
+        "x": -1.012992024421692,
+        "y": 1.2710000276565552,
+        "z": -1.8959540128707886
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 92.20426940917969,
+        "z": 0.0
+      },
+      "sourceCell": "1-3",
+      "targetCell": "0-3",
+      "stackGroup": 1
+    },
+    {
+      "productId": 107,
+      "productName": "KeleP1 (3)",
+      "position": {
+        "x": -1.013079047203064,
+        "y": 1.2710000276565552,
+        "z": -1.775954008102417
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 92.20426940917969,
+        "z": 0.0
+      },
+      "sourceCell": "1-3",
+      "targetCell": "0-3",
+      "stackGroup": 2
+    },
+    {
+      "productId": 108,
+      "productName": "KeleP1 (3)",
+      "position": {
+        "x": -1.1149920225143433,
+        "y": 1.2710000276565552,
+        "z": -1.8960280418395996
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 92.20426940917969,
+        "z": 0.0
+      },
+      "sourceCell": "1-3",
+      "targetCell": "0-3",
+      "stackGroup": 3
+    },
+    {
+      "productId": 109,
+      "productName": "KeleP2 (1)",
+      "position": {
+        "x": -0.9120801091194153,
+        "y": 1.2710000276565552,
+        "z": -1.774880051612854
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 92.20426940917969,
+        "z": 0.0
+      },
+      "sourceCell": "1-3",
+      "targetCell": "0-3",
+      "stackGroup": 4
+    },
+    {
+      "productId": 110,
+      "productName": "KeleP2 (2)",
+      "position": {
+        "x": -0.9119927287101746,
+        "y": 1.2710000276565552,
+        "z": -1.8948800563812256
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 92.20426940917969,
+        "z": 0.0
+      },
+      "sourceCell": "1-3",
+      "targetCell": "0-3",
+      "stackGroup": 5
+    },
+    {
+      "productId": 111,
+      "productName": "KeleP2 (3)",
+      "position": {
+        "x": -0.8116897940635681,
+        "y": 1.2710000276565552,
+        "z": -1.7750040292739868
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 92.20426940917969,
+        "z": 0.0
+      },
+      "sourceCell": "1-3",
+      "targetCell": "0-3",
+      "stackGroup": 6
+    },
+    {
+      "productId": 112,
+      "productName": "KeleP2 (3)",
+      "position": {
+        "x": -0.8116024136543274,
+        "y": 1.2710000276565552,
+        "z": -1.8950040340423584
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 92.20426940917969,
+        "z": 0.0
+      },
+      "sourceCell": "1-3",
+      "targetCell": "0-3",
+      "stackGroup": 7
+    },
+    {
+      "productId": 113,
+      "productName": "KeleP4 (1)",
+      "position": {
+        "x": -1.3250830173492432,
+        "y": 1.2710000276565552,
+        "z": -1.7711809873580933
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 92.20426940917969,
+        "z": 0.0
+      },
+      "sourceCell": "1-3",
+      "targetCell": "0-3",
+      "stackGroup": 8
+    },
+    {
+      "productId": 114,
+      "productName": "KeleP4 (2)",
+      "position": {
+        "x": -1.324995994567871,
+        "y": 1.2710000276565552,
+        "z": -1.8911809921264648
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 92.20426940917969,
+        "z": 0.0
+      },
+      "sourceCell": "1-3",
+      "targetCell": "0-3",
+      "stackGroup": 9
+    },
+    {
+      "productId": 115,
+      "productName": "KeleP4 (3)",
+      "position": {
+        "x": -1.2180830240249634,
+        "y": 1.2710000276565552,
+        "z": -1.771103024482727
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 92.20426940917969,
+        "z": 0.0
+      },
+      "sourceCell": "1-3",
+      "targetCell": "0-3",
+      "stackGroup": 10
+    },
+    {
+      "productId": 116,
+      "productName": "KeleP4 (3)",
+      "position": {
+        "x": -1.2179960012435913,
+        "y": 1.2710000276565552,
+        "z": -1.8911030292510986
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 92.20426940917969,
+        "z": 0.0
+      },
+      "sourceCell": "1-3",
+      "targetCell": "0-3",
+      "stackGroup": 11
+    },
+    {
+      "productId": 117,
+      "productName": "LeShi_heijiao (1)",
+      "position": {
+        "x": 0.22955849766731262,
+        "y": 1.6087000370025635,
+        "z": -1.78233003616333
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 298.02081298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-4",
+      "targetCell": "2-4",
+      "stackGroup": 0
+    },
+    {
+      "productId": 118,
+      "productName": "LeShi_heijiao (1)",
+      "position": {
+        "x": 0.22913140058517456,
+        "y": 1.6087000370025635,
+        "z": -1.8973979949951172
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 298.02081298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-4",
+      "targetCell": "2-4",
+      "stackGroup": 1
+    },
+    {
+      "productId": 119,
+      "productName": "LeShi_huanggua (1)",
+      "position": {
+        "x": 0.4829098880290985,
+        "y": 1.607200026512146,
+        "z": -1.7780729532241821
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 298.02081298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-4",
+      "targetCell": "2-4",
+      "stackGroup": 2
+    },
+    {
+      "productId": 120,
+      "productName": "LeShi_huanggua (1)",
+      "position": {
+        "x": 0.48248279094696045,
+        "y": 1.607200026512146,
+        "z": -1.8931419849395752
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 298.02081298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-4",
+      "targetCell": "2-4",
+      "stackGroup": 3
+    },
+    {
+      "productId": 121,
+      "productName": "LeShi_kaorou (1)",
+      "position": {
+        "x": 0.36399808526039124,
+        "y": 1.61080002784729,
+        "z": -1.7734949588775635
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 298.02081298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-4",
+      "targetCell": "2-4",
+      "stackGroup": 4
+    },
+    {
+      "productId": 122,
+      "productName": "LeShi_kaorou (1)",
+      "position": {
+        "x": 0.363570898771286,
+        "y": 1.61080002784729,
+        "z": -1.8885639905929565
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 298.02081298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-4",
+      "targetCell": "2-4",
+      "stackGroup": 5
+    },
+    {
+      "productId": 123,
+      "productName": "LeShi_qingning (1)",
+      "position": {
+        "x": 0.0877022072672844,
+        "y": 1.6069999933242798,
+        "z": -1.775866985321045
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 298.02081298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-4",
+      "targetCell": "2-4",
+      "stackGroup": 6
+    },
+    {
+      "productId": 124,
+      "productName": "LeShi_qingning (1)",
+      "position": {
+        "x": 0.08727496862411499,
+        "y": 1.6069999933242798,
+        "z": -1.890936017036438
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 298.02081298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-4",
+      "targetCell": "2-4",
+      "stackGroup": 7
+    },
+    {
+      "productId": 125,
+      "productName": "LeShi_tudou (1)",
+      "position": {
+        "x": 0.5969898104667664,
+        "y": 1.6093000173568726,
+        "z": -1.7737129926681519
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 298.02081298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-4",
+      "targetCell": "2-4",
+      "stackGroup": 8
+    },
+    {
+      "productId": 126,
+      "productName": "LeShi_tudou (1)",
+      "position": {
+        "x": 0.5967062711715698,
+        "y": 1.6093000173568726,
+        "z": -1.8895339965820312
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 298.02081298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-4",
+      "targetCell": "2-4",
+      "stackGroup": 9
+    },
+    {
+      "productId": 127,
+      "productName": "LeShiD_huanggua",
+      "position": {
+        "x": 0.8151814937591553,
+        "y": 1.6119999885559082,
+        "z": -1.801406979560852
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 2.028778076171875,
+        "z": 0.0
+      },
+      "sourceCell": "3-4",
+      "targetCell": "3-4",
+      "stackGroup": 0
+    },
+    {
+      "productId": 128,
+      "productName": "LeShiD_huanggua (1)",
+      "position": {
+        "x": 0.8124480247497559,
+        "y": 1.6109000444412231,
+        "z": -1.9243930578231812
+      },
+      "rotation": {
+        "x": 326.0530090332031,
+        "y": 2.4357759952545166,
+        "z": 358.6390075683594
+      },
+      "sourceCell": "3-4",
+      "targetCell": "3-4",
+      "stackGroup": 1
+    },
+    {
+      "productId": 129,
+      "productName": "LeShiD_qingning",
+      "position": {
+        "x": 1.0135740041732788,
+        "y": 1.6109999418258667,
+        "z": -1.7950340509414673
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 1.7277649641036987,
+        "z": 0.0
+      },
+      "sourceCell": "3-4",
+      "targetCell": "3-4",
+      "stackGroup": 2
+    },
+    {
+      "productId": 130,
+      "productName": "LeShiD_qingning (1)",
+      "position": {
+        "x": 1.009840965270996,
+        "y": 1.6131999492645264,
+        "z": -1.9179819822311401
+      },
+      "rotation": {
+        "x": 328.67498779296875,
+        "y": 2.020780086517334,
+        "z": -1.998927018576069e-06
+      },
+      "sourceCell": "3-4",
+      "targetCell": "3-4",
+      "stackGroup": 3
+    },
+    {
+      "productId": 131,
+      "productName": "LeShiD_yuanwei (1)",
+      "position": {
+        "x": 1.2424039840698242,
+        "y": 1.6160000562667847,
+        "z": -1.8038439750671387
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 2.043755054473877,
+        "z": 0.0
+      },
+      "sourceCell": "3-4",
+      "targetCell": "3-4",
+      "stackGroup": 4
+    },
+    {
+      "productId": 132,
+      "productName": "LeShiD_yuanwei (1)",
+      "position": {
+        "x": 1.2206079959869385,
+        "y": 1.6130000352859497,
+        "z": -1.9280979633331299
+      },
+      "rotation": {
+        "x": 339.8169860839844,
+        "y": 2.1527700424194336,
+        "z": 359.2569885253906
+      },
+      "sourceCell": "3-4",
+      "targetCell": "3-4",
+      "stackGroup": 5
+    },
+    {
+      "productId": 133,
+      "productName": "Liziyuan (1)",
+      "position": {
+        "x": -0.41405820846557617,
+        "y": 0.8862000107765198,
+        "z": -1.8038350343704224
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 55.81452941894531,
+        "z": 0.0
+      },
+      "sourceCell": "0-2",
+      "targetCell": "1-2",
+      "stackGroup": 8
+    },
+    {
+      "productId": 134,
+      "productName": "Liziyuan (2)",
+      "position": {
+        "x": -0.41397151350975037,
+        "y": 0.8862000107765198,
+        "z": -1.9228349924087524
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 55.81452941894531,
+        "z": 0.0
+      },
+      "sourceCell": "0-2",
+      "targetCell": "1-2",
+      "stackGroup": 9
+    },
+    {
+      "productId": 135,
+      "productName": "Liziyuan (3)",
+      "position": {
+        "x": -0.3150582015514374,
+        "y": 0.8862000107765198,
+        "z": -1.8037630319595337
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 55.81452941894531,
+        "z": 0.0
+      },
+      "sourceCell": "0-2",
+      "targetCell": "1-2",
+      "stackGroup": 10
+    },
+    {
+      "productId": 136,
+      "productName": "Liziyuan (3)",
+      "position": {
+        "x": -0.3149715065956116,
+        "y": 0.8862000107765198,
+        "z": -1.9227629899978638
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 55.81452941894531,
+        "z": 0.0
+      },
+      "sourceCell": "0-2",
+      "targetCell": "1-2",
+      "stackGroup": 11
+    },
+    {
+      "productId": 137,
+      "productName": "MeiZhiYuan (1)",
+      "position": {
+        "x": -0.6510772109031677,
+        "y": 0.5109999775886536,
+        "z": -1.778007984161377
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 150.95030212402344,
+        "z": 0.0
+      },
+      "sourceCell": "1-1",
+      "targetCell": "1-1",
+      "stackGroup": 4
+    },
+    {
+      "productId": 138,
+      "productName": "MeiZhiYuan (2)",
+      "position": {
+        "x": -0.5489817261695862,
+        "y": 0.5109999775886536,
+        "z": -1.9089330434799194
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 150.95030212402344,
+        "z": 0.0
+      },
+      "sourceCell": "1-1",
+      "targetCell": "1-1",
+      "stackGroup": 5
+    },
+    {
+      "productId": 139,
+      "productName": "MeiZhiYuan (3)",
+      "position": {
+        "x": -0.5490772128105164,
+        "y": 0.5109999775886536,
+        "z": -1.7779330015182495
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 150.95030212402344,
+        "z": 0.0
+      },
+      "sourceCell": "1-1",
+      "targetCell": "1-1",
+      "stackGroup": 6
+    },
+    {
+      "productId": 140,
+      "productName": "MeiZhiYuan (3)",
+      "position": {
+        "x": -0.6509817242622375,
+        "y": 0.5109999775886536,
+        "z": -1.9090080261230469
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 150.95030212402344,
+        "z": 0.0
+      },
+      "sourceCell": "1-1",
+      "targetCell": "1-1",
+      "stackGroup": 7
+    },
+    {
+      "productId": 141,
+      "productName": "NingMeng (1)",
+      "position": {
+        "x": -0.4420756995677948,
+        "y": 0.5049999952316284,
+        "z": -1.7798550128936768
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-1",
+      "targetCell": "1-1",
+      "stackGroup": 8
+    },
+    {
+      "productId": 142,
+      "productName": "NingMeng (2)",
+      "position": {
+        "x": -0.4419774115085602,
+        "y": 0.5049999952316284,
+        "z": -1.9148550033569336
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-1",
+      "targetCell": "1-1",
+      "stackGroup": 9
+    },
+    {
+      "productId": 143,
+      "productName": "NingMeng (3)",
+      "position": {
+        "x": -0.31907570362091064,
+        "y": 0.5049999952316284,
+        "z": -1.7797659635543823
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-1",
+      "targetCell": "1-1",
+      "stackGroup": 10
+    },
+    {
+      "productId": 144,
+      "productName": "NingMeng (3)",
+      "position": {
+        "x": -0.3189772963523865,
+        "y": 0.5049999952316284,
+        "z": -1.9147659540176392
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-1",
+      "targetCell": "1-1",
+      "stackGroup": 11
+    },
+    {
+      "productId": 145,
+      "productName": "Qdi_caomei (1)",
+      "position": {
+        "x": 1.2469379901885986,
+        "y": 0.8889999985694885,
+        "z": -1.797847032546997
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-2",
+      "targetCell": "3-2",
+      "stackGroup": 0
+    },
+    {
+      "productId": 146,
+      "productName": "Qdi_caomei (1)",
+      "position": {
+        "x": 1.2470300197601318,
+        "y": 0.8889999985694885,
+        "z": -1.9248470067977905
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-2",
+      "targetCell": "3-2",
+      "stackGroup": 1
+    },
+    {
+      "productId": 147,
+      "productName": "Qdi_moka (1)",
+      "position": {
+        "x": 0.815933883190155,
+        "y": 0.890999972820282,
+        "z": -1.7931610345840454
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-2",
+      "targetCell": "3-2",
+      "stackGroup": 2
+    },
+    {
+      "productId": 148,
+      "productName": "Qdi_moka (1)",
+      "position": {
+        "x": 0.8160262107849121,
+        "y": 0.890999972820282,
+        "z": -1.9201610088348389
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-2",
+      "targetCell": "3-2",
+      "stackGroup": 3
+    },
+    {
+      "productId": 149,
+      "productName": "Qdi_zhenzi (1)",
+      "position": {
+        "x": 1.018988013267517,
+        "y": 0.890999972820282,
+        "z": -1.7940499782562256
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-2",
+      "targetCell": "3-2",
+      "stackGroup": 4
+    },
+    {
+      "productId": 150,
+      "productName": "Qdi_zhenzi (1)",
+      "position": {
+        "x": 1.0190800428390503,
+        "y": 0.890999972820282,
+        "z": -1.921049952507019
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-2",
+      "targetCell": "3-2",
+      "stackGroup": 5
+    },
+    {
+      "productId": 151,
+      "productName": "QingDao (1)",
+      "position": {
+        "x": -0.6591296195983887,
+        "y": 0.16187569499015808,
+        "z": -1.7060140371322632
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.3592650890350342,
+        "z": 0.0
+      },
+      "sourceCell": "0-0",
+      "targetCell": "1-0",
+      "stackGroup": 4
+    },
+    {
+      "productId": 152,
+      "productName": "QingDao (2)",
+      "position": {
+        "x": -0.5553600192070007,
+        "y": 0.16187569499015808,
+        "z": -1.9361909627914429
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.3592650890350342,
+        "z": 0.0
+      },
+      "sourceCell": "0-0",
+      "targetCell": "1-0",
+      "stackGroup": 5
+    },
+    {
+      "productId": 153,
+      "productName": "QingDao (3)",
+      "position": {
+        "x": -0.5551303029060364,
+        "y": 0.16187569499015808,
+        "z": -1.7049380540847778
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.3592650890350342,
+        "z": 0.0
+      },
+      "sourceCell": "0-0",
+      "targetCell": "1-0",
+      "stackGroup": 6
+    },
+    {
+      "productId": 154,
+      "productName": "QingDao (3)",
+      "position": {
+        "x": -0.6593592762947083,
+        "y": 0.16187569499015808,
+        "z": -1.9372669458389282
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.3592650890350342,
+        "z": 0.0
+      },
+      "sourceCell": "0-0",
+      "targetCell": "1-0",
+      "stackGroup": 7
+    },
+    {
+      "productId": 155,
+      "productName": "Qixi (1)",
+      "position": {
+        "x": -0.21962149441242218,
+        "y": 1.6069999933242798,
+        "z": -1.7759599685668945
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 30.386709213256836,
+        "z": 0.0
+      },
+      "sourceCell": "0-4",
+      "targetCell": "1-4",
+      "stackGroup": 4
+    },
+    {
+      "productId": 156,
+      "productName": "Qixi (2)",
+      "position": {
+        "x": -0.11512160301208496,
+        "y": 1.6069999933242798,
+        "z": -1.8741530179977417
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 30.386709213256836,
+        "z": 0.0
+      },
+      "sourceCell": "0-4",
+      "targetCell": "1-4",
+      "stackGroup": 5
+    },
+    {
+      "productId": 157,
+      "productName": "Qixi (3)",
+      "position": {
+        "x": -0.11554449796676636,
+        "y": 1.6069999933242798,
+        "z": -1.7759640216827393
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 30.386709213256836,
+        "z": 0.0
+      },
+      "sourceCell": "0-4",
+      "targetCell": "1-4",
+      "stackGroup": 6
+    },
+    {
+      "productId": 158,
+      "productName": "Qixi (3)",
+      "position": {
+        "x": -0.21919849514961243,
+        "y": 1.6069999933242798,
+        "z": -1.874148964881897
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 30.386709213256836,
+        "z": 0.0
+      },
+      "sourceCell": "0-4",
+      "targetCell": "1-4",
+      "stackGroup": 7
+    },
+    {
+      "productId": 159,
+      "productName": "ShaoXianCao (1)",
+      "position": {
+        "x": -0.9110838174819946,
+        "y": 0.8902999758720398,
+        "z": -1.7698800563812256
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-2",
+      "targetCell": "0-2",
+      "stackGroup": 0
+    },
+    {
+      "productId": 160,
+      "productName": "ShaoXianCao (2)",
+      "position": {
+        "x": -0.8059766888618469,
+        "y": 0.8902999758720398,
+        "z": -1.916803002357483
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-2",
+      "targetCell": "0-2",
+      "stackGroup": 1
+    },
+    {
+      "productId": 161,
+      "productName": "ShaoXianCao (3)",
+      "position": {
+        "x": -0.8060837984085083,
+        "y": 0.8902999758720398,
+        "z": -1.7698030471801758
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-2",
+      "targetCell": "0-2",
+      "stackGroup": 2
+    },
+    {
+      "productId": 162,
+      "productName": "ShaoXianCao (3)",
+      "position": {
+        "x": -0.9112697243690491,
+        "y": 0.8902999758720398,
+        "z": -1.9268800020217896
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-2",
+      "targetCell": "0-2",
+      "stackGroup": 3
+    },
+    {
+      "productId": 163,
+      "productName": "SuanMeiTang (1)",
+      "position": {
+        "x": -0.8021851181983948,
+        "y": 0.5054895281791687,
+        "z": -1.784140944480896
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 12
+    },
+    {
+      "productId": 164,
+      "productName": "SuanMeiTang (2)",
+      "position": {
+        "x": -0.8808178901672363,
+        "y": 0.5054895281791687,
+        "z": -1.98151695728302
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 13
+    },
+    {
+      "productId": 165,
+      "productName": "SuanMeiTang (3)",
+      "position": {
+        "x": -1.0410690307617188,
+        "y": 0.5054895281791687,
+        "z": -1.7899739742279053
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 14
+    },
+    {
+      "productId": 166,
+      "productName": "SuanMeiTang (4)",
+      "position": {
+        "x": -1.0409940481185913,
+        "y": 0.5054895281791687,
+        "z": -1.8929740190505981
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 15
+    },
+    {
+      "productId": 167,
+      "productName": "SuanMeiTang (5)",
+      "position": {
+        "x": -0.9663426280021667,
+        "y": 0.5054895281791687,
+        "z": -1.893125057220459
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 16
+    },
+    {
+      "productId": 168,
+      "productName": "SuanMeiTang (5)",
+      "position": {
+        "x": -0.9661617875099182,
+        "y": 0.5054895281791687,
+        "z": -1.9877849817276
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 17
+    },
+    {
+      "productId": 169,
+      "productName": "TaiPing_congxiang (1)",
+      "position": {
+        "x": 0.1629215031862259,
+        "y": 0.5264999866485596,
+        "z": -1.777124047279358
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 2.0202629566192627,
+        "z": 0.0
+      },
+      "sourceCell": "3-1",
+      "targetCell": "2-1",
+      "stackGroup": 0
+    },
+    {
+      "productId": 170,
+      "productName": "TaiPing_congxiang (1)",
+      "position": {
+        "x": 0.16301700472831726,
+        "y": 0.5264999866485596,
+        "z": -1.9081239700317383
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 2.0202629566192627,
+        "z": 0.0
+      },
+      "sourceCell": "3-1",
+      "targetCell": "2-1",
+      "stackGroup": 1
+    },
+    {
+      "productId": 171,
+      "productName": "TaiPing_heihujiao (1)",
+      "position": {
+        "x": 0.851931095123291,
+        "y": 0.5210775136947632,
+        "z": -1.7891349792480469
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 2.0202629566192627,
+        "z": 0.0
+      },
+      "sourceCell": "2-1",
+      "targetCell": "3-1",
+      "stackGroup": 0
+    },
+    {
+      "productId": 172,
+      "productName": "TaiPing_heihujiao (1)",
+      "position": {
+        "x": 0.8520448207855225,
+        "y": 0.5210775136947632,
+        "z": -1.9451349973678589
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 2.0202629566192627,
+        "z": 0.0
+      },
+      "sourceCell": "2-1",
+      "targetCell": "3-1",
+      "stackGroup": 1
+    },
+    {
+      "productId": 173,
+      "productName": "TaiPing_naiyan (1)",
+      "position": {
+        "x": 1.18893301486969,
+        "y": 0.5200499892234802,
+        "z": -1.790889024734497
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 2.0202629566192627,
+        "z": 0.0
+      },
+      "sourceCell": "2-1",
+      "targetCell": "3-1",
+      "stackGroup": 2
+    },
+    {
+      "productId": 174,
+      "productName": "TaiPing_naiyan (1)",
+      "position": {
+        "x": 1.189046025276184,
+        "y": 0.5200499892234802,
+        "z": -1.946889042854309
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 2.0202629566192627,
+        "z": 0.0
+      },
+      "sourceCell": "2-1",
+      "targetCell": "3-1",
+      "stackGroup": 3
+    },
+    {
+      "productId": 175,
+      "productName": "TaiPing_ouqin (1)",
+      "position": {
+        "x": 0.49092939496040344,
+        "y": 0.5172899961471558,
+        "z": -1.7878860235214233
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 2.0202629566192627,
+        "z": 0.0
+      },
+      "sourceCell": "3-1",
+      "targetCell": "2-1",
+      "stackGroup": 2
+    },
+    {
+      "productId": 176,
+      "productName": "TaiPing_ouqin (1)",
+      "position": {
+        "x": 0.49102509021759033,
+        "y": 0.5172899961471558,
+        "z": -1.9188859462738037
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 2.0202629566192627,
+        "z": 0.0
+      },
+      "sourceCell": "3-1",
+      "targetCell": "2-1",
+      "stackGroup": 3
+    },
+    {
+      "productId": 177,
+      "productName": "Tangdaren_haixian (1)",
+      "position": {
+        "x": 1.29692804813385,
+        "y": 0.1550000011920929,
+        "z": -1.7838104963302612
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-0",
+      "targetCell": "3-0",
+      "stackGroup": 0
+    },
+    {
+      "productId": 178,
+      "productName": "Tangdaren_haixian (1)",
+      "position": {
+        "x": 1.29692804813385,
+        "y": 0.26899999380111694,
+        "z": -1.7838104963302612
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-0",
+      "targetCell": "3-0",
+      "stackGroup": 0
+    },
+    {
+      "productId": 179,
+      "productName": "Tangdaren_laniurou (1)",
+      "position": {
+        "x": 1.1329280138015747,
+        "y": 0.1550000011920929,
+        "z": -1.7839299440383911
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-0",
+      "targetCell": "3-0",
+      "stackGroup": 1
+    },
+    {
+      "productId": 180,
+      "productName": "Tangdaren_laniurou (1)",
+      "position": {
+        "x": 1.1329280138015747,
+        "y": 0.26899999380111694,
+        "z": -1.7839299440383911
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-0",
+      "targetCell": "3-0",
+      "stackGroup": 1
+    },
+    {
+      "productId": 181,
+      "productName": "Tangdaren_luosong (1)",
+      "position": {
+        "x": 0.9609274864196777,
+        "y": 0.1550000011920929,
+        "z": -1.784055471420288
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-0",
+      "targetCell": "3-0",
+      "stackGroup": 2
+    },
+    {
+      "productId": 182,
+      "productName": "Tangdaren_luosong (1)",
+      "position": {
+        "x": 0.9609274864196777,
+        "y": 0.26899999380111694,
+        "z": -1.784055471420288
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-0",
+      "targetCell": "3-0",
+      "stackGroup": 2
+    },
+    {
+      "productId": 183,
+      "productName": "Tangdaren_rishi (1)",
+      "position": {
+        "x": 0.7838275879621506,
+        "y": 0.1550000011920929,
+        "z": -1.7841845154762268
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-0",
+      "targetCell": "3-0",
+      "stackGroup": 3
+    },
+    {
+      "productId": 184,
+      "productName": "Tangdaren_rishi (1)",
+      "position": {
+        "x": 0.7838273793458939,
+        "y": 0.26899999380111694,
+        "z": -1.7841845154762268
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "2-0",
+      "targetCell": "3-0",
+      "stackGroup": 3
+    },
+    {
+      "productId": 185,
+      "productName": "WaiXingRen",
+      "position": {
+        "x": -1.1267720460891724,
+        "y": 0.8830999732017517,
+        "z": -1.7860369682312012
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 90.0,
+        "z": 0.0
+      },
+      "sourceCell": "1-2",
+      "targetCell": "0-2",
+      "stackGroup": 4
+    },
+    {
+      "productId": 186,
+      "productName": "WaiXingRen (1)",
+      "position": {
+        "x": -1.1269580125808716,
+        "y": 0.8830999732017517,
+        "z": -1.9430370330810547
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 90.0,
+        "z": 0.0
+      },
+      "sourceCell": "1-2",
+      "targetCell": "0-2",
+      "stackGroup": 5
+    },
+    {
+      "productId": 187,
+      "productName": "WaiXingRen (2)",
+      "position": {
+        "x": -1.0100719928741455,
+        "y": 0.8830999732017517,
+        "z": -1.7859519720077515
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 90.0,
+        "z": 0.0
+      },
+      "sourceCell": "1-2",
+      "targetCell": "0-2",
+      "stackGroup": 6
+    },
+    {
+      "productId": 188,
+      "productName": "WaiXingRen (3)",
+      "position": {
+        "x": -1.0102579593658447,
+        "y": 0.8830999732017517,
+        "z": -1.942952036857605
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 90.0,
+        "z": 0.0
+      },
+      "sourceCell": "1-2",
+      "targetCell": "0-2",
+      "stackGroup": 7
+    },
+    {
+      "productId": 189,
+      "productName": "XianGuoCheng (1)",
+      "position": {
+        "x": -0.9664176106452942,
+        "y": 0.5054895281791687,
+        "z": -1.7901250123977661
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 18
+    },
+    {
+      "productId": 190,
+      "productName": "XianGuoCheng (2)",
+      "position": {
+        "x": -1.0408129692077637,
+        "y": 0.5054895281791687,
+        "z": -1.9876339435577393
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 19
+    },
+    {
+      "productId": 191,
+      "productName": "XianGuoCheng (3)",
+      "position": {
+        "x": -1.2050689458847046,
+        "y": 0.5054895281791687,
+        "z": -1.790094017982483
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 20
+    },
+    {
+      "productId": 192,
+      "productName": "XianGuoCheng (4)",
+      "position": {
+        "x": -1.2049939632415771,
+        "y": 0.5054895281791687,
+        "z": -1.8930939435958862
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 21
+    },
+    {
+      "productId": 193,
+      "productName": "XianGuoCheng (5)",
+      "position": {
+        "x": -1.128227949142456,
+        "y": 0.5054895281791687,
+        "z": -1.8932429552078247
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 22
+    },
+    {
+      "productId": 194,
+      "productName": "XianGuoCheng (5)",
+      "position": {
+        "x": -1.1280479431152344,
+        "y": 0.5054895281791687,
+        "z": -1.987902045249939
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "0-1",
+      "targetCell": "0-1",
+      "stackGroup": 23
+    },
+    {
+      "productId": 195,
+      "productName": "Xuebi (1)",
+      "position": {
+        "x": -0.6288573741912842,
+        "y": 1.6089999675750732,
+        "z": -1.7742149829864502
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "0-4",
+      "targetCell": "1-4",
+      "stackGroup": 8
+    },
+    {
+      "productId": 196,
+      "productName": "Xuebi (2)",
+      "position": {
+        "x": -0.6284344792366028,
+        "y": 1.6089999675750732,
+        "z": -1.8724039793014526
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "0-4",
+      "targetCell": "1-4",
+      "stackGroup": 9
+    },
+    {
+      "productId": 197,
+      "productName": "Xuebi (3)",
+      "position": {
+        "x": -0.5298153162002563,
+        "y": 1.6089999675750732,
+        "z": -1.7750259637832642
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "0-4",
+      "targetCell": "1-4",
+      "stackGroup": 10
+    },
+    {
+      "productId": 198,
+      "productName": "Xuebi (3)",
+      "position": {
+        "x": -0.529392421245575,
+        "y": 1.6089999675750732,
+        "z": -1.8732149600982666
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95770263671875,
+        "z": 0.0
+      },
+      "sourceCell": "0-4",
+      "targetCell": "1-4",
+      "stackGroup": 11
+    },
+    {
+      "productId": 199,
+      "productName": "XueHua (1)",
+      "position": {
+        "x": -0.21511580049991608,
+        "y": 0.15800000727176666,
+        "z": -1.7246899604797363
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 352.997314453125,
+        "z": 0.0
+      },
+      "sourceCell": "0-0",
+      "targetCell": "1-0",
+      "stackGroup": 8
+    },
+    {
+      "productId": 200,
+      "productName": "XueHua (2)",
+      "position": {
+        "x": -0.21534550189971924,
+        "y": 0.15800000727176666,
+        "z": -1.955942988395691
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 352.997314453125,
+        "z": 0.0
+      },
+      "sourceCell": "0-0",
+      "targetCell": "1-0",
+      "stackGroup": 9
+    },
+    {
+      "productId": 201,
+      "productName": "XueHua (3)",
+      "position": {
+        "x": -0.10111589729785919,
+        "y": 0.15800000727176666,
+        "z": -1.724606990814209
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 352.997314453125,
+        "z": 0.0
+      },
+      "sourceCell": "0-0",
+      "targetCell": "1-0",
+      "stackGroup": 10
+    },
+    {
+      "productId": 202,
+      "productName": "XueHua (3)",
+      "position": {
+        "x": -0.10134559869766235,
+        "y": 0.15800000727176666,
+        "z": -1.9558600187301636
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 352.997314453125,
+        "z": 0.0
+      },
+      "sourceCell": "0-0",
+      "targetCell": "1-0",
+      "stackGroup": 11
+    },
+    {
+      "productId": 203,
+      "productName": "YeZiZhi (1)",
+      "position": {
+        "x": -1.2270629405975342,
+        "y": 0.886900007724762,
+        "z": -1.7991100549697876
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-2",
+      "targetCell": "0-2",
+      "stackGroup": 8
+    },
+    {
+      "productId": 204,
+      "productName": "YeZiZhi (2)",
+      "position": {
+        "x": -1.227249026298523,
+        "y": 0.886900007724762,
+        "z": -1.9561100006103516
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-2",
+      "targetCell": "0-2",
+      "stackGroup": 9
+    },
+    {
+      "productId": 205,
+      "productName": "YeZiZhi (3)",
+      "position": {
+        "x": -1.3472479581832886,
+        "y": 0.886900007724762,
+        "z": -1.9561970233917236
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-2",
+      "targetCell": "0-2",
+      "stackGroup": 10
+    },
+    {
+      "productId": 206,
+      "productName": "YeZiZhi (3)",
+      "position": {
+        "x": -1.3470629453659058,
+        "y": 0.886900007724762,
+        "z": -1.7991969585418701
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 359.95831298828125,
+        "z": 0.0
+      },
+      "sourceCell": "1-2",
+      "targetCell": "0-2",
+      "stackGroup": 11
+    }
+  ]
+}
