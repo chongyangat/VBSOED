@@ -629,7 +629,7 @@ namespace GameMain
                 if (CheckRestoreState(beforeRestore, capture, false, out originalInstance))
                 {
                     string menuMessage = await DismissSystemMenuIfVisibleAsync(adb, serial, beforeRestore,
-                        cancellationToken).ConfigureAwait(false);
+                        capture, cancellationToken).ConfigureAwait(false);
                     return Restored(serial, component, !originalInstance, menuMessage);
                 }
 
@@ -651,7 +651,7 @@ namespace GameMain
                     if (CheckRestoreState(afterRestore, capture, true, out originalInstance))
                     {
                         string menuMessage = await DismissSystemMenuIfVisibleAsync(adb, serial, afterRestore,
-                            cancellationToken).ConfigureAwait(false);
+                            capture, cancellationToken).ConfigureAwait(false);
                         return Restored(serial, component, !originalInstance, menuMessage);
                     }
                 }
@@ -676,7 +676,7 @@ namespace GameMain
         }
 
         private async Task<string> DismissSystemMenuIfVisibleAsync(string adb, string serial, string activitySnapshot,
-            CancellationToken cancellationToken)
+            CapturedExperiment capture, CancellationToken cancellationToken)
         {
             if (!HasVisibleSystemMenu(activitySnapshot)) return null;
 
@@ -694,6 +694,12 @@ namespace GameMain
             string afterTap = await ReadActivitiesAsync(adb, serial, cancellationToken).ConfigureAwait(false);
             if (HasVisibleSystemMenu(afterTap))
                 throw new InvalidOperationException("已发送一次虚拟单击，但 Quest 系统菜单仍在前台；请保持头显唤醒后重试返回。");
+            bool originalInstance;
+            // A sleeping headset can make both the menu and experiment disappear.
+            // Do not release the calibration guard until the captured experiment is
+            // independently confirmed resumed and visible after the tap.
+            if (!CheckRestoreState(afterTap, capture, true, out originalInstance))
+                throw new InvalidOperationException("已收起 Quest 系统菜单，但尚未确认原实验页面回到前台；请保持头显唤醒后重试返回。");
             return "已自动发送一次虚拟单击，收起 Quest 系统菜单。";
         }
 

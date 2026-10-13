@@ -498,6 +498,20 @@ internal static class Program
             "foreground Quest system menu is dismissed with one targeted virtual click before release");
         menuDismissed.Complete();
 
+        var menuDismissedWhileSleeping = new FakeRunner();
+        var menuDismissedWhileSleepingBackend = await StartedBackend(menuDismissedWhileSleeping);
+        menuDismissedWhileSleeping.Add(DumpArguments(), Ok(Snapshot(
+            Record(ExperimentComponent, "RESUMED", "true"),
+            Record(QuestSystemEyeCalibrationAdb.SystemMenuActivity, "RESUMED", "true", "menu", 2))));
+        menuDismissedWhileSleeping.Add(SystemMenuDismissArguments(), Ok(""));
+        menuDismissedWhileSleeping.Add(DumpArguments(), Ok(HomeForeground()));
+        var menuDismissedWhileSleepingResult = await menuDismissedWhileSleepingBackend.RestoreExperimentAsync(
+            "PRO123", ExperimentComponent);
+        Check(!menuDismissedWhileSleepingResult.Success &&
+            menuDismissedWhileSleepingResult.Message.Contains("尚未确认原实验页面回到前台"),
+            "menu dismissal does not claim success when the experiment is stopped after the tap");
+        menuDismissedWhileSleeping.Complete();
+
         var transition = new FakeRunner();
         var transitionBackend = await StartedBackend(transition);
         transition.Add(DumpArguments(), Ok(HomeForeground()));
