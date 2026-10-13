@@ -102,6 +102,7 @@ namespace GameMain
         private bool m_ClientHandlersInstalled;
         private bool m_ClientWasReady;
         private bool m_ClientCapabilitySent;
+        private double m_NextCapabilityAt;
 
         private bool m_HasServerSnapshot;
         private ProductLayoutSyncSnapshot m_ServerSnapshot;
@@ -255,15 +256,20 @@ namespace GameMain
             {
                 m_ClientConnection = connection;
                 m_ClientCapabilitySent = false;
+                m_NextCapabilityAt = 0;
                 if (connection != null) m_ClientHandlersInstalled = false;
             }
             m_ClientWasReady = ready;
             if (!ready) return;
 
-            if (!m_ClientCapabilitySent)
+            if ((!m_ClientCapabilitySent || now >= m_NextCapabilityAt) && m_ClientPayload == null)
             {
                 NetworkClient.Send(new ProductLayoutSyncCapability { ProtocolVersion = ProtocolVersion }, Channels.Reliable);
                 m_ClientCapabilitySent = true;
+                // A new server may install its handlers one frame after the
+                // Quest becomes ready. Retry at a low rate until a snapshot is
+                // received, without adding a per-frame product message.
+                m_NextCapabilityAt = now + 1.0;
             }
 
             if (m_ClientPayload == null || m_ClientAckSent || now < m_NextClientValidationAt) return;
