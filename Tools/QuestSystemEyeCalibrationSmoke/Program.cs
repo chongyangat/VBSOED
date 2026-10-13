@@ -308,6 +308,14 @@ internal static class Program
             QuestSystemEyeCalibrationAdb.ParseCalibrationInputTarget(CalibrationInputDump());
         Check(inputTarget != null && inputTarget.DisplayId == 363,
             "calibration input parser selects the visible non-shell VR display");
+        QuestSystemEyeCalibrationAdb.SystemMenuInputTarget menuInputTarget =
+            QuestSystemEyeCalibrationAdb.ParseSystemMenuInputTarget(SystemMenuInputDump());
+        Check(menuInputTarget != null && menuInputTarget.DisplayId == 99 && !menuInputTarget.Focusable &&
+            menuInputTarget.Width == 1280 && menuInputTarget.Height == 800,
+            "system menu parser selects the dynamic 1280x800 XR panel and preserves its non-focusable state");
+        Check(QuestSystemEyeCalibrationAdb.ParseSystemMenuInputTarget(
+            "0: name='panel AndroidPanelLayer-com.oculus.systemux-#main', displayId=5, focusable=false, visible=true, frame=[0,0][1083,80]") == null,
+            "system menu parser ignores the 1083x80 control bar");
         QuestSystemEyeCalibrationAdb.CalibrationConfirmTarget confirmTarget =
             QuestSystemEyeCalibrationAdb.ParseCalibrationConfirmTarget(CalibrationUiWithConfirm());
         Check(confirmTarget != null && confirmTarget.CenterX == 342 && confirmTarget.CenterY == 398,
@@ -491,25 +499,35 @@ internal static class Program
         menuDismissed.Add(DumpArguments(), Ok(Snapshot(
             Record(ExperimentComponent, "RESUMED", "true"),
             Record(QuestSystemEyeCalibrationAdb.SystemMenuActivity, "RESUMED", "true", "menu", 2))));
-        menuDismissed.Add(SystemMenuDismissArguments(), Ok(""));
-        menuDismissed.Add(DumpArguments(), Ok(ExperimentForeground()));
+        menuDismissed.Add(CalibrationInputArguments, Ok(SystemMenuInputDump()));
         var menuDismissedResult = await menuDismissedBackend.RestoreExperimentAsync("PRO123", ExperimentComponent);
-        Check(menuDismissedResult.Success && menuDismissedResult.Message.Contains("虚拟单击"),
-            "foreground Quest system menu is dismissed with one targeted virtual click before release");
+        Check(!menuDismissedResult.Success && menuDismissedResult.Message.Contains("不可聚焦") &&
+            menuDismissedResult.Message.Contains("Resume"),
+            "foreground Quest XR system menu is reported as private and never receives a false coordinate click");
         menuDismissed.Complete();
+
+        var staleMenu = new FakeRunner();
+        var staleMenuBackend = await StartedBackend(staleMenu);
+        staleMenu.Add(DumpArguments(), Ok(Snapshot(
+            Record(ExperimentComponent, "RESUMED", "true"),
+            Record(QuestSystemEyeCalibrationAdb.SystemMenuActivity, "RESUMED", "true", "menu", 2))));
+        staleMenu.Add(CalibrationInputArguments, Ok(ControlBarOnlyInputDump()));
+        var staleMenuResult = await staleMenuBackend.RestoreExperimentAsync("PRO123", ExperimentComponent);
+        Check(staleMenuResult.Success,
+            "stale FocusPlaceholderActivity is ignored once the full XR pause panel has disappeared");
+        staleMenu.Complete();
 
         var menuDismissedWhileSleeping = new FakeRunner();
         var menuDismissedWhileSleepingBackend = await StartedBackend(menuDismissedWhileSleeping);
         menuDismissedWhileSleeping.Add(DumpArguments(), Ok(Snapshot(
             Record(ExperimentComponent, "RESUMED", "true"),
             Record(QuestSystemEyeCalibrationAdb.SystemMenuActivity, "RESUMED", "true", "menu", 2))));
-        menuDismissedWhileSleeping.Add(SystemMenuDismissArguments(), Ok(""));
-        menuDismissedWhileSleeping.Add(DumpArguments(), Ok(HomeForeground()));
+        menuDismissedWhileSleeping.Add(CalibrationInputArguments, Ok(SystemMenuInputDump()));
         var menuDismissedWhileSleepingResult = await menuDismissedWhileSleepingBackend.RestoreExperimentAsync(
             "PRO123", ExperimentComponent);
         Check(!menuDismissedWhileSleepingResult.Success &&
-            menuDismissedWhileSleepingResult.Message.Contains("尚未确认原实验页面回到前台"),
-            "menu dismissal does not claim success when the experiment is stopped after the tap");
+            menuDismissedWhileSleepingResult.Message.Contains("普通 ADB 无法执行 Resume"),
+            "menu recovery keeps the calibration guard when the XR panel cannot accept shell input");
         menuDismissedWhileSleeping.Complete();
 
         var transition = new FakeRunner();
@@ -631,6 +649,17 @@ internal static class Program
         "      1: name='a65062a com.oculus.guidebook/com.oculus.guidebook.CalibrationNuxActivity', id=6805, displayId=363,\n" +
         "         paused=false, focusable=true, visible=true, frame=[0,0][1000,625], hasToken=true,\n" +
         "         touchableRegion=[0,0][1000,625]\n";
+    private static string SystemMenuInputDump() =>
+        "  Display: 99\n" +
+        "    Windows:\n" +
+        "      0: name='a4a8e55 com.oculus.android_panel_app.AndroidPanelLayer-com.oculus.systemux-#main', id=2049, displayId=99, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_TOUCH_MODAL | LAYOUT_IN_SCREEN, type=2030, frame=[0,0][1280,800], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[-1280,-800][2560,1600], inputFeatures=0x0, ownerPid=4388, ownerUid=10034\n" +
+        "  Display: 5\n" +
+        "    Windows:\n" +
+        "      0: name='f425cf9 com.oculus.android_panel_app.AndroidPanelLayer-com.oculus.systemux-#main', id=172, displayId=5, focusable=false, visible=true, frame=[0,0][1083,80], touchableRegion=[0,0][1083,80]\n";
+    private static string ControlBarOnlyInputDump() =>
+        "  Display: 5\n" +
+        "    Windows:\n" +
+        "      0: name='f425cf9 com.oculus.android_panel_app.AndroidPanelLayer-com.oculus.systemux-#main', id=172, displayId=5, focusable=false, visible=true, frame=[0,0][1083,80], touchableRegion=[0,0][1083,80]\n";
     private static string ExistingCalibrationForeground(string experimentState, string experimentVisible) =>
         Snapshot(Record(ExperimentComponent, experimentState, experimentVisible),
             Record("com.oculus.guidebook/.CalibrationNuxActivity", "RESUMED", "true", "calib", 2));
@@ -673,9 +702,6 @@ internal static class Program
         " content-desc=\"Done\" text=\"\" enabled=\"true\" clickable=\"true\" bounds=\"[285,393][485,443]\"/></node></hierarchy>";
     private static string[] RestoreArguments() => new[] { "-s", "PRO123", "shell", "am", "start", "-W",
         "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", ExperimentComponent, "-f", "0x10000000" };
-    private static string[] SystemMenuDismissArguments() => new[] { "-s", "PRO123", "shell", "input", "touchscreen", "-d",
-        "0", "tap", QuestSystemEyeCalibrationAdb.SystemMenuDismissX.ToString(),
-        QuestSystemEyeCalibrationAdb.SystemMenuDismissY.ToString() };
     private static string ExperimentForeground() => Snapshot(Record(ExperimentComponent, "RESUMED", "true"));
     private static string HomeForeground() => Snapshot(Record(ExperimentComponent, "STOPPED", "false"),
         Record("com.oculus.shellenv/.ShellEnvActivity", "RESUMED", "true", "shell", 2));

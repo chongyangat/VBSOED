@@ -80,14 +80,15 @@ namespace GameMain
         // the display id is resolved at runtime because it is not the Android default display.
         internal const int CalibrationStartButtonX = 342;
         internal const int CalibrationStartButtonY = 398;
-        // Quest Pro's Android default display is 3648x1920. When the vrshell
-        // FocusPlaceholderActivity owns focus, one center touch dismisses the
-        // floating system bars. It is sent only after the captured experiment
-        // is already foreground.
-        internal const int SystemMenuDisplayId = 0;
-        internal const int SystemMenuDismissX = 1824;
-        internal const int SystemMenuDismissY = 960;
+        // The pause card is rendered by SystemUX as an XR AndroidPanelLayer on a
+        // dynamic virtual display. It is not the Android default display and its
+        // window is deliberately NOT_FOCUSABLE, so adb input tap cannot activate
+        // Resume. Keep the activity marker for diagnostics, but never guess a
+        // physical display id or screen coordinate here.
         internal const string SystemMenuActivity = "com.oculus.vrshell/.FocusPlaceholderActivity";
+        internal const string SystemMenuPanelMarker = "AndroidPanelLayer-com.oculus.systemux-#main";
+        internal const int SystemMenuPanelWidth = 1280;
+        internal const int SystemMenuPanelHeight = 800;
         private readonly string[] searchRoots;
         private readonly string explicitAdbPath;
         private readonly int processTimeoutMilliseconds;
@@ -680,27 +681,82 @@ namespace GameMain
         {
             if (!HasVisibleSystemMenu(activitySnapshot)) return null;
 
-            string[] tapArguments = { "-s", serial, "shell", "input", "touchscreen", "-d",
-                SystemMenuDisplayId.ToString(System.Globalization.CultureInfo.InvariantCulture), "tap",
-                SystemMenuDismissX.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                SystemMenuDismissY.ToString(System.Globalization.CultureInfo.InvariantCulture) };
-            AdbProcessResult tap = await run(adb, tapArguments, processTimeoutMilliseconds,
-                cancellationToken).ConfigureAwait(false);
-            RequireCommandSuccess(tap, "收起 Quest 系统菜单");
+            // The system card is a private XR overlay. Reading dumpsys input gives
+            // us a useful diagnostic (and guards against confusing the 1083x80
+            // control bar with the 1280x800 card), but the shell cannot dispatch
+            // an input event to this NOT_FOCUSABLE display. Sending a guessed tap
+            // here would return exit code 0 while leaving the card untouched.
+            string inputSnapshot = await ReadInputAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+            SystemMenuInputTarget panel = ParseSystemMenuInputTarget(inputSnapshot);
+            // FocusPlaceholderActivity can remain in the Activity history for a
+            // short time after the participant has already selected Resume. In
+            // that case the XR panel is gone and the captured experiment can be
+            // verified normally on the next restore attempt.
+            if (panel == null && !ContainsFullSystemMenuPanel(inputSnapshot))
+                return null;
+            string display = panel == null ? "未知" : panel.DisplayId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            throw new InvalidOperationException(
+                "检测到 Quest XR 系统暂停菜单（虚拟显示屏 " + display + "），但该面板是不可聚焦的 Meta 私有系统窗口；普通 ADB 无法执行 Resume，已停止发送坐标点击。请在头显中点一次 Resume 后，再点击 PC 的“重试返回”。");
+        }
 
-            // Give vrshell one frame to release its focus placeholder, then verify
-            // the same Activity state used to decide whether the click was needed.
-            await Task.Delay(350, cancellationToken).ConfigureAwait(false);
-            string afterTap = await ReadActivitiesAsync(adb, serial, cancellationToken).ConfigureAwait(false);
-            if (HasVisibleSystemMenu(afterTap))
-                throw new InvalidOperationException("已发送一次虚拟单击，但 Quest 系统菜单仍在前台；请保持头显唤醒后重试返回。");
-            bool originalInstance;
-            // A sleeping headset can make both the menu and experiment disappear.
-            // Do not release the calibration guard until the captured experiment is
-            // independently confirmed resumed and visible after the tap.
-            if (!CheckRestoreState(afterTap, capture, true, out originalInstance))
-                throw new InvalidOperationException("已收起 Quest 系统菜单，但尚未确认原实验页面回到前台；请保持头显唤醒后重试返回。");
-            return "已自动发送一次虚拟单击，收起 Quest 系统菜单。";
+        private static bool ContainsFullSystemMenuPanel(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            foreach (string line in text.Split('\n'))
+            {
+                if (line.Contains(SystemMenuPanelMarker, StringComparison.Ordinal) &&
+                    line.Contains("frame=[0,0][1280,800]", StringComparison.Ordinal) &&
+                    Regex.IsMatch(line, @"\bvisible=true\b", RegexOptions.IgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        private async Task<string> ReadInputAsync(string adb, string serial, CancellationToken cancellationToken)
+        {
+            AdbProcessResult snapshot = await run(adb, new[] { "-s", serial, "shell", "dumpsys", "input" },
+                processTimeoutMilliseconds, cancellationToken).ConfigureAwait(false);
+            RequireCommandSuccess(snapshot, "读取 Quest XR 系统面板");
+            return snapshot.StandardOutput;
+        }
+
+        internal sealed class SystemMenuInputTarget
+        {
+            internal int DisplayId;
+            internal int Width;
+            internal int Height;
+            internal bool Focusable;
+            internal bool Visible;
+        }
+
+        internal static SystemMenuInputTarget ParseSystemMenuInputTarget(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            SystemMenuInputTarget target = null;
+            foreach (string line in text.Split('\n'))
+            {
+                if (!line.Contains(SystemMenuPanelMarker, StringComparison.Ordinal)) continue;
+                Match display = Regex.Match(line, @"\bdisplayId=(?<id>\d+)\b");
+                Match frame = Regex.Match(line, @"\bframe=\[0,0\]\[(?<width>\d+),(?<height>\d+)\]");
+                Match focusable = Regex.Match(line, @"\bfocusable=(?<value>true|false)\b");
+                Match visible = Regex.Match(line, @"\bvisible=(?<value>true|false)\b");
+                if (!display.Success || !frame.Success || !focusable.Success || !visible.Success) continue;
+                int displayId, width, height;
+                if (!int.TryParse(display.Groups["id"].Value, out displayId) || displayId <= 0 ||
+                    !int.TryParse(frame.Groups["width"].Value, out width) ||
+                    !int.TryParse(frame.Groups["height"].Value, out height) ||
+                    width != SystemMenuPanelWidth || height != SystemMenuPanelHeight ||
+                    !string.Equals(visible.Groups["value"].Value, "true", StringComparison.OrdinalIgnoreCase)) continue;
+                if (target != null) return null;
+                target = new SystemMenuInputTarget {
+                    DisplayId = displayId,
+                    Width = width,
+                    Height = height,
+                    Focusable = string.Equals(focusable.Groups["value"].Value, "true", StringComparison.OrdinalIgnoreCase),
+                    Visible = true
+                };
+            }
+            return target;
         }
 
         private static bool HasVisibleSystemMenu(string text)
