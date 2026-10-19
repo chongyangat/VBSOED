@@ -5,8 +5,7 @@ using UnityEngine.UI;
 namespace GameLogic
 {
     /// <summary>
-    /// PC-only operator controls for reproducible product layouts. The panel is
-    /// a sibling of Lighting, so its controls never disappear on pointer exit.
+    /// PC-only layout section nested in Config, with its own collapse state.
     /// </summary>
     public sealed class ManagerFixedProductLayoutPanel : MonoBehaviour
     {
@@ -34,28 +33,23 @@ namespace GameLogic
         private int m_Difficulty;
         private int m_Variant = 1;
         private float m_NextRefresh;
+        private System.Action<float> m_HeightChanged;
 #endif
 
-        public void Open(RectTransform lighting)
+        public void Open(RectTransform parent, float top, System.Action<float> heightChanged)
         {
 #if MANAGER_SERVER
-            if (lighting == null || lighting.parent == null)
+            if (parent == null)
                 return;
 
             if (m_Root == null)
-                Build(lighting);
+                Build(parent);
 
-            // A pooled form can be opened in a new UI group. Bind once at open,
-            // never by a scene-wide search on Update.
-            m_Rect.SetParent(lighting.parent, false);
-            m_Rect.anchorMin = lighting.anchorMin;
-            m_Rect.anchorMax = lighting.anchorMax;
-            m_Rect.pivot = new Vector2(0f, 1f);
-            m_Rect.anchoredPosition = lighting.anchoredPosition + new Vector2(
-                (1f - lighting.pivot.x) * lighting.rect.width + 12f,
-                (1f - lighting.pivot.y) * lighting.rect.height);
-            m_Rect.localScale = lighting.localScale;
-            m_Rect.localRotation = lighting.localRotation;
+            m_HeightChanged = heightChanged;
+            m_Rect.SetParent(parent, false);
+            SetRect(m_Rect, 0f, top, Width, ExpandedHeight);
+            m_Rect.localScale = Vector3.one;
+            m_Rect.localRotation = Quaternion.identity;
             m_Rect.SetAsLastSibling();
             m_Difficulty = 0;
             m_Variant = 1;
@@ -69,6 +63,7 @@ namespace GameLogic
         {
 #if MANAGER_SERVER
             m_Open = false;
+            m_HeightChanged = null;
             if (m_Root != null)
                 m_Root.SetActive(false);
 #endif
@@ -82,15 +77,15 @@ namespace GameLogic
 
         private void OnDestroy()
         {
-            // The panel is a sibling rather than a child, so dispose it with
-            // its owning form instead of leaving controls in the next scene.
+            // Also support removal of just this controller from a live form.
             if (m_Root != null)
                 Destroy(m_Root);
         }
 
         private void Update()
         {
-            if (!m_Open || Time.unscaledTime < m_NextRefresh)
+            if (!m_Open || m_Root == null || !m_Root.activeInHierarchy
+                || Time.unscaledTime < m_NextRefresh)
                 return;
             m_NextRefresh = Time.unscaledTime + .25f;
             Refresh();
@@ -103,6 +98,7 @@ namespace GameLogic
             m_Rect.sizeDelta = new Vector2(Width, expanded ? ExpandedHeight : HeaderHeight);
             m_Rect.SetAsLastSibling();
             Refresh();
+            m_HeightChanged?.Invoke(m_Rect.sizeDelta.y);
         }
 
         private void SelectDifficulty(int difficulty)
@@ -162,10 +158,10 @@ namespace GameLogic
             m_Status.color = busy ? new Color(1f, .80f, .35f) : Color.white;
         }
 
-        private void Build(RectTransform lighting)
+        private void Build(RectTransform parent)
         {
             m_Font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            m_Root = NewObject(lighting.parent, "FixedProductLayoutPanel", typeof(Image));
+            m_Root = NewObject(parent, "FixedProductLayoutPanel", typeof(Image));
             m_Rect = (RectTransform)m_Root.transform;
             m_Root.GetComponent<Image>().color = new Color(.025f, .07f, .10f, .97f);
 

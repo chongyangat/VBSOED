@@ -1,175 +1,158 @@
-using System.Collections;
+using TMPro;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using UnityGameFramework.Runtime;
 
 namespace GameLogic
 {
-    public class ManagerLightSettingForm : UIFormLogic, IPointerEnterHandler, IPointerExitHandler
+    /// <summary>Operator configuration with independently collapsible sections.</summary>
+    public class ManagerLightSettingForm : UIFormLogic
     {
         [Header("Slider引用")]
-        [Tooltip("光照强度滑块")]
-        [SerializeField]
-        private Slider m_IntensitySlider;
-
+        [SerializeField] private Slider m_IntensitySlider;
         [Header("Header和Content")]
-        [Tooltip("Header(标题区域,始终显示)")]
-        [SerializeField]
-        private RectTransform m_Header;
+        [SerializeField] private RectTransform m_Header;
+        [SerializeField] private RectTransform m_Content;
 
-        [Tooltip("Content(Slider区域,悬停展开)")]
-        [SerializeField]
-        private RectTransform m_Content;
-
-        [Header("动画设置")]
-        [Tooltip("展开/收起动画时长(秒)")]
-        [SerializeField]
-        private float m_AnimDuration = 0.2f;
-
+        private const float PanelWidth = 406f;
+        private const float Padding = 12f;
+        private const float BrightnessHeight = 80f;
+        private const float SectionGap = 12f;
+        private const float HeaderGap = 8f;
         private ManagerLightController m_LightController;
+        private RectTransform m_PanelRect;
+        private RectTransform m_Body;
+        private Button m_HeaderButton;
+        private TMP_Text m_Title;
+        private float m_HeaderHeight;
+        private float m_LayoutHeight;
+        private bool m_IsExpanded;
 #if MANAGER_SERVER
         private ManagerFixedProductLayoutPanel m_FixedLayoutPanel;
 #endif
-        private bool m_IsExpanded = false;
-        private Coroutine m_AnimCoroutine;
-
-        private float m_CollapsedHeight;
-        private float m_ExpandedHeight;
 
         protected override void OnOpen(object userData)
         {
             base.OnOpen(userData);
+            if (m_Header == null || m_Content == null || m_IntensitySlider == null)
+            {
+                Log.Error("Config panel header, content or intensity slider is not assigned.");
+                return;
+            }
 
+            BuildConfigContainer();
+            m_LayoutHeight = 0f;
 #if MANAGER_SERVER
-            // Layout controls must remain usable while the lighting hover panel
-            // is collapsed, and must not depend on finding a light controller.
+            // Keep the controller on the form root: folding the Config body
+            // must not call the child controller's OnDisable/Close or reset S1.
             if (m_FixedLayoutPanel == null)
-            {
-                m_FixedLayoutPanel = GetComponent<ManagerFixedProductLayoutPanel>();
-                if (m_FixedLayoutPanel == null)
-                    m_FixedLayoutPanel = gameObject.AddComponent<ManagerFixedProductLayoutPanel>();
-            }
-            m_FixedLayoutPanel.Open(GetComponent<RectTransform>());
+                m_FixedLayoutPanel = GetComponent<ManagerFixedProductLayoutPanel>()
+                    ?? gameObject.AddComponent<ManagerFixedProductLayoutPanel>();
+            m_FixedLayoutPanel.Open(m_Body, BrightnessHeight + SectionGap, OnLayoutHeightChanged);
 #endif
-
-            if (m_IntensitySlider == null)
-            {
-                Log.Error("光照强度Slider未绑定");
-                return;
-            }
-
-            if (m_Header == null)
-            {
-                Log.Error("Header未绑定");
-                return;
-            }
-
-            if (m_Content == null)
-            {
-                Log.Error("Content未绑定");
-                return;
-            }
+            SetExpanded(true);
 
             m_LightController = Object.FindObjectOfType<ManagerLightController>();
+            m_IntensitySlider.onValueChanged.RemoveListener(OnIntensityChanged);
+            m_IntensitySlider.interactable = m_LightController != null;
             if (m_LightController == null)
             {
-                Log.Error("未找到ManagerLightController，无法控制灯光");
+                Log.Warning("Config: no ManagerLightController found; brightness is unavailable.");
                 return;
             }
-
             m_IntensitySlider.minValue = 0f;
             m_IntensitySlider.maxValue = 5f;
             m_IntensitySlider.SetValueWithoutNotify(m_LightController.globalIntensity);
             m_IntensitySlider.onValueChanged.AddListener(OnIntensityChanged);
+        }
 
-            var panelRect = GetComponent<RectTransform>();
-            if (panelRect == null) return;
+        private void BuildConfigContainer()
+        {
+            m_PanelRect = GetComponent<RectTransform>();
+            if (m_Body == null)
+            {
+                // The authored form uses a right-hand pivot. Retain its left
+                // edge when widening it to fit the nested layout controls.
+                float previousWidth = m_PanelRect.rect.width;
+                m_PanelRect.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, PanelWidth);
+                m_PanelRect.anchoredPosition += new Vector2(
+                    (PanelWidth - previousWidth) * m_PanelRect.pivot.x, 0f);
+                m_HeaderHeight = m_Header.rect.height;
+                SetRect(m_Header, Padding, 0f, PanelWidth - 2f * Padding, m_HeaderHeight);
 
-            // UI forms are pooled. Do not reuse the previous collapsed height
-            // as the full height when entering the next trial.
-            if (m_ExpandedHeight <= 0f)
-                m_ExpandedHeight = panelRect.sizeDelta.y;
-            m_CollapsedHeight = m_Header.sizeDelta.y;
+                var body = new GameObject("ConfigContent", typeof(RectTransform));
+                body.layer = gameObject.layer;
+                m_Body = (RectTransform)body.transform;
+                m_Body.SetParent(transform, false);
+                SetRect(m_Body, Padding, m_HeaderHeight + HeaderGap,
+                    PanelWidth - 2f * Padding, BrightnessHeight);
+                m_Content.SetParent(m_Body, false);
+                SetRect(m_Content, 0f, 0f, PanelWidth - 2f * Padding, BrightnessHeight);
+                m_Content.gameObject.SetActive(true);
 
-            m_IsExpanded = false;
-            panelRect.sizeDelta = new Vector2(panelRect.sizeDelta.x, m_CollapsedHeight);
-            m_Content.gameObject.SetActive(false);
+                m_Title = m_Header.GetComponentInChildren<TMP_Text>(true);
+                if (m_Title != null)
+                {
+                    SetRect(m_Title.rectTransform, 0f, 0f, PanelWidth - 2f * Padding, m_HeaderHeight);
+                    m_Title.alignment = TextAlignmentOptions.MidlineLeft;
+                    m_Title.raycastTarget = false;
+                }
+                var hitArea = m_Header.GetComponent<Image>() ?? m_Header.gameObject.AddComponent<Image>();
+                hitArea.color = Color.clear;
+                hitArea.raycastTarget = true;
+                m_HeaderButton = m_Header.GetComponent<Button>() ?? m_Header.gameObject.AddComponent<Button>();
+                m_HeaderButton.targetGraphic = hitArea;
+                m_HeaderButton.navigation = new Navigation { mode = Navigation.Mode.None };
+            }
+            m_HeaderButton.onClick.RemoveListener(ToggleExpanded);
+            m_HeaderButton.onClick.AddListener(ToggleExpanded);
+        }
+
+        private static void SetRect(RectTransform rect, float x, float y, float width, float height)
+        {
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0f, 1f);
+            rect.anchoredPosition = new Vector2(x, -y);
+            rect.sizeDelta = new Vector2(width, height);
+        }
+
+        private void ToggleExpanded() => SetExpanded(!m_IsExpanded);
+
+        private void SetExpanded(bool expanded)
+        {
+            m_IsExpanded = expanded;
+            m_Body.gameObject.SetActive(expanded);
+            if (m_Title != null) m_Title.text = expanded ? "Config   [-]" : "Config   [+]";
+            RefreshHeight();
+        }
+
+        private void OnLayoutHeightChanged(float height)
+        {
+            m_LayoutHeight = height;
+            RefreshHeight();
+        }
+
+        private void RefreshHeight()
+        {
+            float bodyHeight = BrightnessHeight + (m_LayoutHeight > 0f ? SectionGap + m_LayoutHeight : 0f);
+            m_Body.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, bodyHeight);
+            m_PanelRect.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical,
+                m_HeaderHeight + (m_IsExpanded ? HeaderGap + bodyHeight + Padding : 0f));
         }
 
         public override void OnClose(bool isShutdown, object userData)
         {
             base.OnClose(isShutdown, userData);
-            if (m_IntensitySlider != null)
-            {
-                m_IntensitySlider.onValueChanged.RemoveListener(OnIntensityChanged);
-            }
+            if (m_IntensitySlider != null) m_IntensitySlider.onValueChanged.RemoveListener(OnIntensityChanged);
+            if (m_HeaderButton != null) m_HeaderButton.onClick.RemoveListener(ToggleExpanded);
 #if MANAGER_SERVER
             m_FixedLayoutPanel?.Close();
 #endif
-            if (m_AnimCoroutine != null)
-                StopCoroutine(m_AnimCoroutine);
-            m_AnimCoroutine = null;
-            m_IsExpanded = false;
+            if (m_Body != null) SetExpanded(false);
         }
 
         private void OnIntensityChanged(float value)
         {
-            if (m_LightController == null) return;
-
-            m_LightController.SetIntensity(value);
-        }
-
-        public void OnPointerEnter(PointerEventData eventData)
-        {
-            if (m_IsExpanded) return;
-            m_IsExpanded = true;
-
-            if (m_AnimCoroutine != null) StopCoroutine(m_AnimCoroutine);
-            m_AnimCoroutine = StartCoroutine(AnimatePanelHeight(m_CollapsedHeight, m_ExpandedHeight, true));
-        }
-
-        public void OnPointerExit(PointerEventData eventData)
-        {
-            if (!m_IsExpanded) return;
-            m_IsExpanded = false;
-
-            if (m_AnimCoroutine != null) StopCoroutine(m_AnimCoroutine);
-            m_AnimCoroutine = StartCoroutine(AnimatePanelHeight(m_ExpandedHeight, m_CollapsedHeight, false));
-        }
-
-        private IEnumerator AnimatePanelHeight(float fromHeight, float toHeight, bool expanding)
-        {
-            var panelRect = GetComponent<RectTransform>();
-            if (panelRect == null) yield break;
-
-            if (!expanding)
-            {
-                m_Content.gameObject.SetActive(false);
-            }
-
-            float width = panelRect.sizeDelta.x;
-            float elapsed = 0f;
-            while (elapsed < m_AnimDuration)
-            {
-                elapsed += Time.deltaTime;
-                float t = Mathf.Clamp01(elapsed / m_AnimDuration);
-                float smoothT = t * t * (3f - 2f * t);
-
-                float currentHeight = Mathf.Lerp(fromHeight, toHeight, smoothT);
-                panelRect.sizeDelta = new Vector2(width, currentHeight);
-
-                yield return null;
-            }
-
-            panelRect.sizeDelta = new Vector2(width, toHeight);
-
-            if (expanding)
-            {
-                m_Content.gameObject.SetActive(true);
-            }
-
-            m_AnimCoroutine = null;
+            if (m_LightController != null) m_LightController.SetIntensity(value);
         }
     }
 }

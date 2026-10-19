@@ -442,7 +442,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "Lighting"
+  m_text: "Config"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: f70304c8e8fc93447acc551a922415b0, type: 2}
   m_sharedMaterial: {fileID: 51243636360183103, guid: f70304c8e8fc93447acc551a922415b0, type: 2}
@@ -643,7 +643,6 @@ MonoBehaviour:
   m_IntensitySlider: {fileID: 5412945277443168692}
   m_Header: {fileID: 2138634837165277907}
   m_Content: {fileID: 3143189579955138822}
-  m_AnimDuration: 0.2
 --- !u!222 &8118620086821139841
 CanvasRenderer:
   m_ObjectHideFlags: 0
