@@ -686,6 +686,7 @@ namespace GameLogic
         /// 当前选择的场景数据
         /// </summary>
         private SceneData m_CurSelScene;
+        private string m_TrialId;
 
         /// <summary>
         /// 场景同步数据
@@ -722,6 +723,8 @@ namespace GameLogic
         /// </summary>
         private void OnStartTrial(int sceneId, string scenePath)
         {
+            m_TrialId = System.DateTime.UtcNow.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            ProductLayoutSync.Clear();
             // 仅清理上一轮指标数据，保留原生模块句柄和回调以继续采集
             ETDataModuleManager.Instance.ClearDataFromAllModules();
             // 同步场景
@@ -983,6 +986,78 @@ namespace GameLogic
         private Dictionary<int, SpawnPlacement> m_ActiveProductPlacements;
         private int m_ProductLayoutRevision;
         private bool m_ProductLayoutResetInProgress;
+        // Formal trials use one of nine fixed conditions. The selected snapshot is
+        // retained so Restore can reproduce the exact same layout after interaction.
+        private FixedProductLayoutLibrary.Snapshot m_ActiveFixedProductLayout;
+        private string m_PendingProductLayoutEventType;
+
+        public static bool RequestFixedProductLayout(string difficulty, int layoutNumber)
+        {
+            return Instance != null && Instance.TryApplyFixedProductLayout(difficulty, layoutNumber, false);
+        }
+
+        public static bool RequestFixedProductLayoutRestore()
+        {
+            return Instance != null && Instance.TryApplyFixedProductLayout(
+                Instance.m_ActiveFixedProductLayout?.Difficulty,
+                Instance.m_ActiveFixedProductLayout?.LayoutNumber ?? 0,
+                true);
+        }
+
+        private bool TryApplyFixedProductLayout(string difficulty, int layoutNumber, bool restore)
+        {
+            if (!m_IsTrialStarted || m_CurSelScene == null)
+            {
+                Log.Warning("[ProductLayout] fixed layout ignored: no active trial");
+                return false;
+            }
+            if (m_ProductLayoutResetInProgress)
+            {
+                Log.Warning("[ProductLayout] fixed layout ignored: another layout is applying");
+                return false;
+            }
+            var configs = GetSpawnObjsForScene(m_CurSelScene.ObjsSpawnListId);
+            if (configs == null || configs.Count == 0 || !IsProductSpawnList())
+            {
+                Log.Warning("[ProductLayout] fixed layout ignored: no product spawn list");
+                return false;
+            }
+
+            FixedProductLayoutLibrary.Snapshot snapshot = restore ? m_ActiveFixedProductLayout : null;
+            if (snapshot == null)
+            {
+                string error;
+                int taskSetId = ConfigSystem.Instance.Tables.TbScenes.Get(m_CurSelSceneId).TasksListId;
+                if (!FixedProductLayoutLibrary.TryLoad(
+                    difficulty,
+                    layoutNumber,
+                    m_CurSelSceneId,
+                    m_CurSelScene.Path,
+                    taskSetId,
+                    configs,
+                    out snapshot,
+                    out error))
+                {
+                    Log.Warning($"[ProductLayout] fixed layout rejected: {error}");
+                    return false;
+                }
+            }
+
+            m_ActiveFixedProductLayout = snapshot;
+            m_ActiveProductPlacements = snapshot.Placements.ToDictionary(
+                placement => placement.productId,
+                placement => new SpawnPlacement
+                {
+                    Position = placement.position,
+                    Rotation = placement.rotation
+                });
+            m_ProductLayoutRevision++;
+            m_PendingProductLayoutEventType = restore ? "FixedLayoutRestored" : "FixedLayoutLoaded";
+            m_ProductLayoutResetInProgress = true;
+            ProductMovementRecorder.Instance.BeginLayoutReset();
+            ResetProductLayoutAsync(configs, 0).Forget();
+            return true;
+        }
 
         /// <summary>
         /// 客户端注册网络对象
@@ -1081,13 +1156,26 @@ namespace GameLogic
                 })
                 .ToList();
 
+            ProductMovementRecorder.LayoutConditionMetadata condition = null;
+            if (m_ActiveFixedProductLayout != null)
+            {
+                condition = new ProductMovementRecorder.LayoutConditionMetadata(
+                    m_ActiveFixedProductLayout.Difficulty,
+                    m_ActiveFixedProductLayout.layoutId,
+                    m_ActiveFixedProductLayout.layoutVersion,
+                    m_ActiveFixedProductLayout.layoutHash,
+                    m_ActiveFixedProductLayout.taskSetId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    m_TrialId);
+            }
+
             recorder.RecordLayoutApplied(
                 eventType,
                 m_CurSelSceneId,
                 m_CurSelScene.Path,
                 m_ProductLayoutRevision,
                 seed,
-                placements);
+                placements,
+                condition);
         }
 
         private bool IsProductSpawnList()
@@ -1349,9 +1437,18 @@ namespace GameLogic
                     return;
                 }
 
-                RecordProductLayoutEvent("LayoutResetApplied", seed);
+                string eventType = string.IsNullOrEmpty(m_PendingProductLayoutEventType)
+                    ? "LayoutResetApplied"
+                    : m_PendingProductLayoutEventType;
+                m_PendingProductLayoutEventType = null;
+                BeginProductLayoutConfirmation();
+                RecordProductLayoutEvent(eventType, seed);
+                if (eventType == "FixedLayoutLoaded" || eventType == "FixedLayoutRestored")
+                {
+                    ResetTaskListForLayout();
+                }
                 resetApplied = true;
-                Log.Info($"[ProductLayout] reset completed, seed={seed}");
+                Log.Info($"[ProductLayout] layout applied, event={eventType}, seed={seed}");
             }
             catch (System.Exception ex)
             {
@@ -1363,7 +1460,62 @@ namespace GameLogic
                 m_ProductLayoutResetInProgress = false;
             }
         }
+
+        private void BeginProductLayoutConfirmation()
+        {
+            if (m_ActiveFixedProductLayout == null)
+            {
+                ProductLayoutSync.Clear();
+                return;
+            }
+
+            var probes = new List<ProductLayoutProbeItem>();
+            foreach (var spawned in m_SpawnedNetObjsList)
+            {
+                if (spawned == null || spawned.m_Instance == null) continue;
+                var identity = spawned.m_Instance.GetComponent<NetworkIdentity>()
+                    ?? spawned.m_Instance.GetComponentInChildren<NetworkIdentity>();
+                var product = spawned.m_Instance.GetComponentInChildren<Product>();
+                if (identity == null || product == null || identity.netId == 0) continue;
+                probes.Add(new ProductLayoutProbeItem(
+                    product.Id,
+                    identity.netId,
+                    spawned.m_Instance.transform.position,
+                    spawned.m_Instance.transform.rotation));
+            }
+            ProductLayoutSync.BeginConfirmation(
+                m_ProductLayoutRevision,
+                m_ActiveFixedProductLayout.layoutId,
+                m_ActiveFixedProductLayout.layoutHash,
+                probes);
+        }
+
+        private void ResetTaskListForLayout()
+        {
+            if (m_TasksListObj == null || m_CurSelScene == null)
+            {
+                return;
+            }
+            var taskList = m_TasksListObj.GetComponent<TaskList>();
+            if (taskList == null)
+            {
+                Log.Warning("[ProductLayout] task list component not found while restoring layout");
+                return;
+            }
+            taskList.Clear();
+            InitTasks(ConfigSystem.Instance.Tables.TbScenes.Get(m_CurSelSceneId).TasksListId);
+        }
 #else
+        public static bool RequestFixedProductLayout(string difficulty, int layoutNumber)
+        {
+            return false;
+        }
+
+        public static bool RequestFixedProductLayoutRestore()
+        {
+            return false;
+        }
+
         public static bool RequestProductLayoutReset()
         {
             return false;
@@ -1499,6 +1651,8 @@ namespace GameLogic
             m_SpawnedNetObjsList.Clear();
 #if MANAGER_SERVER
             m_ActiveProductPlacements = null;
+            m_ActiveFixedProductLayout = null;
+            m_PendingProductLayoutEventType = null;
             m_ProductLayoutRevision = 0;
             m_ProductLayoutResetInProgress = false;
 #endif
