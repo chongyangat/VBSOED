@@ -47,7 +47,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   blockId: 
-  instanceId: c7dc8cbe-ad06-4db0-9658-0403b05511b9
+  instanceId: 4f24c762-33aa-4b3c-875d-4fa0e50c92c0
   version: 1
   installationRoutineCheckpoint:
     _installationRoutineId: 
@@ -141,7 +141,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 7743504445061304670}
-  m_Mesh: {fileID: 4300000, guid: 9b0812adbc9b0864c81d9b8078c40621, type: 2}
+  m_Mesh: {fileID: -6827009502323194959, guid: 0ee1074364d4c9345b52f585a51e7c42, type: 3}
 --- !u!23 &8285504294645493725
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -290,7 +290,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   blockId: 
-  instanceId: e9b2fc63-4b86-495b-ad18-a8be566cb860
+  instanceId: 1c547184-827b-4a5a-93ea-35b5b4f6ee50
   version: 1
   installationRoutineCheckpoint:
     _installationRoutineId: 

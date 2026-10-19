@@ -457,8 +457,6 @@ namespace Codex.Editor
             XmlNode existing = document.SelectSingleNode(
                 $"/manifest/uses-feature[@android:name='{BoundarylessFeature}']",
                 namespaceManager);
-            bool ensuredImmersiveManifest =
-                EnsureQuestImmersiveManifest(document, namespaceManager, manifest);
 
             if (!CodexQuestBuildTools.BoundarylessBuildRequested)
             {
@@ -466,12 +464,8 @@ namespace Codex.Editor
                 if (existing != null)
                 {
                     existing.ParentNode?.RemoveChild(existing);
-                    removedBoundarylessFeature = true;
-                }
-
-                if (removedBoundarylessFeature || ensuredImmersiveManifest)
-                {
                     document.Save(manifestPath);
+                    removedBoundarylessFeature = true;
                 }
 
                 bool removedFocusWorkaround = RemoveInitialQuestFocusWorkaround(path);
@@ -482,21 +476,12 @@ namespace Codex.Editor
                         + $"from standard Quest build: {applicationIdentifier}");
                 }
 
-                if (ensuredImmersiveManifest)
-                {
-                    Debug.Log(
-                        $"[CodexQuestBuild] Injected missing Quest immersive manifest entries "
-                        + $"into standard Quest build: {applicationIdentifier}");
-                }
-
                 ValidateQuestImmersiveManifest(document, namespaceManager, manifestPath);
-
-                DisableBrokenReleaseLint(path);
 
                 return;
             }
 
-            bool changed = ensuredImmersiveManifest;
+            bool changed = false;
             if (existing == null)
             {
                 XmlElement feature = document.CreateElement("uses-feature");
@@ -558,103 +543,6 @@ namespace Codex.Editor
                 $"[CodexQuestBuild] Enabled Meta boundaryless mode, retained focus-aware "
                 + $"startup, and added the initial Quest focus workaround for test package: "
                 + applicationIdentifier);
-        }
-
-        private static bool EnsureQuestImmersiveManifest(
-            XmlDocument document,
-            XmlNamespaceManager namespaceManager,
-            XmlNode manifest)
-        {
-            if (manifest == null)
-            {
-                return false;
-            }
-
-            bool changed = false;
-
-            XmlElement headTracking = document.SelectSingleNode(
-                $"/manifest/uses-feature[@android:name='{HeadTrackingFeature}']",
-                namespaceManager) as XmlElement;
-            if (headTracking == null)
-            {
-                headTracking = document.CreateElement("uses-feature");
-                headTracking.SetAttribute("name", AndroidNamespace, HeadTrackingFeature);
-                headTracking.SetAttribute("required", AndroidNamespace, "true");
-                manifest.PrependChild(headTracking);
-                changed = true;
-            }
-            else if (headTracking.GetAttribute("required", AndroidNamespace) != "true")
-            {
-                headTracking.SetAttribute("required", AndroidNamespace, "true");
-                changed = true;
-            }
-
-            XmlElement application = document.SelectSingleNode(
-                "/manifest/application", namespaceManager) as XmlElement;
-            if (application != null)
-            {
-                XmlElement applicationMode = document.SelectSingleNode(
-                    $"/manifest/application/meta-data[@android:name='{VrApplicationModeMetadata}']",
-                    namespaceManager) as XmlElement;
-                if (applicationMode == null)
-                {
-                    applicationMode = document.CreateElement("meta-data");
-                    applicationMode.SetAttribute("name", AndroidNamespace, VrApplicationModeMetadata);
-                    applicationMode.SetAttribute("value", AndroidNamespace, "vr_only");
-                    application.PrependChild(applicationMode);
-                    changed = true;
-                }
-                else if (applicationMode.GetAttribute("value", AndroidNamespace) != "vr_only")
-                {
-                    applicationMode.SetAttribute("value", AndroidNamespace, "vr_only");
-                    changed = true;
-                }
-            }
-
-            XmlElement activity = document.SelectSingleNode(
-                $"/manifest/application/activity[@android:name='{UnityPlayerActivity}']",
-                namespaceManager) as XmlElement;
-            if (activity != null)
-            {
-                XmlElement vrCategory = document.SelectSingleNode(
-                    $"/manifest/application/activity[@android:name='{UnityPlayerActivity}']"
-                    + $"/intent-filter/category[@android:name='{QuestVrCategory}']",
-                    namespaceManager) as XmlElement;
-                if (vrCategory == null)
-                {
-                    XmlElement intentFilter = document.SelectSingleNode(
-                        $"/manifest/application/activity[@android:name='{UnityPlayerActivity}']"
-                        + "/intent-filter",
-                        namespaceManager) as XmlElement;
-                    if (intentFilter != null)
-                    {
-                        vrCategory = document.CreateElement("category");
-                        vrCategory.SetAttribute("name", AndroidNamespace, QuestVrCategory);
-                        intentFilter.AppendChild(vrCategory);
-                        changed = true;
-                    }
-                }
-
-                XmlElement focusAware = document.SelectSingleNode(
-                    $"/manifest/application/activity[@android:name='{UnityPlayerActivity}']"
-                    + $"/meta-data[@android:name='{FocusAwareMetadata}']",
-                    namespaceManager) as XmlElement;
-                if (focusAware == null)
-                {
-                    focusAware = document.CreateElement("meta-data");
-                    focusAware.SetAttribute("name", AndroidNamespace, FocusAwareMetadata);
-                    focusAware.SetAttribute("value", AndroidNamespace, "true");
-                    activity.AppendChild(focusAware);
-                    changed = true;
-                }
-                else if (focusAware.GetAttribute("value", AndroidNamespace) != "true")
-                {
-                    focusAware.SetAttribute("value", AndroidNamespace, "true");
-                    changed = true;
-                }
-            }
-
-            return changed;
         }
 
         private static void ValidateQuestImmersiveManifest(
