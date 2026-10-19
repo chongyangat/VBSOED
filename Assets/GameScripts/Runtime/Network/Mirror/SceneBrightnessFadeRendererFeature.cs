@@ -6,8 +6,8 @@ namespace GameMain
 {
     /// <summary>
     /// Covers the actual XR viewport, independent of each eye's asymmetric
-    /// projection and near-plane geometry. It performs one XR-aware source copy
-    /// and one fullscreen multiply, with no per-object lighting work.
+    /// projection and near-plane geometry. It is one constant-color draw with
+    /// no texture copy, temporary render target, or per-object lighting work.
     /// </summary>
     [DisallowMultipleRendererFeature]
     public sealed class SceneBrightnessFadeRendererFeature : ScriptableRendererFeature
@@ -39,8 +39,8 @@ namespace GameMain
         private sealed class FadePass : ScriptableRenderPass
         {
             private Material m_Material;
-            private RTHandle m_Source;
             private bool m_ShaderErrorLogged;
+            private readonly MaterialPropertyBlock m_Properties = new MaterialPropertyBlock();
             private readonly ProfilingSampler m_Profiling = new ProfilingSampler("MOSAIC Scene Brightness");
             private static readonly int Brightness = Shader.PropertyToID("_SceneBrightness");
 
@@ -70,34 +70,13 @@ namespace GameMain
                     m_Material = CoreUtils.CreateEngineMaterial(shader);
                 }
 
-                ref CameraData cameraData = ref renderingData.cameraData;
-                RenderTextureDescriptor descriptor = cameraData.cameraTargetDescriptor;
-                descriptor.depthBufferBits = 0;
-                descriptor.msaaSamples = 1;
-                descriptor.bindMS = false;
-                descriptor.useMipMap = false;
-                descriptor.autoGenerateMips = false;
-                descriptor.enableRandomWrite = false;
-                descriptor.memoryless = RenderTextureMemoryless.None;
-                descriptor.useDynamicScale = false;
-                RenderingUtils.ReAllocateIfNeeded(
-                    ref m_Source,
-                    descriptor,
-                    FilterMode.Bilinear,
-                    TextureWrapMode.Clamp,
-                    name: "_MosaicSceneBrightnessSource");
-
-                m_Material.SetFloat(Brightness, brightness);
+                m_Properties.SetFloat(Brightness, brightness);
                 var cmd = CommandBufferPool.Get();
                 using (new ProfilingScope(cmd, m_Profiling))
                 {
-                    // Use URP's XR-aware Blitter instead of drawing directly to
-                    // the camera target. The direct DrawFullScreen path could
-                    // address the wrong multiview slice on Quest Vulkan and was
-                    // correlated with right-eye corruption/GPU page faults.
-                    RTHandle cameraColor = cameraData.renderer.cameraColorTargetHandle;
-                    Blitter.BlitCameraTexture(cmd, cameraColor, m_Source);
-                    Blitter.BlitCameraTexture(cmd, m_Source, cameraColor, m_Material, 0);
+                    // URP binds the current camera color target and XR viewport
+                    // for the pass. No Blit or temporary RT is allocated.
+                    CoreUtils.DrawFullScreen(cmd, m_Material, m_Properties);
                 }
                 context.ExecuteCommandBuffer(cmd);
                 CommandBufferPool.Release(cmd);
@@ -105,8 +84,6 @@ namespace GameMain
 
             public void Dispose()
             {
-                m_Source?.Release();
-                m_Source = null;
                 CoreUtils.Destroy(m_Material);
                 m_Material = null;
             }
