@@ -19,8 +19,6 @@ namespace GameLogic
         public const string HandPalmWristSummaryType = "HandPalmWristSummary";
         public const string ProductMovementType = "ProductMovement";
         public const string ProductLayoutEventsType = "ProductLayoutEvents";
-        public const string TrialEventsType = "TrialEvents";
-        public const string FunctionalVisionSessionType = "FunctionalVisionSession";
 
         private sealed class ArtifactDefinition
         {
@@ -78,17 +76,7 @@ namespace GameLogic
                 ProductLayoutEventsType,
                 "ProductLayoutEvents_*.jsonl",
                 "商品布局初始化与随机重置事件快照",
-                6),
-            new ArtifactDefinition(
-                TrialEventsType,
-                "TrialEvents_*.csv",
-                "标准化功能视觉试次原始命令事件（非光子时刻）",
-                6),
-            new ArtifactDefinition(
-                FunctionalVisionSessionType,
-                "FunctionalVision_*.session.json",
-                "功能视觉协议、随机顺序与时间语义清单",
-                7)
+                6)
         };
 
         /// <summary>
