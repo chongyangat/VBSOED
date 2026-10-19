@@ -41,6 +41,8 @@ namespace GameMain
             private Material m_Material;
             private RTHandle m_Source;
             private bool m_ShaderErrorLogged;
+            private bool m_RuntimeDisabled;
+            private bool m_RuntimeFailureLogged;
             private readonly ProfilingSampler m_Profiling = new ProfilingSampler("MOSAIC Scene Brightness");
             private static readonly int Brightness = Shader.PropertyToID("_SceneBrightness");
 
@@ -54,6 +56,13 @@ namespace GameMain
 
             public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
             {
+                // XR can enqueue this pass while the camera target is still being
+                // created (for example during OpenXR session startup). Do not
+                // keep throwing from Blitter in that window: a render-pass
+                // exception leaves URP's XR layout open and makes the app appear
+                // frozen. The fade is cosmetic, so failing closed is preferable
+                // to taking down the frame loop.
+                if (m_RuntimeDisabled) return;
                 if (!SceneBrightnessFade.TryGetQuestBrightness(out float brightness)) return;
                 if (m_Material == null)
                 {
@@ -80,27 +89,45 @@ namespace GameMain
                 descriptor.enableRandomWrite = false;
                 descriptor.memoryless = RenderTextureMemoryless.None;
                 descriptor.useDynamicScale = false;
+                RTHandle cameraColor = cameraData.renderer.cameraColorTargetHandle;
+                if (cameraColor == null) return;
+
                 RenderingUtils.ReAllocateIfNeeded(
                     ref m_Source,
                     descriptor,
                     FilterMode.Bilinear,
                     TextureWrapMode.Clamp,
                     name: "_MosaicSceneBrightnessSource");
+                if (m_Source == null || m_Source.rt == null || cameraColor.rt == null) return;
 
                 m_Material.SetFloat(Brightness, brightness);
                 var cmd = CommandBufferPool.Get();
-                using (new ProfilingScope(cmd, m_Profiling))
+                try
                 {
-                    // Use URP's XR-aware Blitter instead of drawing directly to
-                    // the camera target. The direct DrawFullScreen path could
-                    // address the wrong multiview slice on Quest Vulkan and was
-                    // correlated with right-eye corruption/GPU page faults.
-                    RTHandle cameraColor = cameraData.renderer.cameraColorTargetHandle;
-                    Blitter.BlitCameraTexture(cmd, cameraColor, m_Source);
-                    Blitter.BlitCameraTexture(cmd, m_Source, cameraColor, m_Material, 0);
+                    using (new ProfilingScope(cmd, m_Profiling))
+                    {
+                        // Use URP's XR-aware Blitter instead of drawing directly to
+                        // the camera target. The direct DrawFullScreen path could
+                        // address the wrong multiview slice on Quest Vulkan and was
+                        // correlated with right-eye corruption/GPU page faults.
+                        Blitter.BlitCameraTexture(cmd, cameraColor, m_Source);
+                        Blitter.BlitCameraTexture(cmd, m_Source, cameraColor, m_Material, 0);
+                    }
+                    context.ExecuteCommandBuffer(cmd);
                 }
-                context.ExecuteCommandBuffer(cmd);
-                CommandBufferPool.Release(cmd);
+                catch (System.ArgumentNullException exception)
+                {
+                    m_RuntimeDisabled = true;
+                    if (!m_RuntimeFailureLogged)
+                    {
+                        Debug.LogError("[SceneBrightnessFade] Disabled for this session because the XR camera target was unavailable: " + exception.Message);
+                        m_RuntimeFailureLogged = true;
+                    }
+                }
+                finally
+                {
+                    CommandBufferPool.Release(cmd);
+                }
             }
 
             public void Dispose()
@@ -109,6 +136,8 @@ namespace GameMain
                 m_Source = null;
                 CoreUtils.Destroy(m_Material);
                 m_Material = null;
+                m_RuntimeDisabled = false;
+                m_RuntimeFailureLogged = false;
             }
         }
     }
