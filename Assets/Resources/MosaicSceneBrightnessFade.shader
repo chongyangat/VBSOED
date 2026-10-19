@@ -9,30 +9,46 @@ Shader "Hidden/MOSAIC/SceneBrightnessFade"
             ZWrite Off
             ZTest Always
             Cull Off
-            // The source texture is sampled in the fragment shader and the
-            // result replaces the target. This avoids an extra fixed-function
-            // multiply when the pass is executed through URP Blitter.
-            Blend One Zero
+            // Multiply existing RGB in place and preserve compositor alpha.
+            Blend Zero SrcColor
             ColorMask RGB
 
             HLSLPROGRAM
             #pragma target 3.5
             #pragma vertex Vert
-            #pragma fragment FragBrightness
+            #pragma fragment Frag
             #pragma multi_compile_instancing
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 float _SceneBrightness;
             CBUFFER_END
 
-            half4 FragBrightness(Varyings input) : SV_Target
+            struct Attributes
+            {
+                uint vertexID : SV_VertexID;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+
+            Varyings Vert(Attributes input)
+            {
+                Varyings output;
+                UNITY_SETUP_INSTANCE_ID(input);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
+                output.positionCS = GetFullScreenTriangleVertexPosition(input.vertexID);
+                return output;
+            }
+
+            half4 Frag(Varyings input) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-                half4 color = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, input.texcoord);
-                color.rgb *= _SceneBrightness;
-                return color;
+                return half4(_SceneBrightness.xxx, 1);
             }
             ENDHLSL
         }
