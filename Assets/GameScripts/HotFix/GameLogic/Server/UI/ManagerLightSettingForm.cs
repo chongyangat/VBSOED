@@ -76,22 +76,12 @@ namespace GameLogic
             var panelRect = GetComponent<RectTransform>();
             if (panelRect == null) return;
 
-            // The original prefab was only tall enough for the lighting slider.
-            // Fixed-layout controls are created below it at runtime, so reserve
-            // enough room for both input fields and both action buttons.
-            m_ExpandedHeight = Mathf.Max(panelRect.sizeDelta.y, 250f);
+            m_ExpandedHeight = panelRect.sizeDelta.y;
             m_CollapsedHeight = m_Header.sizeDelta.y;
 
+            panelRect.sizeDelta = new Vector2(panelRect.sizeDelta.x, m_CollapsedHeight);
+            m_Content.gameObject.SetActive(false);
             CreateFixedLayoutControls();
-
-            // Keep the condition controls visible when the form opens.  The
-            // manager is a desktop-only control surface and relying on a
-            // pointer-hover event made the fields unreachable when the cursor
-            // was captured by the Game view or when the form was opened while
-            // the pointer was already over the panel.
-            m_IsExpanded = true;
-            panelRect.sizeDelta = new Vector2(panelRect.sizeDelta.x, m_ExpandedHeight);
-            m_Content.gameObject.SetActive(true);
         }
 
         public override void OnClose(bool isShutdown, object userData)
@@ -121,7 +111,7 @@ namespace GameLogic
         private void CreateFixedLayoutControls()
         {
             if (m_Content == null) return;
-            m_ExpandedHeight = Mathf.Max(m_ExpandedHeight, 250f);
+            m_ExpandedHeight = Mathf.Max(m_ExpandedHeight, 220f);
             if (m_DifficultyInput == null)
             {
                 m_DifficultyInput = CreateInputField("Difficulty (S/M/H)", new Vector2(-82f, -28f), new Vector2(145f, 28f), "S");
