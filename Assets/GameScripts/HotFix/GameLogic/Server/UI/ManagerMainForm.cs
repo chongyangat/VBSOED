@@ -245,6 +245,12 @@ namespace GameLogic
             if (isOn)
             {
 #if MANAGER_SERVER
+                if (!MainLogicSystem.ProductLayoutRecordingAllowed)
+                {
+                    Log.Warning("Recording blocked: " + MainLogicSystem.ProductLayoutStatus);
+                    m_RecordToggle.SetIsOnWithoutNotify(false);
+                    return;
+                }
                 if (QuestSystemEyeCalibrationGate.IsBusy)
                 {
                     Log.Warning("Finish and exit Quest system eye calibration before starting Recording.");

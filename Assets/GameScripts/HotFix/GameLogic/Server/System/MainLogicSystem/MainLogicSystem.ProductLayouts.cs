@@ -1,0 +1,495 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using Cysharp.Threading.Tasks;
+using GameMain;
+using Mirror;
+using UnityEngine;
+using UnityGameFramework.Runtime;
+using Object = UnityEngine.Object;
+
+namespace GameLogic
+{
+    public sealed partial class MainLogicSystem
+    {
+        // Uses the existing reliable player RPC/Command channel: no new AOT wire types.
+        private const string LayoutChannel = "FixedProductLayoutV1";
+        private int m_LayoutGeneration;
+        private string m_LayoutStatus = "Original layout. Select S/M/H and 1/2/3.";
+        private ProductLayoutInteractionGuard m_LayoutInteractionGuard;
+
+        [Serializable]
+        private sealed class LayoutControl
+        {
+            public int version = 1;
+            public int scene;
+            public string token;
+            public string phase;
+            public string hash;
+            public int count;
+            public bool ok;
+            public string reason;
+        }
+
+        private struct SpawnProof
+        {
+            public int Id;
+            public uint NetId;
+            public Vector3 Position;
+            public Quaternion Rotation;
+        }
+
+        private static string HashSpawns(IEnumerable<SpawnProof> proofs)
+        {
+            using (var stream = new MemoryStream())
+            {
+                using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, true))
+                    foreach (var proof in proofs.OrderBy(p => p.Id))
+                    {
+                        writer.Write(proof.Id); writer.Write(proof.NetId);
+                        writer.Write(proof.Position.x); writer.Write(proof.Position.y); writer.Write(proof.Position.z);
+                        writer.Write(proof.Rotation.x); writer.Write(proof.Rotation.y);
+                        writer.Write(proof.Rotation.z); writer.Write(proof.Rotation.w);
+                    }
+                using (var sha = SHA256.Create())
+                    return BitConverter.ToString(sha.ComputeHash(stream.ToArray())).Replace("-", "").ToLowerInvariant();
+            }
+        }
+
+        private void SendLayoutControl(LayoutControl control, ECallState call)
+        {
+            GameModule.Event.Fire(NetSyncStateWillChangeEventArgs.EventId,
+                NetSyncStateWillChangeEventArgs.Create(LayoutChannel, control.phase, call, true, control));
+        }
+
+        private static string GetLayoutBusinessBlocker()
+        {
+            // A layout change replaces product identities. Basket/register state
+            // belongs to the current shopping task and cannot retain those refs.
+            // This runs only for an explicit prepare, never on the frame loop.
+            foreach (var basket in Object.FindObjectsOfType<VBSOED.ShoppingBasket>(true))
+                if (basket.GetScannedProductCount() != 0)
+                    return "Empty the shopping basket and clear scanned items, or start a new trial before changing layouts.";
+            foreach (var register in Object.FindObjectsOfType<CashRegister>(true))
+                if (register.GetTotalAmount() != 0)
+                    return "Clear scanned items at checkout, or start a new trial before changing layouts.";
+            return null;
+        }
+
+        private bool HandleProductLayoutMessage(NetSyncStateChangedEventArgs args)
+        {
+            if (args.StateName != LayoutChannel) return false;
+            try
+            {
+                var message = JsonUtility.FromJson<LayoutControl>(args.UserData as string ?? "");
+                if (message == null || message.version != 1 || string.IsNullOrEmpty(message.token)
+                    || message.scene != m_CurSelSceneId || !m_IsTrialStarted) return true;
+#if MANAGER_SERVER
+                if (m_LayoutRequest != null && message.token == m_LayoutRequest.token
+                    && ((m_LayoutRequest.phase == "prepare" && message.phase == "ready")
+                        || (m_LayoutRequest.phase == "verify" && message.phase == "applied")))
+                    m_LayoutReply = message;
+#else
+                HandleQuestLayoutControl(message);
+#endif
+            }
+            catch (Exception exception) { Log.Warning("[FixedLayout] Invalid control: " + exception.Message); }
+            return true;
+        }
+
+#if MANAGER_SERVER
+        private LayoutControl m_LayoutRequest;
+        private LayoutControl m_LayoutReply;
+        private string m_LayoutDifficulty = "";
+        private string m_LayoutId = "ORIGINAL";
+        private string m_LayoutHash = "";
+        private string m_LayoutSyncStatus = "unknown";
+        private int m_LayoutVersion = 1;
+        public static string ProductLayoutStatus => Instance?.m_LayoutStatus ?? "No active experiment.";
+        public static bool ProductLayoutBusy => Instance != null && Instance.m_ProductLayoutResetInProgress;
+        public static bool ProductLayoutRecordingAllowed => !ProductLayoutBusy
+            && (Instance == null || Instance.m_LayoutSyncStatus != "failed");
+        public static bool ProductLayoutAvailable => Instance != null && Instance.m_IsTrialStarted
+            && Instance.IsProductSpawnList() && Instance.m_SpawnedNetObjsList.Count > 0;
+        public static bool RequestFixedProductLayout(string difficulty, int variant) =>
+            Instance != null && Instance.TryLoadFixedLayout(difficulty, variant, false);
+        public static bool RequestOriginalProductLayout() =>
+            Instance != null && Instance.TryLoadFixedLayout("", 0, true);
+        public static bool RequestProductLayoutReset() => RequestFixedProductLayout("M", 1);
+
+        private bool TryLoadFixedLayout(string difficulty, int variant, bool original)
+        {
+            if (!ProductLayoutAvailable || ProductLayoutBusy || !NetworkServer.active)
+                return RejectLayout("No active supermarket, or a layout is already loading.");
+            if (!original && m_CurSelScene.Path != "Assets/AssetRaw/Scenes/Supermarket/SupermarketForZBLib2.unity")
+                return RejectLayout("Fixed S/M/H layouts are validated only for SupermarketForZBLib2. Use Restore Original here.");
+            string businessBlocker = GetLayoutBusinessBlocker();
+            if (businessBlocker != null) return RejectLayout(businessBlocker);
+            var configs = GetSpawnObjsForScene(m_CurSelScene.ObjsSpawnListId);
+            FixedProductLayoutCatalog.Snapshot snapshot;
+            string error;
+            bool valid = original
+                ? FixedProductLayoutCatalog.TryBuildOriginal(configs, out snapshot, out error)
+                : FixedProductLayoutCatalog.TryBuild(difficulty, variant, configs, out snapshot, out error);
+            if (!valid) return RejectLayout(error);
+            if (m_SpawnedNetObjsList.Count != configs.Count || m_SpawnedNetObjsList.Any(
+                item => item.m_Prefab == null || item.m_Instance == null
+                    || item.m_Instance.GetComponent<NetworkIdentity>() == null))
+                return RejectLayout("Products are not fully loaded. Wait for scene entry to finish.");
+            var remotes = NetworkServer.connections.Values.Where(c => c != null && c != NetworkServer.localConnection).ToList();
+            if (remotes.Count > 1 || remotes.Any(c => !c.isAuthenticated || !c.isReady || c.identity == null))
+                return RejectLayout("Wait for exactly one ready Quest (or use PC-only preview).");
+            m_ProductLayoutResetInProgress = true;
+            m_LayoutStatus = "Preparing " + snapshot.LayoutId + "; waiting for Quest.";
+            LoadFixedLayoutAsync(snapshot, original, remotes.FirstOrDefault(), m_LayoutGeneration).Forget();
+            return true;
+        }
+
+        private bool RejectLayout(string reason)
+        {
+            m_LayoutStatus = "Not applied: " + reason;
+            Log.Warning("[FixedLayout] " + m_LayoutStatus);
+            return false;
+        }
+
+        private async UniTask<bool> WaitForLayoutReply(string phase, int generation, NetworkConnectionToClient remote)
+        {
+            float deadline = Time.realtimeSinceStartup + 8f;
+            float resendAt = 0f;
+            while (generation == m_LayoutGeneration && m_IsTrialStarted && Time.realtimeSinceStartup < deadline)
+            {
+                if (remote == null || !NetworkServer.connections.TryGetValue(remote.connectionId, out var live)
+                    || live != remote || !live.isReady) return false;
+                if (m_LayoutReply != null && m_LayoutReply.phase == phase) return m_LayoutReply.ok;
+                if (Time.realtimeSinceStartup >= resendAt)
+                {
+                    SendLayoutControl(m_LayoutRequest, ECallState.CLIENT_RPC);
+                    resendAt = Time.realtimeSinceStartup + 0.75f;
+                }
+                await UniTask.Delay(100, ignoreTimeScale: true);
+            }
+            return false;
+        }
+
+        private async UniTask LoadFixedLayoutAsync(FixedProductLayoutCatalog.Snapshot snapshot,
+            bool original, NetworkConnectionToClient remote, int generation)
+        {
+            GameObject staging = null;
+            bool applied = false;
+            try
+            {
+                // Build and validate every replacement BEFORE unspawning live stock.
+                staging = new GameObject("FixedLayoutStaging");
+                staging.SetActive(false);
+                var replacements = new List<NetworkSpawnObj>();
+                foreach (var source in m_SpawnedNetObjsList.OrderBy(item => item.id))
+                {
+                    var pose = snapshot.Placements[source.id];
+                    var clone = Instantiate(source.id, source.m_Prefab, source.m_Config,
+                        pose.Position, Quaternion.Euler(pose.Rotation), staging.transform);
+                    clone.SetActive(true); // inactive parent keeps physics and OnEnable dormant
+                    if (clone.GetComponent<NetworkIdentity>() == null
+                        || clone.GetComponentsInChildren<Product>(true).Length != 1)
+                        throw new InvalidOperationException("Product prefab has no unique network Product: " + source.id);
+                    replacements.Add(new NetworkSpawnObj { id = source.id, m_Config = source.m_Config,
+                        m_Prefab = source.m_Prefab, m_IsLoadAsAssetOnly = true, m_Instance = clone });
+                }
+                m_LayoutRequest = new LayoutControl { scene = m_CurSelSceneId, token = Guid.NewGuid().ToString("N"),
+                    phase = "prepare", hash = snapshot.LayoutHash, count = replacements.Count };
+                m_LayoutReply = null;
+                if (remote != null && !await WaitForLayoutReply("ready", generation, remote))
+                {
+                    if (generation == m_LayoutGeneration)
+                        RejectLayout(m_LayoutReply?.reason ?? "Quest did not confirm. Update/reconnect Quest; original layout retained.");
+                    return;
+                }
+                if (generation != m_LayoutGeneration || !m_IsTrialStarted) return;
+                // Preparing can wait several seconds. Recheck local task state
+                // immediately before modifying any network object.
+                string businessBlocker = GetLayoutBusinessBlocker();
+                if (businessBlocker != null) { RejectLayout(businessBlocker); return; }
+                ProductMovementRecorder.Instance.BeginLayoutReset();
+                m_LayoutSyncStatus = remote != null ? "pending" : "pc-only";
+                if (!TryCommitProductLayout(snapshot, replacements, original)) return;
+                applied = true;
+                ProductMovementRecorder.Instance.EndLayoutReset(true);
+                if (remote != null)
+                {
+                    m_LayoutStatus = snapshot.LayoutId + " loaded on PC; verifying Quest spawns.";
+                    m_LayoutRequest.phase = "verify";
+                    m_LayoutRequest.hash = HashSpawns(replacements.Select(item => new SpawnProof {
+                        Id = item.id, NetId = item.m_Instance.GetComponent<NetworkIdentity>().netId,
+                        Position = item.m_Instance.transform.localPosition, Rotation = item.m_Instance.transform.localRotation }));
+                    m_LayoutReply = null;
+                    if (!await WaitForLayoutReply("applied", generation, remote))
+                    {
+                        if (generation == m_LayoutGeneration)
+                        {
+                            SetProductLayoutSyncStatus("failed");
+                            m_LayoutStatus = "PC applied " + snapshot.LayoutId + "; Quest NOT confirmed. "
+                                + (m_LayoutReply?.reason ?? "Check connection before recording.");
+                        }
+                        return;
+                    }
+                    if (generation == m_LayoutGeneration) SetProductLayoutSyncStatus("verified");
+                }
+                if (generation == m_LayoutGeneration)
+                    m_LayoutStatus = snapshot.LayoutId + (remote != null
+                        ? " applied and verified on PC + Quest." : " applied on PC only (no Quest connected).");
+            }
+            catch (Exception exception)
+            {
+                if (generation == m_LayoutGeneration)
+                {
+                    SetProductLayoutSyncStatus("failed");
+                    m_LayoutStatus = "Layout failed: " + exception.Message;
+                }
+                Log.Error("[FixedLayout] " + exception);
+            }
+            finally
+            {
+                if (staging != null) Object.Destroy(staging);
+                if (generation == m_LayoutGeneration)
+                {
+                    if (remote != null && m_LayoutRequest != null && NetworkServer.active)
+                    {
+                        m_LayoutRequest.phase = "release";
+                        SendLayoutControl(m_LayoutRequest, ECallState.CLIENT_RPC);
+                    }
+                    m_LayoutRequest = null; m_LayoutReply = null;
+                    ProductMovementRecorder.Instance.EndLayoutReset(applied);
+                    m_ProductLayoutResetInProgress = false;
+                }
+            }
+        }
+
+        private void SetProductLayoutSyncStatus(string status)
+        {
+            m_LayoutSyncStatus = status;
+            ProductMovementRecorder.Instance.UpdateLayoutSyncStatus(m_ProductLayoutRevision, status);
+        }
+
+        private static bool IsLiveServerProduct(GameObject instance)
+        {
+            if (instance == null) return false;
+            var identity = instance.GetComponent<NetworkIdentity>();
+            return identity != null && identity.netId != 0 && identity.isServer
+                && NetworkServer.spawned.TryGetValue(identity.netId, out var registered)
+                && registered == identity;
+        }
+
+        private static void SpawnAndVerifyProduct(NetworkSpawnObj item)
+        {
+            if (item.m_Instance == null)
+                throw new InvalidOperationException("Product instance is missing: " + item.id);
+            item.m_Instance.SetActive(true);
+            if (!IsLiveServerProduct(item.m_Instance)) NetworkServer.Spawn(item.m_Instance);
+            // Mirror Spawn is void and can log an error then return. Never treat
+            // such a refusal as a successful layout, especially in PC-only mode.
+            if (!IsLiveServerProduct(item.m_Instance))
+                throw new InvalidOperationException("Network spawn failed for product " + item.id);
+        }
+
+        private bool TryCommitProductLayout(FixedProductLayoutCatalog.Snapshot snapshot,
+            List<NetworkSpawnObj> replacements, bool original)
+        {
+            var previous = m_SpawnedNetObjsList;
+            var previousPlacements = m_ActiveProductPlacements;
+            int previousRevision = m_ProductLayoutRevision;
+            string previousDifficulty = m_LayoutDifficulty;
+            string previousId = m_LayoutId;
+            string previousHash = m_LayoutHash;
+            int previousVersion = m_LayoutVersion;
+            try
+            {
+                // One main-thread batch with no await/physics step. UnSpawn keeps
+                // the actual old instances available until the commit succeeds.
+                foreach (var item in previous)
+                {
+                    item.m_Instance.SetActive(false);
+                    NetworkServer.UnSpawn(item.m_Instance);
+                    if (IsLiveServerProduct(item.m_Instance))
+                        throw new InvalidOperationException("Could not unspawn product " + item.id);
+                }
+                m_SpawnedNetObjsList = replacements;
+                foreach (var item in replacements)
+                {
+                    item.m_Instance.transform.SetParent(null, true);
+                    SpawnAndVerifyProduct(item);
+                }
+                Physics.SyncTransforms();
+                m_ActiveProductPlacements = snapshot.Placements.ToDictionary(pair => pair.Key,
+                    pair => new SpawnPlacement { Position = pair.Value.Position, Rotation = pair.Value.Rotation });
+                ++m_ProductLayoutRevision;
+                m_LayoutDifficulty = snapshot.Difficulty;
+                m_LayoutId = snapshot.LayoutId;
+                m_LayoutHash = snapshot.LayoutHash;
+                m_LayoutVersion = snapshot.LayoutVersion;
+                RecordProductLayoutEvent(original ? "OriginalLayoutRestored" : "FixedLayoutLoaded", 0);
+            }
+            catch (Exception exception)
+            {
+                SetProductLayoutSyncStatus("failed");
+                var recoveryErrors = new List<string>();
+                // Continue cleanup/restoration after an individual failure so a
+                // single bad object cannot abandon all remaining shelf stock.
+                foreach (var item in replacements)
+                {
+                    try
+                    {
+                        if (item.m_Instance == null) continue;
+                        item.m_Instance.SetActive(false);
+                        if (IsLiveServerProduct(item.m_Instance)) NetworkServer.Destroy(item.m_Instance);
+                        else Object.Destroy(item.m_Instance);
+                    }
+                    catch (Exception cleanupError) { recoveryErrors.Add("cleanup " + item.id + ": " + cleanupError.Message); }
+                }
+                m_SpawnedNetObjsList = previous;
+                m_ActiveProductPlacements = previousPlacements;
+                m_LayoutDifficulty = previousDifficulty;
+                m_LayoutId = previousId;
+                m_LayoutHash = previousHash;
+                m_LayoutVersion = previousVersion;
+                foreach (var item in previous)
+                {
+                    try { SpawnAndVerifyProduct(item); }
+                    catch (Exception restoreError) { recoveryErrors.Add("restore " + item.id + ": " + restoreError.Message); }
+                }
+                Physics.SyncTransforms();
+                // Preserve condition metadata, but a respawn/rollback is a new
+                // replay boundary. The recorder captures actual restored poses.
+                m_ProductLayoutRevision = Math.Max(m_ProductLayoutRevision, previousRevision) + 1;
+                try { RecordProductLayoutEvent("LayoutApplyRolledBack", 0); }
+                catch (Exception recordError) { recoveryErrors.Add("rollback record: " + recordError.Message); }
+                m_LayoutStatus = recoveryErrors.Count == 0
+                    ? "Layout failed; previous PC layout restored. Quest restoration NOT confirmed. Reconnect/start a new trial. " + exception.Message
+                    : "Layout failed AND recovery is incomplete. Stop this trial. " + string.Join("; ", recoveryErrors);
+                Log.Error("[FixedLayout] " + m_LayoutStatus + "\n" + exception);
+                return false;
+            }
+
+            // They have already been unspawned. Destroying server-only backups
+            // now must not send a second network destroy for the old identities.
+            foreach (var item in previous) Object.Destroy(item.m_Instance);
+            return true;
+        }
+#else
+        private LayoutControl m_QuestLayoutRequest;
+        private float m_QuestLayoutDeadline;
+        private readonly Dictionary<uint, SpawnProof> m_LayoutSpawnProofs = new Dictionary<uint, SpawnProof>();
+        public static string ProductLayoutStatus => "Layouts are controlled by the PC.";
+        public static bool ProductLayoutBusy => false;
+        public static bool ProductLayoutRecordingAllowed => true;
+        public static bool ProductLayoutAvailable => false;
+        public static bool RequestFixedProductLayout(string difficulty, int variant) => false;
+        public static bool RequestOriginalProductLayout() => false;
+        public static bool RequestProductLayoutReset() => false;
+
+        private void RegisterLayoutSpawn(SpawnMessage message, GameObject instance)
+        {
+            m_LayoutSpawnProofs[message.netId] = new SpawnProof {
+                NetId = message.netId, Position = message.position, Rotation = message.rotation };
+            if (m_LayoutInteractionGuard != null) m_LayoutInteractionGuard.TryAdd(instance, true);
+        }
+
+        private void HandleQuestLayoutControl(LayoutControl request)
+        {
+            if (request.phase == "release")
+            {
+                if (m_QuestLayoutRequest?.token == request.token) ReleaseQuestLayoutGuard();
+                return;
+            }
+            if (request.phase == "prepare")
+            {
+                if (m_QuestLayoutRequest?.token == request.token)
+                {
+                    m_QuestLayoutDeadline = Time.realtimeSinceStartup + 12f;
+                    ReplyLayout(request, "ready", true, "");
+                    return;
+                }
+                ReleaseQuestLayoutGuard();
+                string businessBlocker = GetLayoutBusinessBlocker();
+                if (businessBlocker != null)
+                {
+                    ReplyLayout(request, "ready", false, businessBlocker);
+                    return;
+                }
+                var roots = NetworkClient.spawned.Values.Where(identity => identity != null
+                    && identity.gameObject.activeInHierarchy && identity.GetComponentInChildren<Product>() != null).ToList();
+                bool ready = roots.Count == request.count && request.count > 0;
+                m_LayoutInteractionGuard = new ProductLayoutInteractionGuard();
+                foreach (var identity in roots)
+                    if (!m_LayoutInteractionGuard.TryAdd(identity.gameObject)) ready = false;
+                if (!ready)
+                {
+                    ReleaseQuestLayoutGuard();
+                    ReplyLayout(request, "ready", false, "Release all products and wait for scene loading.");
+                    return;
+                }
+                m_QuestLayoutRequest = request;
+                m_QuestLayoutDeadline = Time.realtimeSinceStartup + 12f;
+                ReplyLayout(request, "ready", true, "");
+            }
+            else if (request.phase == "verify" && m_QuestLayoutRequest?.token == request.token)
+            {
+                m_QuestLayoutDeadline = Time.realtimeSinceStartup + 12f;
+                var proofs = new List<SpawnProof>();
+                bool valid = true;
+                foreach (var identity in NetworkClient.spawned.Values)
+                {
+                    if (identity == null || !identity.gameObject.activeInHierarchy) continue;
+                    var product = identity.GetComponentInChildren<Product>();
+                    if (product == null) continue;
+                    if (!m_LayoutSpawnProofs.TryGetValue(identity.netId, out var proof)) { valid = false; break; }
+                    // Compare live pose too, so a post-spawn overwrite cannot silently pass the ACK.
+                    if (Vector3.Distance(identity.transform.localPosition, proof.Position) > 0.001f
+                        || Quaternion.Angle(identity.transform.localRotation, proof.Rotation) > 0.1f) valid = false;
+                    proof.Id = product.Id;
+                    proofs.Add(proof);
+                }
+                valid &= proofs.Count == request.count && HashSpawns(proofs) == request.hash;
+                ReplyLayout(request, "applied", valid, valid ? "" : "Product count, IDs or spawn poses differ.");
+            }
+        }
+
+        private void ReplyLayout(LayoutControl request, string phase, bool ok, string reason)
+        {
+            SendLayoutControl(new LayoutControl { scene = request.scene, token = request.token,
+                phase = phase, ok = ok, reason = reason }, ECallState.CMD);
+        }
+
+        private void ReleaseQuestLayoutGuard()
+        {
+            m_LayoutInteractionGuard?.Dispose();
+            m_LayoutInteractionGuard = null;
+            m_QuestLayoutRequest = null;
+        }
+#endif
+
+        private void UpdateProductLayoutState()
+        {
+#if !MANAGER_SERVER
+            if (m_QuestLayoutRequest != null && (!NetworkClient.isConnected || Time.realtimeSinceStartup > m_QuestLayoutDeadline))
+                ReleaseQuestLayoutGuard();
+#endif
+        }
+
+        private void ClearProductLayoutState()
+        {
+            ++m_LayoutGeneration;
+            m_LayoutInteractionGuard?.Dispose();
+            m_LayoutInteractionGuard = null;
+            m_LayoutStatus = "Original layout. Select S/M/H and 1/2/3.";
+#if MANAGER_SERVER
+            m_LayoutRequest = null; m_LayoutReply = null;
+            m_LayoutId = "ORIGINAL"; m_LayoutDifficulty = ""; m_LayoutHash = ""; m_LayoutVersion = 1;
+            m_LayoutSyncStatus = "unknown";
+#else
+            m_QuestLayoutRequest = null;
+            m_LayoutSpawnProofs.Clear();
+#endif
+        }
+    }
+}

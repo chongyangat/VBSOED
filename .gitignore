@@ -53,6 +53,7 @@
 /.idea/
 /.vscode/
 *.csproj
+!/Tools/FixedProductLayoutSmoke/FixedProductLayoutSmoke.csproj
 *.sln
 *.suo
 *.user

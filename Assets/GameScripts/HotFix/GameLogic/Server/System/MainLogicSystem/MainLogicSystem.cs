@@ -28,7 +28,7 @@ namespace GameLogic
     /// 主逻辑系统。
     /// TODO 项目赶进度关系，没时间拆分内容，导致单个代码文件内容过多
     /// </summary>
-    public sealed class MainLogicSystem : BaseLogicSys<MainLogicSystem>
+    public sealed partial class MainLogicSystem : BaseLogicSys<MainLogicSystem>
     {
         private const string RemoteQuestRecenterStateName = "RemoteQuestRecenter";
 
@@ -608,6 +608,8 @@ namespace GameLogic
                 return;
             }
 
+            if (HandleProductLayoutMessage(ne)) return;
+
             if (ne.StateName == RemoteQuestRecenterStateName)
             {
 #if !MANAGER_SERVER
@@ -895,89 +897,10 @@ namespace GameLogic
 
 #if MANAGER_SERVER
 
-        private const int ProductLayoutColumnCount = 4;
-        private const int ProductLayoutRowCount = 5;
-        // 商品在同一格内若共享近似的平面坐标，则表示它们是初始化时的
-        // 上下堆叠组。组内商品必须一起移动，否则随机化会把上层商品
-        // 换到另一个平面槽位，产生悬空或穿板。
-        private const float ProductStackPositionTolerance = 0.01f;
-        // 货架几何边界：四个等价货架的分界约为 X=-0.7/0/0.7；五层分界约为 Y=0.3/0.7/1.0/1.4。
-        private static readonly float[] ProductLayoutColumnBoundaries = { -0.7f, 0f, 0.7f };
-        private static readonly float[] ProductLayoutRowBoundaries = { 0.3f, 0.7f, 1.0f, 1.4f };
-
         private sealed class SpawnPlacement
         {
             public Vector3 Position;
             public Vector3 Rotation;
-        }
-
-        private sealed class ProductGrid
-        {
-            public readonly List<KeyValuePair<int, cfg.ObjBase>> Items = new();
-
-            public void Add(KeyValuePair<int, cfg.ObjBase> item)
-            {
-                Items.Add(item);
-            }
-        }
-
-        private static List<List<KeyValuePair<int, cfg.ObjBase>>> BuildProductStackGroups(ProductGrid grid)
-        {
-            var groups = new List<List<KeyValuePair<int, cfg.ObjBase>>>();
-            foreach (var item in grid.Items.OrderBy(item => item.Key))
-            {
-                var itemPosition = item.Value.Position;
-                List<KeyValuePair<int, cfg.ObjBase>> matchingGroup = null;
-                foreach (var group in groups)
-                {
-                    var groupAnchor = group[0].Value.Position;
-                    if (Mathf.Abs(itemPosition.X - groupAnchor.X) <= ProductStackPositionTolerance
-                        && Mathf.Abs(itemPosition.Z - groupAnchor.Z) <= ProductStackPositionTolerance)
-                    {
-                        matchingGroup = group;
-                        break;
-                    }
-                }
-
-                if (matchingGroup == null)
-                {
-                    matchingGroup = new List<KeyValuePair<int, cfg.ObjBase>>();
-                    groups.Add(matchingGroup);
-                }
-                matchingGroup.Add(item);
-            }
-
-            foreach (var group in groups)
-            {
-                group.Sort((left, right) =>
-                {
-                    int yComparison = left.Value.Position.Y.CompareTo(right.Value.Position.Y);
-                    return yComparison != 0 ? yComparison : left.Key.CompareTo(right.Key);
-                });
-            }
-            return groups;
-        }
-
-        private static string GetProductStackSignature(ProductGrid grid)
-        {
-            return string.Join(",", BuildProductStackGroups(grid)
-                .Select(group => group.Count)
-                .OrderByDescending(count => count));
-        }
-
-        private sealed class ProductAxisBand
-        {
-            public readonly List<KeyValuePair<int, cfg.ObjBase>> Items = new();
-            public float Min = float.MaxValue;
-            public float Max = float.MinValue;
-
-            public void Add(KeyValuePair<int, cfg.ObjBase> item, float value)
-            {
-                Items.Add(item);
-                Min = Mathf.Min(Min, value);
-                Max = Mathf.Max(Max, value);
-            }
-
         }
 
         private Dictionary<int, SpawnPlacement> m_ActiveProductPlacements;
@@ -1054,6 +977,12 @@ namespace GameLogic
                 return;
             }
 
+            if (m_LayoutId == "ORIGINAL" && string.IsNullOrEmpty(m_LayoutHash)
+                && FixedProductLayoutCatalog.TryBuildOriginal(objConfigsList, out var original, out _))
+                m_LayoutHash = original.LayoutHash;
+            var liveProducts = m_SpawnedNetObjsList
+                .Where(item => item.m_Instance != null && item.m_Instance.activeInHierarchy)
+                .ToDictionary(item => item.id, item => item.m_Instance.transform);
             var placements = objConfigsList
                 .OrderBy(item => item.Key)
                 .Select(item =>
@@ -1072,6 +1001,13 @@ namespace GameLogic
                         position = placement.Position;
                         rotation = placement.Rotation;
                     }
+                    // Store what was actually applied, including recovery after
+                    // a failed transaction, rather than a regenerated seed pose.
+                    if (liveProducts.TryGetValue(item.Key, out var live))
+                    {
+                        position = live.position;
+                        rotation = live.eulerAngles;
+                    }
 
                     return new ProductMovementRecorder.LayoutPlacement(
                         item.Key,
@@ -1087,7 +1023,8 @@ namespace GameLogic
                 m_CurSelScene.Path,
                 m_ProductLayoutRevision,
                 seed,
-                placements);
+                placements,
+                m_LayoutDifficulty, m_LayoutId, m_LayoutVersion, m_LayoutHash, m_LayoutSyncStatus);
         }
 
         private bool IsProductSpawnList()
@@ -1101,274 +1038,7 @@ namespace GameLogic
             return spawnConfig != null && spawnConfig.Type == EObjType.PRODUCT;
         }
 
-        private int CreateProductLayoutSeed()
-        {
-            m_ProductLayoutRevision++;
-            return unchecked(System.Environment.TickCount
-                ^ (m_ProductLayoutRevision * 486187739)
-                ^ m_CurSelSceneId);
-        }
-
-        private Dictionary<int, SpawnPlacement> BuildProductLayout(
-            Dictionary<int, cfg.ObjBase> objConfigsList,
-            int seed)
-        {
-            var orderedConfigs = objConfigsList.OrderBy(item => item.Key).ToList();
-            // 当前超市场景由四个等价货架、每个五层组成；每个商品格保留自己的局部槽位。
-            var xBands = BuildAxisBands(orderedConfigs, item => item.Value.Position.X, ProductLayoutColumnBoundaries);
-            var yBands = BuildAxisBands(orderedConfigs, item => item.Value.Position.Y, ProductLayoutRowBoundaries);
-            if (xBands.Count != ProductLayoutColumnCount || yBands.Count != ProductLayoutRowCount)
-            {
-                Log.Warning($"[ProductLayout] expected {ProductLayoutColumnCount}x{ProductLayoutRowCount} grids "
-                    + $"but found {xBands.Count}x{yBands.Count}; reset skipped");
-                return null;
-            }
-
-            var grids = new List<ProductGrid>(xBands.Count * yBands.Count);
-            for (int columnIndex = 0; columnIndex < xBands.Count; columnIndex++)
-            {
-                for (int rowIndex = 0; rowIndex < yBands.Count; rowIndex++)
-                {
-                    var grid = new ProductGrid();
-                    foreach (var item in orderedConfigs)
-                    {
-                        int itemColumn = FindBandIndex(xBands, item.Value.Position.X);
-                        int itemRow = FindBandIndex(yBands, item.Value.Position.Y);
-                        if (itemColumn == columnIndex && itemRow == rowIndex)
-                        {
-                            grid.Add(item);
-                        }
-                    }
-                    if (grid.Items.Count == 0)
-                    {
-                        Log.Warning($"[ProductLayout] grid ({columnIndex},{rowIndex}) is empty; reset skipped");
-                        return null;
-                    }
-                    grids.Add(grid);
-                }
-            }
-
-            var random = new System.Random(seed);
-            // 第一层随机化：只在同一层、商品数量和堆叠结构相同的格子之间交换目标格。
-            // 四个货梯在同一层等价；不同层的层板间距和容量不同，跨层交换会让
-            // 商品穿板或碰撞体重叠。堆叠结构也必须相同，否则上下商品无法一起落在
-            // 目标格子的有效支撑位置上。
-            var targetGridIndices = new int[grids.Count];
-            foreach (var gridGroup in Enumerable.Range(0, grids.Count)
-                .GroupBy(index => new
-                {
-                    Row = index % yBands.Count,
-                    Signature = GetProductStackSignature(grids[index])
-                }))
-            {
-                var shuffledIndices = gridGroup.ToList();
-                Shuffle(shuffledIndices, random);
-                var sourceIndices = gridGroup.ToList();
-                for (int groupIndex = 0; groupIndex < sourceIndices.Count; groupIndex++)
-                {
-                    targetGridIndices[sourceIndices[groupIndex]] = shuffledIndices[groupIndex];
-                }
-            }
-
-            var placements = new Dictionary<int, SpawnPlacement>(orderedConfigs.Count);
-            var gridCounts = new List<int>(grids.Count);
-            for (int gridIndex = 0; gridIndex < grids.Count; gridIndex++)
-            {
-                var grid = grids[gridIndex];
-                var sourceGroups = BuildProductStackGroups(grid);
-                var targetGrid = grids[targetGridIndices[gridIndex]];
-                // 第二层随机化：在格子内部交换堆叠组的平面槽位。组内每个商品
-                // 都保留相对源组锚点的偏移，因此上下商品会共同移动，不会被拆开。
-                var targetGroups = BuildProductStackGroups(targetGrid);
-                Shuffle(targetGroups, random);
-
-                for (int groupIndex = 0; groupIndex < sourceGroups.Count; groupIndex++)
-                {
-                    var sourceGroup = sourceGroups[groupIndex];
-                    var targetGroup = targetGroups[groupIndex];
-                    Vector3 sourceGroupAnchor = AverageProductPosition(sourceGroup);
-                    Vector3 targetGroupAnchor = AverageProductPosition(targetGroup);
-                    foreach (var sourceItem in sourceGroup)
-                    {
-                        Vector3 sourcePosition = new Vector3(
-                            sourceItem.Value.Position.X,
-                            sourceItem.Value.Position.Y,
-                            sourceItem.Value.Position.Z);
-                        placements[sourceItem.Key] = new SpawnPlacement
-                        {
-                            Position = targetGroupAnchor + sourcePosition - sourceGroupAnchor,
-                            Rotation = new Vector3(
-                                sourceItem.Value.Rotation.X,
-                                sourceItem.Value.Rotation.Y,
-                                sourceItem.Value.Rotation.Z)
-                        };
-                    }
-                }
-                gridCounts.Add(grid.Items.Count);
-            }
-
-            Log.Info($"[ProductLayout] seed={seed}, grids={xBands.Count}x{yBands.Count}, "
-                + $"counts={string.Join(",", gridCounts)}");
-            return placements;
-        }
-
-        private static Vector3 AverageProductPosition(
-            List<KeyValuePair<int, cfg.ObjBase>> items)
-        {
-            return new Vector3(
-                items.Average(item => item.Value.Position.X),
-                items.Average(item => item.Value.Position.Y),
-                items.Average(item => item.Value.Position.Z));
-        }
-
-        private static List<ProductAxisBand> BuildAxisBands(
-            List<KeyValuePair<int, cfg.ObjBase>> configs,
-            System.Func<KeyValuePair<int, cfg.ObjBase>, float> valueSelector,
-            float[] boundaries)
-        {
-            var bands = new List<ProductAxisBand>(boundaries.Length + 1);
-            for (int index = 0; index <= boundaries.Length; index++)
-            {
-                bands.Add(new ProductAxisBand());
-            }
-
-            foreach (var item in configs)
-            {
-                float value = valueSelector(item);
-                int bandIndex = 0;
-                while (bandIndex < boundaries.Length && value >= boundaries[bandIndex])
-                {
-                    bandIndex++;
-                }
-                bands[bandIndex].Add(item, value);
-            }
-            return bands;
-        }
-
-        private static int FindBandIndex(List<ProductAxisBand> bands, float value)
-        {
-            for (int index = 0; index < bands.Count; index++)
-            {
-                if (value >= bands[index].Min && value <= bands[index].Max)
-                {
-                    return index;
-                }
-            }
-            return -1;
-        }
-
-        private static void Shuffle<T>(IList<T> values, System.Random random)
-        {
-            for (int index = values.Count - 1; index > 0; index--)
-            {
-                int swapIndex = random.Next(index + 1);
-                T value = values[index];
-                values[index] = values[swapIndex];
-                values[swapIndex] = value;
-            }
-        }
-
-        /// <summary>
-        /// PC 管理端请求随机化商品格子。服务端重新生成网络对象，Mirror 会同步到 Quest。
-        /// </summary>
-        public static bool RequestProductLayoutReset()
-        {
-            return Instance != null && Instance.TryResetProductLayout();
-        }
-
-        private bool TryResetProductLayout()
-        {
-            if (!m_IsTrialStarted || m_CurSelScene == null)
-            {
-                Log.Warning("[ProductLayout] reset ignored: no active trial");
-                return false;
-            }
-
-            if (m_ProductLayoutResetInProgress)
-            {
-                Log.Warning("[ProductLayout] reset ignored: a reset is already in progress");
-                return false;
-            }
-
-            var objConfigsList = GetSpawnObjsForScene(m_CurSelScene.ObjsSpawnListId);
-            if (objConfigsList == null || objConfigsList.Count == 0 || !IsProductSpawnList())
-            {
-                Log.Warning("[ProductLayout] reset ignored: current scene has no product spawn list");
-                return false;
-            }
-
-            int seed = CreateProductLayoutSeed();
-            var placements = BuildProductLayout(objConfigsList, seed);
-            if (placements == null)
-            {
-                return false;
-            }
-
-            m_ActiveProductPlacements = placements;
-            m_ProductLayoutResetInProgress = true;
-            ProductMovementRecorder.Instance.BeginLayoutReset();
-            ResetProductLayoutAsync(objConfigsList, seed).Forget();
-            return true;
-        }
-
-        private async UniTask ResetProductLayoutAsync(
-            Dictionary<int, cfg.ObjBase> objConfigsList,
-            int seed)
-        {
-            bool resetApplied = false;
-            try
-            {
-                foreach (var spawnedNetObj in m_SpawnedNetObjsList)
-                {
-                    if (spawnedNetObj == null || spawnedNetObj.m_Instance == null)
-                    {
-                        continue;
-                    }
-
-                    if (NetworkServer.active)
-                    {
-                        NetworkServer.Destroy(spawnedNetObj.m_Instance);
-                    }
-                    else
-                    {
-                        Object.Destroy(spawnedNetObj.m_Instance);
-                    }
-                    spawnedNetObj.m_Instance = null;
-                }
-
-                if (!m_IsTrialStarted)
-                {
-                    Log.Warning("[ProductLayout] reset cancelled: trial stopped while destroying instances");
-                    return;
-                }
-
-                await HostRegisterNetObjs(objConfigsList);
-                if (!m_IsTrialStarted)
-                {
-                    Log.Warning("[ProductLayout] reset cancelled: trial stopped while spawning instances");
-                    return;
-                }
-
-                RecordProductLayoutEvent("LayoutResetApplied", seed);
-                resetApplied = true;
-                Log.Info($"[ProductLayout] reset completed, seed={seed}");
-            }
-            catch (System.Exception ex)
-            {
-                Log.Error($"[ProductLayout] reset failed: {ex}");
-            }
-            finally
-            {
-                ProductMovementRecorder.Instance.EndLayoutReset(resetApplied);
-                m_ProductLayoutResetInProgress = false;
-            }
-        }
 #else
-        public static bool RequestProductLayoutReset()
-        {
-            return false;
-        }
-
         /// <summary>
         /// 客户端注册网络对象
         /// </summary>
@@ -1390,12 +1060,18 @@ namespace GameLogic
                 // 客户端先注册，等服务端统一生成。
                 var objPrefab = await GameModule.Resource.LoadAssetAsync<GameObject>(objConfig.Value.PrefabPath);
                 // 注册网络对象
-                NetworkClient.RegisterPrefab(objPrefab, (_, _) =>
+                NetworkClient.RegisterPrefab(objPrefab, message =>
                 {
-                    return Instantiate(objConfig.Key, objPrefab, objConfig.Value);
+                    var instance = Instantiate(objConfig.Key, objPrefab, objConfig.Value,
+                        message.position, message.rotation);
+                    instance.transform.localScale = message.scale;
+                    RegisterLayoutSpawn(message, instance);
+                    return instance;
                 },
                 spawndObj =>
                 {
+                    m_LayoutSpawnProofs.Remove(spawndObj.GetComponent<NetworkIdentity>().netId);
+                    spawndObj.SetActive(false);
                     Object.Destroy(spawndObj);
                 });
                 // 记录
@@ -1420,7 +1096,8 @@ namespace GameLogic
         /// <param name="objPrefab"></param>
         /// <param name="objConfig"></param>
         /// <returns></returns>
-        private GameObject Instantiate(int id, GameObject objPrefab, ObjBase objConfig)
+        private GameObject Instantiate(int id, GameObject objPrefab, ObjBase objConfig,
+            Vector3? receivedPosition = null, Quaternion? receivedRotation = null, Transform stagingParent = null)
         {
             Vector3 position = new Vector3(objConfig.Position.X, objConfig.Position.Y, objConfig.Position.Z);
             Vector3 rotation = new Vector3(objConfig.Rotation.X, objConfig.Rotation.Y, objConfig.Rotation.Z);
@@ -1435,8 +1112,8 @@ namespace GameLogic
 
             // 生成对象
             var cloneObj = Object.Instantiate(objPrefab,
-                        position,
-                        Quaternion.Euler(rotation));
+                        receivedPosition ?? position,
+                        receivedRotation ?? Quaternion.Euler(rotation), stagingParent);
             // 根据配置文件重新命名
             cloneObj.name = objConfig.Name;
             // 根据对象类型处理
@@ -1446,10 +1123,10 @@ namespace GameLogic
                 case EObjType.PRODUCT:
                     // 设置商品
                     var price = ConfigSystem.Instance.Tables.TbProductsList.Get(id).Price;
-                    cloneObj.GetComponentInChildren<Product>().Setup(id, price);
+                    cloneObj.GetComponentInChildren<Product>(true).Setup(id, price);
 #if MANAGER_SERVER
                     // 管理端需要取消刚体的重力，并设置刚体为运动学
-                    var rig = cloneObj.GetComponentInChildren<Rigidbody>(); ;
+                    var rig = cloneObj.GetComponentInChildren<Rigidbody>(true);
                     rig.useGravity = false;
                     rig.isKinematic = true;
                     // 输出日志
@@ -1497,6 +1174,7 @@ namespace GameLogic
             }
 
             m_SpawnedNetObjsList.Clear();
+            ClearProductLayoutState();
 #if MANAGER_SERVER
             m_ActiveProductPlacements = null;
             m_ProductLayoutRevision = 0;
@@ -1948,6 +1626,7 @@ namespace GameLogic
 
         public override void OnUpdate()
         {
+            UpdateProductLayoutState();
 #if MANAGER_SERVER
             bool isControlHeld = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
             if (isControlHeld && Input.GetKeyDown(KeyCode.A))
@@ -2011,6 +1690,7 @@ namespace GameLogic
         public override void OnDestroy()
         {
             Log.Info("OnDestroy Main Logic System");
+            ClearProductLayoutState();
 #if MANAGER_SERVER
             // 管理端停止主机
             if(ASUNetworkRoomManager.singleton != null)

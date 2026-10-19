@@ -28,7 +28,9 @@ namespace GameLogic
         private float m_AnimDuration = 0.2f;
 
         private ManagerLightController m_LightController;
-        private Button m_ResetLayoutButton;
+#if MANAGER_SERVER
+        private ManagerFixedProductLayoutPanel m_FixedLayoutPanel;
+#endif
         private bool m_IsExpanded = false;
         private Coroutine m_AnimCoroutine;
 
@@ -38,6 +40,18 @@ namespace GameLogic
         protected override void OnOpen(object userData)
         {
             base.OnOpen(userData);
+
+#if MANAGER_SERVER
+            // Layout controls must remain usable while the lighting hover panel
+            // is collapsed, and must not depend on finding a light controller.
+            if (m_FixedLayoutPanel == null)
+            {
+                m_FixedLayoutPanel = GetComponent<ManagerFixedProductLayoutPanel>();
+                if (m_FixedLayoutPanel == null)
+                    m_FixedLayoutPanel = gameObject.AddComponent<ManagerFixedProductLayoutPanel>();
+            }
+            m_FixedLayoutPanel.Open(GetComponent<RectTransform>());
+#endif
 
             if (m_IntensitySlider == null)
             {
@@ -72,12 +86,15 @@ namespace GameLogic
             var panelRect = GetComponent<RectTransform>();
             if (panelRect == null) return;
 
-            m_ExpandedHeight = panelRect.sizeDelta.y;
+            // UI forms are pooled. Do not reuse the previous collapsed height
+            // as the full height when entering the next trial.
+            if (m_ExpandedHeight <= 0f)
+                m_ExpandedHeight = panelRect.sizeDelta.y;
             m_CollapsedHeight = m_Header.sizeDelta.y;
 
+            m_IsExpanded = false;
             panelRect.sizeDelta = new Vector2(panelRect.sizeDelta.x, m_CollapsedHeight);
             m_Content.gameObject.SetActive(false);
-            CreateResetLayoutButton();
         }
 
         public override void OnClose(bool isShutdown, object userData)
@@ -87,10 +104,13 @@ namespace GameLogic
             {
                 m_IntensitySlider.onValueChanged.RemoveListener(OnIntensityChanged);
             }
-            if (m_ResetLayoutButton != null)
-            {
-                m_ResetLayoutButton.onClick.RemoveListener(OnResetLayoutClicked);
-            }
+#if MANAGER_SERVER
+            m_FixedLayoutPanel?.Close();
+#endif
+            if (m_AnimCoroutine != null)
+                StopCoroutine(m_AnimCoroutine);
+            m_AnimCoroutine = null;
+            m_IsExpanded = false;
         }
 
         private void OnIntensityChanged(float value)
@@ -98,68 +118,6 @@ namespace GameLogic
             if (m_LightController == null) return;
 
             m_LightController.SetIntensity(value);
-        }
-
-        private void CreateResetLayoutButton()
-        {
-            if (m_Content == null)
-            {
-                return;
-            }
-
-            if (m_ResetLayoutButton != null)
-            {
-                m_ResetLayoutButton.onClick.RemoveListener(OnResetLayoutClicked);
-                m_ResetLayoutButton.onClick.AddListener(OnResetLayoutClicked);
-                return;
-            }
-
-            var buttonObject = new GameObject(
-                "ResetProductLayoutButton",
-                typeof(RectTransform),
-                typeof(CanvasRenderer),
-                typeof(Image),
-                typeof(Button));
-            buttonObject.layer = gameObject.layer;
-            buttonObject.transform.SetParent(m_Content, false);
-
-            var buttonRect = (RectTransform)buttonObject.transform;
-            buttonRect.anchorMin = buttonRect.anchorMax = buttonRect.pivot = new Vector2(0.5f, 0.5f);
-            buttonRect.anchoredPosition = new Vector2(0f, -25f);
-            buttonRect.sizeDelta = new Vector2(300f, 26f);
-
-            var image = buttonObject.GetComponent<Image>();
-            image.color = new Color(0.08f, 0.32f, 0.46f, 0.96f);
-
-            m_ResetLayoutButton = buttonObject.GetComponent<Button>();
-            m_ResetLayoutButton.targetGraphic = image;
-            m_ResetLayoutButton.navigation = new Navigation { mode = Navigation.Mode.None };
-            m_ResetLayoutButton.onClick.AddListener(OnResetLayoutClicked);
-
-            var labelObject = new GameObject("Text", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
-            labelObject.layer = gameObject.layer;
-            labelObject.transform.SetParent(buttonObject.transform, false);
-            var labelRect = (RectTransform)labelObject.transform;
-            labelRect.anchorMin = Vector2.zero;
-            labelRect.anchorMax = Vector2.one;
-            labelRect.offsetMin = Vector2.zero;
-            labelRect.offsetMax = Vector2.zero;
-
-            var label = labelObject.GetComponent<Text>();
-            label.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            label.fontSize = 15;
-            label.color = Color.white;
-            label.alignment = TextAnchor.MiddleCenter;
-            label.raycastTarget = false;
-            label.text = "Randomize Product Grids";
-        }
-
-        private void OnResetLayoutClicked()
-        {
-            if (!MainLogicSystem.RequestProductLayoutReset())
-            {
-                Log.Warning("商品格子随机化未执行：当前没有可重排的运行中试验");
-            }
         }
 
         public void OnPointerEnter(PointerEventData eventData)

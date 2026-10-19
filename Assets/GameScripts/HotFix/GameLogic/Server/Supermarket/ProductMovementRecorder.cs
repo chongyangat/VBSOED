@@ -358,7 +358,9 @@ namespace GameLogic
             string scenePath,
             int layoutRevision,
             int seed,
-            IEnumerable<LayoutPlacement> placements)
+            IEnumerable<LayoutPlacement> placements,
+            string difficulty = "", string layoutId = "", int layoutVersion = 0, string layoutHash = "",
+            string syncStatus = "unknown")
         {
             if (string.IsNullOrEmpty(eventType) || placements == null)
             {
@@ -371,7 +373,7 @@ namespace GameLogic
                 scenePath,
                 layoutRevision,
                 seed,
-                placements.ToList());
+                placements.ToList(), difficulty, layoutId, layoutVersion, layoutHash, syncStatus);
 
             _latestLayoutSnapshot = snapshot;
 
@@ -410,6 +412,26 @@ namespace GameLogic
             {
                 WriteLayoutEvent(BuildSnapshotForCurrentSession(eventType, resetPlacements), resetTime);
             }
+        }
+
+        /// <summary>
+        /// Appends a confirmation/failure annotation for an existing layout,
+        /// without moving products or creating another trajectory boundary.
+        /// Stale acknowledgements cannot overwrite a newer layout revision.
+        /// </summary>
+        public void UpdateLayoutSyncStatus(int revision, string status)
+        {
+            if (status != "verified" && status != "failed") return;
+            LayoutEventSnapshot current = _latestLayoutSnapshot;
+            if (current == null || current.LayoutRevision != revision || current.SyncStatus == status) return;
+            _latestLayoutSnapshot = new LayoutEventSnapshot(current.EventType, current.SceneId,
+                current.ScenePath, current.LayoutRevision, current.Seed, current.Placements,
+                current.Difficulty, current.LayoutId, current.LayoutVersion, current.LayoutHash, status);
+            if (!_isRecording) return;
+            WriteLayoutEvent(new LayoutEventSnapshot("LayoutSyncStatus", current.SceneId,
+                current.ScenePath, current.LayoutRevision, current.Seed, new List<LayoutPlacement>(),
+                current.Difficulty, current.LayoutId, current.LayoutVersion, current.LayoutHash, status),
+                DateTimeOffset.Now);
         }
 
         /// <summary>
@@ -660,7 +682,8 @@ namespace GameLogic
                 metadata != null ? metadata.ScenePath : string.Empty,
                 metadata != null ? metadata.LayoutRevision : 0,
                 metadata != null ? metadata.Seed : 0,
-                placements);
+                placements, metadata?.Difficulty ?? "", metadata?.LayoutId ?? "",
+                metadata?.LayoutVersion ?? 0, metadata?.LayoutHash ?? "", metadata?.SyncStatus ?? "unknown");
         }
 
         private void WriteLayoutEvent(LayoutEventSnapshot snapshot, DateTimeOffset eventTime)
@@ -685,6 +708,11 @@ namespace GameLogic
                     AppendJsonString(json, "scenePath", snapshot.ScenePath);
                     AppendJsonNumber(json, "layoutRevision", snapshot.LayoutRevision);
                     AppendJsonNumber(json, "seed", snapshot.Seed);
+                    AppendJsonString(json, "difficulty", snapshot.Difficulty);
+                    AppendJsonString(json, "layoutId", snapshot.LayoutId);
+                    AppendJsonNumber(json, "layoutVersion", snapshot.LayoutVersion);
+                    AppendJsonString(json, "layoutHash", snapshot.LayoutHash);
+                    AppendJsonString(json, "syncStatus", snapshot.SyncStatus);
                     AppendJsonNumber(json, "timePcMs", eventTime.ToUnixTimeMilliseconds());
                     AppendJsonString(json, "timestamp", eventTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture));
                     json.Append(",\"placements\":[");
@@ -841,6 +869,11 @@ namespace GameLogic
             public readonly string ScenePath;
             public readonly int LayoutRevision;
             public readonly int Seed;
+            public readonly string Difficulty;
+            public readonly string LayoutId;
+            public readonly int LayoutVersion;
+            public readonly string LayoutHash;
+            public readonly string SyncStatus;
             public readonly List<LayoutPlacement> Placements;
 
             public LayoutEventSnapshot(
@@ -849,7 +882,8 @@ namespace GameLogic
                 string scenePath,
                 int layoutRevision,
                 int seed,
-                List<LayoutPlacement> placements)
+                List<LayoutPlacement> placements, string difficulty = "", string layoutId = "",
+                int layoutVersion = 0, string layoutHash = "", string syncStatus = "unknown")
             {
                 EventType = eventType;
                 SceneId = sceneId;
@@ -857,6 +891,11 @@ namespace GameLogic
                 LayoutRevision = layoutRevision;
                 Seed = seed;
                 Placements = placements;
+                Difficulty = difficulty ?? "";
+                LayoutId = layoutId ?? "";
+                LayoutVersion = layoutVersion;
+                LayoutHash = layoutHash ?? "";
+                SyncStatus = string.IsNullOrEmpty(syncStatus) ? "unknown" : syncStatus;
             }
         }
 
