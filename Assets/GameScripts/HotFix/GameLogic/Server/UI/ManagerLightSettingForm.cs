@@ -1,4 +1,3 @@
-using System;
 using System.Collections;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -29,10 +28,7 @@ namespace GameLogic
         private float m_AnimDuration = 0.2f;
 
         private ManagerLightController m_LightController;
-        private InputField m_DifficultyInput;
-        private InputField m_LayoutNumberInput;
-        private Button m_LoadLayoutButton;
-        private Button m_RestoreLayoutButton;
+        private Button m_ResetLayoutButton;
         private bool m_IsExpanded = false;
         private Coroutine m_AnimCoroutine;
 
@@ -61,7 +57,7 @@ namespace GameLogic
                 return;
             }
 
-            m_LightController = UnityEngine.Object.FindObjectOfType<ManagerLightController>();
+            m_LightController = Object.FindObjectOfType<ManagerLightController>();
             if (m_LightController == null)
             {
                 Log.Error("未找到ManagerLightController，无法控制灯光");
@@ -81,7 +77,7 @@ namespace GameLogic
 
             panelRect.sizeDelta = new Vector2(panelRect.sizeDelta.x, m_CollapsedHeight);
             m_Content.gameObject.SetActive(false);
-            CreateFixedLayoutControls();
+            CreateResetLayoutButton();
         }
 
         public override void OnClose(bool isShutdown, object userData)
@@ -91,13 +87,9 @@ namespace GameLogic
             {
                 m_IntensitySlider.onValueChanged.RemoveListener(OnIntensityChanged);
             }
-            if (m_LoadLayoutButton != null)
+            if (m_ResetLayoutButton != null)
             {
-                m_LoadLayoutButton.onClick.RemoveListener(OnLoadLayoutClicked);
-            }
-            if (m_RestoreLayoutButton != null)
-            {
-                m_RestoreLayoutButton.onClick.RemoveListener(OnRestoreLayoutClicked);
+                m_ResetLayoutButton.onClick.RemoveListener(OnResetLayoutClicked);
             }
         }
 
@@ -108,103 +100,65 @@ namespace GameLogic
             m_LightController.SetIntensity(value);
         }
 
-        private void CreateFixedLayoutControls()
+        private void CreateResetLayoutButton()
         {
-            if (m_Content == null) return;
-            m_ExpandedHeight = Mathf.Max(m_ExpandedHeight, 220f);
-            if (m_DifficultyInput == null)
+            if (m_Content == null)
             {
-                m_DifficultyInput = CreateInputField("Difficulty (S/M/H)", new Vector2(-82f, -28f), new Vector2(145f, 28f), "S");
-                m_LayoutNumberInput = CreateInputField("Layout (1-3)", new Vector2(82f, -28f), new Vector2(145f, 28f), "1");
-                m_LoadLayoutButton = CreateActionButton("Load fixed layout", new Vector2(0f, -70f), OnLoadLayoutClicked);
-                m_RestoreLayoutButton = CreateActionButton("Restore current layout", new Vector2(0f, -105f), OnRestoreLayoutClicked);
-            }
-        }
-
-        private InputField CreateInputField(string placeholder, Vector2 position, Vector2 size, string initialValue)
-        {
-            var inputObject = new GameObject(placeholder, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(InputField));
-            inputObject.layer = gameObject.layer;
-            inputObject.transform.SetParent(m_Content, false);
-            var rect = (RectTransform)inputObject.transform;
-            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
-            rect.anchoredPosition = position;
-            rect.sizeDelta = size;
-            var image = inputObject.GetComponent<Image>();
-            image.color = new Color(0.04f, 0.12f, 0.18f, 0.96f);
-            var input = inputObject.GetComponent<InputField>();
-            input.text = initialValue;
-            input.textComponent = CreateText(inputObject.transform, "Text", Color.white, TextAnchor.MiddleCenter);
-            input.textComponent.fontSize = 14;
-            var placeholderText = CreateText(inputObject.transform, "Placeholder", new Color(1f, 1f, 1f, 0.45f), TextAnchor.MiddleCenter);
-            placeholderText.text = placeholder;
-            placeholderText.fontSize = 13;
-            input.placeholder = placeholderText;
-            input.contentType = placeholder.StartsWith("Layout", StringComparison.Ordinal)
-                ? InputField.ContentType.IntegerNumber
-                : InputField.ContentType.Alphanumeric;
-            return input;
-        }
-
-        private Button CreateActionButton(string labelText, Vector2 position, UnityEngine.Events.UnityAction action)
-        {
-            var buttonObject = new GameObject(labelText, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
-            buttonObject.layer = gameObject.layer;
-            buttonObject.transform.SetParent(m_Content, false);
-            var rect = (RectTransform)buttonObject.transform;
-            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
-            rect.anchoredPosition = position;
-            rect.sizeDelta = new Vector2(300f, 28f);
-            var image = buttonObject.GetComponent<Image>();
-            image.color = new Color(0.08f, 0.32f, 0.46f, 0.96f);
-            var button = buttonObject.GetComponent<Button>();
-            button.targetGraphic = image;
-            button.navigation = new Navigation { mode = Navigation.Mode.None };
-            button.onClick.AddListener(action);
-            var text = CreateText(buttonObject.transform, "Text", Color.white, TextAnchor.MiddleCenter);
-            text.fontSize = 14;
-            text.text = labelText;
-            return button;
-        }
-
-        private Text CreateText(Transform parent, string name, Color color, TextAnchor alignment)
-        {
-            var textObject = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
-            textObject.layer = gameObject.layer;
-            textObject.transform.SetParent(parent, false);
-            var rect = (RectTransform)textObject.transform;
-            rect.anchorMin = Vector2.zero;
-            rect.anchorMax = Vector2.one;
-            rect.offsetMin = Vector2.zero;
-            rect.offsetMax = Vector2.zero;
-            var text = textObject.GetComponent<Text>();
-            text.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            text.color = color;
-            text.alignment = alignment;
-            text.raycastTarget = false;
-            return text;
-        }
-
-        private void OnLoadLayoutClicked()
-        {
-            string difficulty = m_DifficultyInput == null ? "S" : m_DifficultyInput.text.Trim().ToUpperInvariant();
-            int layoutNumber;
-            if (!int.TryParse(m_LayoutNumberInput == null ? "1" : m_LayoutNumberInput.text.Trim(), out layoutNumber))
-            {
-                Log.Warning("固定布局未加载：摆放方式必须是 1、2 或 3");
                 return;
             }
-            if (!MainLogicSystem.RequestFixedProductLayout(difficulty, layoutNumber))
+
+            if (m_ResetLayoutButton != null)
             {
-                Log.Warning("固定布局未加载：请确认场景已进入且当前布局没有正在应用");
+                m_ResetLayoutButton.onClick.RemoveListener(OnResetLayoutClicked);
+                m_ResetLayoutButton.onClick.AddListener(OnResetLayoutClicked);
+                return;
             }
+
+            var buttonObject = new GameObject(
+                "ResetProductLayoutButton",
+                typeof(RectTransform),
+                typeof(CanvasRenderer),
+                typeof(Image),
+                typeof(Button));
+            buttonObject.layer = gameObject.layer;
+            buttonObject.transform.SetParent(m_Content, false);
+
+            var buttonRect = (RectTransform)buttonObject.transform;
+            buttonRect.anchorMin = buttonRect.anchorMax = buttonRect.pivot = new Vector2(0.5f, 0.5f);
+            buttonRect.anchoredPosition = new Vector2(0f, -25f);
+            buttonRect.sizeDelta = new Vector2(300f, 26f);
+
+            var image = buttonObject.GetComponent<Image>();
+            image.color = new Color(0.08f, 0.32f, 0.46f, 0.96f);
+
+            m_ResetLayoutButton = buttonObject.GetComponent<Button>();
+            m_ResetLayoutButton.targetGraphic = image;
+            m_ResetLayoutButton.navigation = new Navigation { mode = Navigation.Mode.None };
+            m_ResetLayoutButton.onClick.AddListener(OnResetLayoutClicked);
+
+            var labelObject = new GameObject("Text", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+            labelObject.layer = gameObject.layer;
+            labelObject.transform.SetParent(buttonObject.transform, false);
+            var labelRect = (RectTransform)labelObject.transform;
+            labelRect.anchorMin = Vector2.zero;
+            labelRect.anchorMax = Vector2.one;
+            labelRect.offsetMin = Vector2.zero;
+            labelRect.offsetMax = Vector2.zero;
+
+            var label = labelObject.GetComponent<Text>();
+            label.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            label.fontSize = 15;
+            label.color = Color.white;
+            label.alignment = TextAnchor.MiddleCenter;
+            label.raycastTarget = false;
+            label.text = "Randomize Product Grids";
         }
 
-        private void OnRestoreLayoutClicked()
+        private void OnResetLayoutClicked()
         {
-            if (!MainLogicSystem.RequestFixedProductLayoutRestore())
+            if (!MainLogicSystem.RequestProductLayoutReset())
             {
-                Log.Warning("固定布局未还原：请先加载一个固定布局");
+                Log.Warning("商品格子随机化未执行：当前没有可重排的运行中试验");
             }
         }
 
