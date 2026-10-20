@@ -83,6 +83,7 @@ namespace Codex.Editor
         [MenuItem("Tools/Codex/Validate Fixed Product Layouts")]
         public static void Validate()
         {
+            CodexProductVisualMeshValidation.Validate();
             Type catalog = FindType("GameLogic.FixedProductLayoutCatalog");
             Type objBase = FindType("cfg.ObjBase");
             object buffer = Activator.CreateInstance(FindType("Luban.ByteBuf"),

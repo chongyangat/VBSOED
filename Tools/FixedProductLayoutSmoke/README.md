@@ -59,3 +59,13 @@ This also calls native `PlayerBuildInterface.CompilePlayerScripts`, captures com
 - Native Android player script compilation passed with 119 assemblies and Unity exit code 0; log: `Build/FixedLayouts/unity-android-validation-6.log`.
 - Native Win64 player script compilation passed with 118 assemblies and Unity exit code 0; log: `Build/FixedLayouts/unity-win64-validation.log`.
 - These are asset validation and player-script compilation results. They do not constitute an APK build, Quest installation, live two-device network test or a headset interaction/visual acceptance test.
+
+## Visual mesh import verified on 2026-10-20
+
+The product visual import from `410c0d8d` uses separate mesh assets and changes only the 65 product prefabs' `MeshFilter.m_Mesh` references. The original collision meshes remain in place. Because dependency review hashes the entire prefab file, this intentional visual reference change updates `ReviewedGeometrySignature` to `3f27bc7c43f1396ccb1fa2176738fb777985e3b2b003ef28bb07d17aed5fa5b2`.
+
+The complete parsed records of all 206 products (including original positions/rotations, collider bounds and scale), all 20 support boards, and all 14 multi-product stack groups are identical to the pre-import baseline. The dependency set still contains 128 files: only the 65 product prefab hashes changed; all 61 collision mesh hashes, the shelf prefab and the scene hash are unchanged.
+
+`python read_geometry.py` passed without regenerating geometry rows. The production catalog's .NET regression passed all 207,214 assertions and all nine existing golden hashes. `LayoutVersion`, the baseline signature, geometry rows, shelf anchors/support rows, placement algorithm and golden file were retained. The only runtime catalog change is the reviewed dependency signature. Audit output is saved under ignored `Build/ProductVisualMeshes-20261020-1532/fixed-layout-geometry-audit.json`.
+
+A visual-only import should follow this narrow dependency review when collider geometry and generated placements are unchanged; do not use `--write-reviewed-geometry` or `--write-golden` to accept an unreviewed collision or layout change. The tests above are static geometry and layout regression checks; Unity compilation and headset visual/interaction acceptance are separate checks.
