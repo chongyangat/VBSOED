@@ -17,8 +17,13 @@ namespace GameLogic
         // Uses the existing reliable player RPC/Command channel: no new AOT wire types.
         private const string LayoutChannel = "FixedProductLayoutV1";
         private int m_LayoutGeneration;
-        private string m_LayoutStatus = "Original layout. Select S/M/H and 1/2/3.";
+        private string m_LayoutStatus = "Original layout. Select research material A/B/C and round 1/2, then Load.";
         private ProductLayoutInteractionGuard m_LayoutInteractionGuard;
+        private bool m_ResearchProductLayoutActive;
+        private bool m_ShoppingRoundReady = true;
+        public static bool ResearchProductLayoutActive => Instance != null && Instance.m_ResearchProductLayoutActive;
+        public static bool ShoppingRoundInputAllowed => !ProductLayoutBusy
+            && (Instance == null || Instance.m_ShoppingRoundReady);
 
         [Serializable]
         private sealed class LayoutControl
@@ -31,6 +36,11 @@ namespace GameLogic
             public int count;
             public bool ok;
             public string reason;
+            // Version 2 is required for a shopping-round reset. Old Quest builds
+            // must time out BEFORE products or shopping progress are changed.
+            public bool resetShoppingRound;
+            public bool researchMode;
+            public bool roundInvalidated;
         }
 
         private struct SpawnProof
@@ -84,12 +94,13 @@ namespace GameLogic
             try
             {
                 var message = JsonUtility.FromJson<LayoutControl>(args.UserData as string ?? "");
-                if (message == null || message.version != 1 || string.IsNullOrEmpty(message.token)
+                if (message == null || (message.version != 1 && message.version != 2) || string.IsNullOrEmpty(message.token)
                     || message.scene != m_CurSelSceneId || !m_IsTrialStarted) return true;
 #if MANAGER_SERVER
-                if (m_LayoutRequest != null && message.token == m_LayoutRequest.token
+                if (m_LayoutRequest != null && message.version == m_LayoutRequest.version && message.token == m_LayoutRequest.token
                     && ((m_LayoutRequest.phase == "prepare" && message.phase == "ready")
-                        || (m_LayoutRequest.phase == "verify" && message.phase == "applied")))
+                        || (m_LayoutRequest.phase == "verify" && message.phase == "applied")
+                        || (m_LayoutRequest.phase == "tasks" && message.phase == "tasksReady")))
                     m_LayoutReply = message;
 #else
                 HandleQuestLayoutControl(message);
@@ -116,22 +127,38 @@ namespace GameLogic
         public static bool RequestFixedProductLayout(string difficulty, int variant) =>
             Instance != null && Instance.TryLoadFixedLayout(difficulty, variant, false);
         public static bool RequestOriginalProductLayout() =>
-            Instance != null && Instance.TryLoadFixedLayout("", 0, true);
-        public static bool RequestProductLayoutReset() => RequestFixedProductLayout("M", 1);
+            Instance != null && Instance.TryLoadFixedLayout("", 0, true, false, ResearchProductLayoutActive);
+        public static bool RequestResearchProductLayout(string materialSet, int round) =>
+            Instance != null && Instance.TryLoadFixedLayout(materialSet, round, false, true, true);
+        public static bool RequestCurrentProductLayoutRestore()
+        {
+            if (Instance == null) return false;
+            if (Instance.m_LayoutId == "ORIGINAL") return RequestOriginalProductLayout();
+            string id = Instance.m_LayoutId;
+            if (id.Length != 2 || id[1] < '1' || id[1] > '3') return false;
+            return Instance.TryLoadFixedLayout(id.Substring(0, 1), id[1] - '0', false,
+                Instance.m_ResearchProductLayoutActive, Instance.m_ResearchProductLayoutActive);
+        }
+        public static bool RequestProductLayoutReset() => RequestCurrentProductLayoutRestore();
 
-        private bool TryLoadFixedLayout(string difficulty, int variant, bool original)
+        private bool TryLoadFixedLayout(string difficulty, int variant, bool original,
+            bool research = false, bool resetShoppingRound = false)
         {
             if (!ProductLayoutAvailable || ProductLayoutBusy || !NetworkServer.active)
                 return RejectLayout("No active supermarket, or a layout is already loading.");
             if (!original && m_CurSelScene.Path != "Assets/AssetRaw/Scenes/Supermarket/SupermarketForZBLib2.unity")
-                return RejectLayout("Fixed S/M/H layouts are validated only for SupermarketForZBLib2. Use Restore Original here.");
-            string businessBlocker = GetLayoutBusinessBlocker();
+                return RejectLayout("Fixed layouts are validated only for SupermarketForZBLib2. Use Restore Original here.");
+            // Leaving research mode also ends that round; never retain references
+            // to the replaced products in a basket/register or completed task.
+            resetShoppingRound |= m_ResearchProductLayoutActive;
+            string businessBlocker = resetShoppingRound ? ValidateResearchShoppingTasks() : GetLayoutBusinessBlocker();
             if (businessBlocker != null) return RejectLayout(businessBlocker);
             var configs = GetSpawnObjsForScene(m_CurSelScene.ObjsSpawnListId);
             FixedProductLayoutCatalog.Snapshot snapshot;
             string error;
             bool valid = original
                 ? FixedProductLayoutCatalog.TryBuildOriginal(configs, out snapshot, out error)
+                : research ? FixedProductLayoutCatalog.TryBuildResearch(difficulty, variant, configs, out snapshot, out error)
                 : FixedProductLayoutCatalog.TryBuild(difficulty, variant, configs, out snapshot, out error);
             if (!valid) return RejectLayout(error);
             if (m_SpawnedNetObjsList.Count != configs.Count || m_SpawnedNetObjsList.Any(
@@ -143,7 +170,8 @@ namespace GameLogic
                 return RejectLayout("Wait for exactly one ready Quest (or use PC-only preview).");
             m_ProductLayoutResetInProgress = true;
             m_LayoutStatus = "Preparing " + snapshot.LayoutId + "; waiting for Quest.";
-            LoadFixedLayoutAsync(snapshot, original, remotes.FirstOrDefault(), m_LayoutGeneration).Forget();
+            LoadFixedLayoutAsync(snapshot, original, remotes.FirstOrDefault(), m_LayoutGeneration,
+                research, resetShoppingRound).Forget();
             return true;
         }
 
@@ -174,12 +202,20 @@ namespace GameLogic
         }
 
         private async UniTask LoadFixedLayoutAsync(FixedProductLayoutCatalog.Snapshot snapshot,
-            bool original, NetworkConnectionToClient remote, int generation)
+            bool original, NetworkConnectionToClient remote, int generation, bool research, bool resetShoppingRound)
         {
             GameObject staging = null;
             bool applied = false;
+            bool completed = false;
             try
             {
+                m_LayoutInteractionGuard = new ProductLayoutInteractionGuard();
+                foreach (var source in m_SpawnedNetObjsList)
+                    if (!m_LayoutInteractionGuard.TryAdd(source.m_Instance))
+                    {
+                        RejectLayout("Release all products before loading or restarting a round.");
+                        return;
+                    }
                 // Build and validate every replacement BEFORE unspawning live stock.
                 staging = new GameObject("FixedLayoutStaging");
                 staging.SetActive(false);
@@ -197,7 +233,9 @@ namespace GameLogic
                         m_Prefab = source.m_Prefab, m_IsLoadAsAssetOnly = true, m_Instance = clone });
                 }
                 m_LayoutRequest = new LayoutControl { scene = m_CurSelSceneId, token = Guid.NewGuid().ToString("N"),
-                    phase = "prepare", hash = snapshot.LayoutHash, count = replacements.Count };
+                    version = resetShoppingRound ? 2 : 1,
+                    phase = "prepare", hash = snapshot.LayoutHash, count = replacements.Count,
+                    resetShoppingRound = resetShoppingRound, researchMode = research };
                 m_LayoutReply = null;
                 if (remote != null && !await WaitForLayoutReply("ready", generation, remote))
                 {
@@ -208,12 +246,19 @@ namespace GameLogic
                 if (generation != m_LayoutGeneration || !m_IsTrialStarted) return;
                 // Preparing can wait several seconds. Recheck local task state
                 // immediately before modifying any network object.
-                string businessBlocker = GetLayoutBusinessBlocker();
+                string businessBlocker = resetShoppingRound ? ValidateResearchShoppingTasks() : GetLayoutBusinessBlocker();
                 if (businessBlocker != null) { RejectLayout(businessBlocker); return; }
                 ProductMovementRecorder.Instance.BeginLayoutReset();
                 m_LayoutSyncStatus = remote != null ? "pending" : "pc-only";
+                if (resetShoppingRound)
+                {
+                    m_ShoppingRoundReady = false;
+                    m_LayoutRequest.roundInvalidated = true;
+                }
                 if (!TryCommitProductLayout(snapshot, replacements, original)) return;
                 applied = true;
+                m_ResearchProductLayoutActive = research;
+                if (resetShoppingRound) ClearShoppingRoundReferences();
                 ProductMovementRecorder.Instance.EndLayoutReset(true);
                 if (remote != null)
                 {
@@ -233,11 +278,39 @@ namespace GameLogic
                         }
                         return;
                     }
-                    if (generation == m_LayoutGeneration) SetProductLayoutSyncStatus("verified");
+                }
+                if (generation == m_LayoutGeneration && resetShoppingRound)
+                {
+                    ResetResearchShoppingTasks();
+                    if (remote != null)
+                    {
+                        // Mirror SyncList updates may be flushed AFTER an RPC.
+                        // Do not release the guard until Quest sees all five new
+                        // task states, rather than merely receiving a reset RPC.
+                        m_LayoutStatus = snapshot.LayoutId + " positions verified; waiting for Quest shopping list.";
+                        m_LayoutRequest.phase = "tasks";
+                        m_LayoutRequest.hash = ResearchShoppingRoundRules.ComputeHash(
+                            m_TasksListObj.GetComponent<TaskList>().m_TaskList);
+                        m_LayoutReply = null;
+                        if (!await WaitForLayoutReply("tasksReady", generation, remote))
+                        {
+                            if (generation == m_LayoutGeneration)
+                            {
+                                SetProductLayoutSyncStatus("failed");
+                                m_LayoutStatus = "Layout applied, but Quest shopping list NOT confirmed. Reconnect and load the round again before recording.";
+                            }
+                            return;
+                        }
+                    }
                 }
                 if (generation == m_LayoutGeneration)
+                {
+                    if (remote != null) SetProductLayoutSyncStatus("verified");
+                    completed = true;
+                    m_ShoppingRoundReady = true;
                     m_LayoutStatus = snapshot.LayoutId + (remote != null
                         ? " applied and verified on PC + Quest." : " applied on PC only (no Quest connected).");
+                }
             }
             catch (Exception exception)
             {
@@ -256,11 +329,15 @@ namespace GameLogic
                     if (remote != null && m_LayoutRequest != null && NetworkServer.active)
                     {
                         m_LayoutRequest.phase = "release";
+                        m_LayoutRequest.ok = completed;
                         SendLayoutControl(m_LayoutRequest, ECallState.CLIENT_RPC);
                     }
                     m_LayoutRequest = null; m_LayoutReply = null;
+                    m_LayoutInteractionGuard?.Dispose();
+                    m_LayoutInteractionGuard = null;
                     ProductMovementRecorder.Instance.EndLayoutReset(applied);
                     m_ProductLayoutResetInProgress = false;
+                    if (completed && resetShoppingRound) NotifyShoppingRoundReset();
                 }
             }
         }
@@ -318,6 +395,8 @@ namespace GameLogic
                 {
                     item.m_Instance.transform.SetParent(null, true);
                     SpawnAndVerifyProduct(item);
+                    if (m_LayoutInteractionGuard != null && !m_LayoutInteractionGuard.TryAdd(item.m_Instance, true))
+                        throw new InvalidOperationException("Could not guard new product " + item.id);
                 }
                 Physics.SyncTransforms();
                 m_ActiveProductPlacements = snapshot.Placements.ToDictionary(pair => pair.Key,
@@ -377,28 +456,44 @@ namespace GameLogic
         }
 #else
         private LayoutControl m_QuestLayoutRequest;
+        private string m_QuestRoundAppliedToken;
         private float m_QuestLayoutDeadline;
         private readonly Dictionary<uint, SpawnProof> m_LayoutSpawnProofs = new Dictionary<uint, SpawnProof>();
         public static string ProductLayoutStatus => "Layouts are controlled by the PC.";
-        public static bool ProductLayoutBusy => false;
+        public static bool ProductLayoutBusy => Instance != null && Instance.m_QuestLayoutRequest != null;
         public static bool ProductLayoutRecordingAllowed => true;
         public static bool ProductLayoutAvailable => false;
         public static bool RequestFixedProductLayout(string difficulty, int variant) => false;
         public static bool RequestOriginalProductLayout() => false;
         public static bool RequestProductLayoutReset() => false;
+        public static bool RequestResearchProductLayout(string materialSet, int round) => false;
+        public static bool RequestCurrentProductLayoutRestore() => false;
 
         private void RegisterLayoutSpawn(SpawnMessage message, GameObject instance)
         {
             m_LayoutSpawnProofs[message.netId] = new SpawnProof {
                 NetId = message.netId, Position = message.position, Rotation = message.rotation };
             if (m_LayoutInteractionGuard != null) m_LayoutInteractionGuard.TryAdd(instance, true);
+            if (m_QuestLayoutRequest != null && m_QuestLayoutRequest.resetShoppingRound)
+                m_ShoppingRoundReady = false;
         }
 
         private void HandleQuestLayoutControl(LayoutControl request)
         {
             if (request.phase == "release")
             {
-                if (m_QuestLayoutRequest?.token == request.token) ReleaseQuestLayoutGuard();
+                if (m_QuestLayoutRequest?.token == request.token)
+                {
+                    bool notifyRound = request.ok && m_QuestRoundAppliedToken == request.token;
+                    if (request.version == 2 && request.roundInvalidated)
+                        m_ShoppingRoundReady = request.ok;
+                    if (m_QuestRoundAppliedToken == request.token)
+                        m_ShoppingRoundReady = request.ok;
+                    ReleaseQuestLayoutGuard();
+                    // A restored legacy form must see the final input gate,
+                    // otherwise its buttons can stay disabled after Busy ends.
+                    if (notifyRound) NotifyShoppingRoundReset();
+                }
                 return;
             }
             if (request.phase == "prepare")
@@ -410,7 +505,7 @@ namespace GameLogic
                     return;
                 }
                 ReleaseQuestLayoutGuard();
-                string businessBlocker = GetLayoutBusinessBlocker();
+                string businessBlocker = request.version == 2 && request.resetShoppingRound ? null : GetLayoutBusinessBlocker();
                 if (businessBlocker != null)
                 {
                     ReplyLayout(request, "ready", false, businessBlocker);
@@ -450,13 +545,33 @@ namespace GameLogic
                     proofs.Add(proof);
                 }
                 valid &= proofs.Count == request.count && HashSpawns(proofs) == request.hash;
+                if (valid && request.version == 2 && request.resetShoppingRound
+                    && m_QuestRoundAppliedToken != request.token)
+                {
+                    ClearShoppingRoundReferences();
+                    m_ResearchProductLayoutActive = request.researchMode;
+                    m_ShoppingRoundReady = false;
+                    m_QuestRoundAppliedToken = request.token;
+                }
                 ReplyLayout(request, "applied", valid, valid ? "" : "Product count, IDs or spawn poses differ.");
+            }
+            else if (request.phase == "tasks" && request.version == 2
+                && m_QuestLayoutRequest?.token == request.token && m_QuestRoundAppliedToken == request.token)
+            {
+                m_QuestLayoutDeadline = Time.realtimeSinceStartup + 12f;
+                var lists = NetworkClient.spawned.Values.Where(identity => identity != null)
+                    .Select(identity => identity.GetComponent<TaskList>()).Where(list => list != null).ToList();
+                // No negative ACK for a still-pending SyncList: the PC retries
+                // until synchronization completes or its deadline expires.
+                if (lists.Count == 1 && ResearchShoppingRoundRules.IsValid(lists[0].m_TaskList)
+                    && ResearchShoppingRoundRules.ComputeHash(lists[0].m_TaskList) == request.hash)
+                    ReplyLayout(request, "tasksReady", true, "");
             }
         }
 
         private void ReplyLayout(LayoutControl request, string phase, bool ok, string reason)
         {
-            SendLayoutControl(new LayoutControl { scene = request.scene, token = request.token,
+            SendLayoutControl(new LayoutControl { version = request.version, scene = request.scene, token = request.token,
                 phase = phase, ok = ok, reason = reason }, ECallState.CMD);
         }
 
@@ -481,13 +596,16 @@ namespace GameLogic
             ++m_LayoutGeneration;
             m_LayoutInteractionGuard?.Dispose();
             m_LayoutInteractionGuard = null;
-            m_LayoutStatus = "Original layout. Select S/M/H and 1/2/3.";
+            m_LayoutStatus = "Original layout. Select research material A/B/C and round 1/2, then Load.";
+            m_ResearchProductLayoutActive = false;
+            m_ShoppingRoundReady = true;
 #if MANAGER_SERVER
             m_LayoutRequest = null; m_LayoutReply = null;
             m_LayoutId = "ORIGINAL"; m_LayoutDifficulty = ""; m_LayoutHash = ""; m_LayoutVersion = 1;
             m_LayoutSyncStatus = "unknown";
 #else
             m_QuestLayoutRequest = null;
+            m_QuestRoundAppliedToken = null;
             m_LayoutSpawnProofs.Clear();
 #endif
         }

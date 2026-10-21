@@ -37,6 +37,11 @@ namespace GameLogic
 
         private void OnSettlementClicked()
         {
+            if (!MainLogicSystem.ShoppingRoundInputAllowed || MainLogicSystem.ResearchProductLayoutActive)
+            {
+                Log.Info("[ResearchRound] The complete shopping list stays open; the experimenter loads the next round on PC.");
+                return;
+            }
             var productCount = m_ShoppingBasket.GetScannedProductCount();
 
             if (productCount <= 0)

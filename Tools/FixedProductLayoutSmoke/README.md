@@ -1,5 +1,27 @@
 # Fixed supermarket conditions, version 1
 
+## Research materials added in catalog version 2
+
+`FixedProductLayoutCatalog.Research.cs` adds **A1, A2, B1, B2, C1, C2** independently of the nine released S/M/H conditions. The public entry point is `TryBuildResearch(materialSet, round, configs, out snapshot, out error)`. Its snapshot uses `LayoutVersion=2`, `Difficulty="research"`, and a round number of 1 or 2. Version 1 placement algorithms, reviewed baseline/geometry signatures and golden hashes remain unchanged. A/B/C are counterbalanced material sets, not validated difficulty levels.
+
+- Every research layout uses the same rule: permute the four complete cells within each shelf height and attempt at most two safe internal display-group exchanges per cell. Changing the row permutation changes positions without changing the support height. No cross-height move is allowed.
+- Sixty-five explicit display groups cover all 206 product IDs. Each group preserves all same-SKU copies, including front/back rows, adjacent identical copies and any vertical stacks. Their relative positions, authored Y and rotation remain intact. The catalog only returns placements: each product remains independently pickable, using the original prefab and physics components.
+- Between A1/A2, B1/B2 and C1/C2, **all five target SKUs change rack**, with their number of acceptable copies unchanged. Comparing actual SKU position sets, rather than only instance IDs, rules out a false shuffle that merely exchanges two identical cans.
+- All six layouts share the original conservative cell-envelope, shelf-overhang and no-new-AABB-penetration checks. A rejected internal exchange is skipped. Accepted internal movement counts can differ (72 or 84 products in the current catalog); the code never forces equal counts by weakening safety.
+- `expected-research-hashes.json` locks the six reviewed outputs. The Unity validator checks both the nine old and six new hashes using actual prefab geometry. The regression compiles the production catalog, verifies every pair of products and all 65 complete merchandising units, and tests culture/order determinism and invalid inputs.
+- [`research-geometry-review.md`](research-geometry-review.md) records every target's rack, shelf, copy count, position centroid and spread, plus pair-level material summaries. These describe geometric constraints and remaining differences, **not proof of equal difficulty**. Target height and display shape are matched; rack/X distributions still differ and must be counterbalanced across visual conditions. Actual participant start distance and visibility need study-specific checks.
+
+Normal regression:
+
+```powershell
+python read_geometry.py
+dotnet run -c Release -- .
+```
+
+Only when intentionally authoring a new, separately versioned research catalog, review the output and regenerate its golden file/report with `--write-research-golden --write-research-review`. Do not use `--write-golden` for research changes: that option belongs to the released S/M/H catalog. Automatic production layout generation has no random seed, runtime RNG or per-frame work; all six fixed variants are reproducible from the reviewed baseline.
+
+Verified in this change: the real-asset geometry extractor and production-catalog regression passed **350,997 assertions**, including the nine unchanged legacy hashes and all six research hashes. This is static geometry verification, not a Quest dynamic interaction or two-device acceptance test.
+
 The source catalog is `Assets/GameScripts/HotFix/GameLogic/Server/Supermarket/FixedProductLayoutCatalog.cs`. It generates deterministic placements only on the PC when requested. It uses no frame loop, Unity physics operations, device rendering state, or runtime RNG. The existing server spawn path applies the same positions to PC and Quest.
 
 ## Condition definitions

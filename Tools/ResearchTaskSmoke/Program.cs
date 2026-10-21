@@ -1,0 +1,167 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.Json;
+using GameLogic;
+
+internal static class Program
+{
+    private static int checks;
+
+    private static void Check(bool condition, string label)
+    {
+        if (!condition) throw new InvalidOperationException(label);
+        checks++;
+    }
+
+    private static TaskVo Target(string scope) => new TaskVo(1, "test", scope, "", 1);
+
+    private static void Main(string[] args)
+    {
+        string root = Path.GetFullPath(args.Length == 0 ? "." : args[0]);
+        byte[] bytes = File.ReadAllBytes(Path.Combine(root, "Assets/AssetRaw/Configs/bytes/tbsupermakettasks.bytes"));
+        var reader = new Luban.ByteBuf(bytes);
+        var table = new cfg.TbSupermaketTasks(reader);
+        Check(reader.ReaderIndex == bytes.Length, "Production Luban reader consumes the complete file");
+        var targets = table.DataList.Where(row => row.GroupId == 10002).OrderBy(row => row.Id).ToArray();
+        Check(targets.Length == 5, "Research scene still has five shopping tasks");
+        Check(targets.Select(row => row.Id).SequenceEqual(new[] { 5, 6, 7, 8, 9 }), "Task identity is unchanged");
+        Check(targets.All(row => row.RequiredCounts == 1), "All five required counts are one");
+        int[][] expectedIds = { new[] { 25, 26 }, new[] { 97, 98, 99, 100 }, new[] { 131, 132 }, new[] { 145, 146 }, new[] { 71, 72, 73, 74 } };
+        for (int i = 0; i < targets.Length; i++)
+        {
+            Check(targets[i].ProductIdsList.OrderBy(id => id).SequenceEqual(expectedIds[i]), "All matching product copies remain allowed");
+            foreach (int productId in expectedIds[i])
+                Check(ResearchShoppingRoundRules.GetTargetTaskId(productId) == i + 5, "Each equivalent product instance maps to its research shopping task");
+        }
+        foreach (int productId in new[] { int.MinValue, -1, 0, 1, 24, 27, 70, 75, 96, 101, 130, 133, 144, 147, int.MaxValue })
+            Check(ResearchShoppingRoundRules.GetTargetTaskId(productId) == -1, "Non-target product never maps to a research task");
+
+        CheckRoundRules(targets.Select(row => new TaskVo(row.Id, "Product " + row.Id,
+            string.Join(",", row.ProductIdsList), row.ProImgPath, row.RequiredCounts, 0, row.GroupId)).ToList());
+
+        var others = table.DataList.Where(row => row.GroupId != 10002).Select(row => new
+        {
+            id = row.Id,
+            group = row.GroupId,
+            productIds = row.ProductIdsList.ToArray(),
+            image = row.ProImgPath,
+            required = row.RequiredCounts
+        }).ToArray();
+        using var expected = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "Tools/ResearchTaskSmoke/expected-other-groups.json")));
+        using var actual = JsonDocument.Parse(JsonSerializer.Serialize(others));
+        Check(JsonSerializer.Serialize(expected.RootElement) == JsonSerializer.Serialize(actual.RootElement), "All unrelated task rows remain unchanged");
+
+        Check(!Target("101").MatchesTarget(1), "1 never matches 101");
+        Check(!Target("10,101,210").MatchesTarget(1), "No substring match anywhere in a list");
+        Check(!Target("1").MatchesTarget(101), "101 never matches 1");
+        Check(Target("101,1,210").MatchesTarget(1), "A complete middle ID matches");
+        Check(Target("1,101").MatchesTarget(1), "First ID matches");
+        Check(Target("101,1").MatchesTarget(1), "Last ID matches");
+        Check(Target("97,98,99,100").MatchesTarget(100), "All equivalent product instances remain selectable");
+        Check(Target(null).MatchesTarget(1) && Target("").MatchesTarget(1), "Empty scope retains unrestricted behavior");
+        Check(Target(" 1 , 101 ").MatchesTarget(1), "Whitespace around complete IDs is accepted");
+        Check(!Target("foo,2147483648,1x").MatchesTarget(1), "Malformed and overflowing tokens never match");
+        Check(!Target(",,").MatchesTarget(0), "Empty tokens do not imply a zero ID");
+
+        var list = new TaskList();
+        list.Add(Target("101"));
+        list.UpdateTaskProgressByTargetObj(1, 1);
+        Check(list.m_TaskList[0].progress == 0, "Wrong product does not advance the real task update path");
+        list.UpdateTaskProgressByTargetObj(101, 1);
+        Check(list.m_TaskList[0].progress == 1 && list.m_TaskList[0].Status == ETaskStatus.Completed, "Correct product completes one-item task");
+        list.UpdateTaskProgressByTargetObj(101, -1);
+        Check(list.m_TaskList[0].progress == 0 && list.m_TaskList[0].Status == ETaskStatus.UnCompleted, "Removing the correct product reverses completion as before");
+
+        var scope = Target("25,26,97,98,99,100,131,132,145,146,71,72,73,74");
+        for (int i = 0; i < 1000; i++) scope.MatchesTarget(74);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        int matches = 0;
+        for (int i = 0; i < 10000; i++) if (scope.MatchesTarget(74)) matches++;
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Check(matches == 10000 && allocated == 0, $"Matching has no managed allocation after warmup (observed {allocated} bytes)");
+        BasketSmoke.Run(Check, targets.Select(row => new TaskVo(row.Id, "Product " + row.Id,
+            string.Join(",", row.ProductIdsList), row.ProImgPath, row.RequiredCounts, 0, row.GroupId)).ToList());
+        Console.WriteLine($"PASS: {checks} checks. Production task rules, configuration, exact ID matching, and Quest-side shopping-basket accounting. No Unity physics, networking or headset execution is simulated.");
+    }
+
+    private static void CheckRoundRules(List<TaskVo> tasks)
+    {
+        Check(ResearchShoppingRoundRules.IsValid(tasks), "Production five-item list passes research validation");
+        Check(!ResearchShoppingRoundRules.IsValid(null) && !ResearchShoppingRoundRules.IsValid(Array.Empty<TaskVo>()), "Missing list is invalid");
+        Check(!ResearchShoppingRoundRules.IsValid(tasks.Take(4)), "Partial network snapshot is invalid");
+        Check(!ResearchShoppingRoundRules.IsValid(tasks.Concat(new[] { tasks[0] })), "Duplicate extra task is invalid");
+        var duplicate = new List<TaskVo>(tasks); duplicate[4] = duplicate[0];
+        Check(!ResearchShoppingRoundRules.IsValid(duplicate), "Five entries with a duplicated ID are invalid");
+        foreach (string kind in new[] { "group", "target", "unknown-id", "scope-empty", "scope-other-sku", "scope-missing", "scope-extra", "scope-duplicate", "scope-malformed" })
+        {
+            var invalid = new List<TaskVo>(tasks);
+            TaskVo item = invalid[0];
+            switch (kind)
+            {
+                case "group": item.GroupId++; break;
+                case "target": item.target = 2; break;
+                case "unknown-id": item.id = 500; break;
+                case "scope-empty": item.TargetScope = ""; break;
+                case "scope-other-sku": item.TargetScope = "131,132"; break;
+                case "scope-missing": item.TargetScope = "25"; break;
+                case "scope-extra": item.TargetScope = "25,26,101"; break;
+                case "scope-duplicate": item.TargetScope = "25,26,26"; break;
+                case "scope-malformed": item.TargetScope = "25,26x"; break;
+            }
+            invalid[0] = item;
+            Check(!ResearchShoppingRoundRules.IsValid(invalid), "Research validation rejects " + kind);
+            bool threw = false;
+            try { ResearchShoppingRoundRules.CreateFresh(invalid); } catch (ArgumentException) { threw = true; }
+            Check(threw, "Fresh-list creation fails closed for " + kind);
+        }
+        var completed = new List<TaskVo>(tasks);
+        for (int i = 0; i < completed.Count; i++)
+        {
+            TaskVo item = completed[i];
+            item.progress = 1; item.Score = 12;
+            item.Status = ETaskStatus.Completed | ETaskStatus.Archived;
+            completed[i] = item;
+        }
+        Check(ResearchShoppingRoundRules.IsValid(completed), "Completed or archived state does not change the task definition");
+        List<TaskVo> fresh = ResearchShoppingRoundRules.CreateFresh(completed);
+        for (int i = 0; i < fresh.Count; i++)
+        {
+            Check(fresh[i].id == completed[i].id && fresh[i].GroupId == completed[i].GroupId && fresh[i].name == completed[i].name
+                && fresh[i].imageUrl == completed[i].imageUrl && fresh[i].TargetScope == completed[i].TargetScope && fresh[i].target == completed[i].target,
+                "Fresh task preserves identity and display/target metadata");
+            Check(fresh[i].progress == 0 && fresh[i].Score == 0 && fresh[i].Status == ETaskStatus.UnCompleted, "Fresh task clears progress, status and score");
+        }
+        Check(completed.All(task => task.progress == 1 && task.Score == 12 && (task.Status & ETaskStatus.Archived) != 0), "Fresh creation does not mutate the source snapshot");
+        string hash = ResearchShoppingRoundRules.ComputeHash(fresh);
+        Check(hash.Length == 64 && hash.All(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')), "Hash is SHA-256 lowercase hex");
+        Check(ResearchShoppingRoundRules.ComputeHash(fresh.AsEnumerable().Reverse()) == hash, "Hash ignores list enumeration order");
+        CultureInfo original = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ar-SA");
+            Check(ResearchShoppingRoundRules.ComputeHash(fresh) == hash, "Hash is independent of current culture");
+        }
+        finally { CultureInfo.CurrentCulture = original; }
+        Check(ResearchShoppingRoundRules.ComputeHash(null) == "" && ResearchShoppingRoundRules.ComputeHash(Array.Empty<TaskVo>()) == "", "Empty snapshot has no ready hash");
+        Check(ResearchShoppingRoundRules.ComputeHash(fresh.Take(4)) != hash, "Partial snapshot cannot acknowledge the full task list");
+        foreach (string kind in new[] { "progress", "status", "score", "target", "group", "id", "scope" })
+        {
+            var changed = new List<TaskVo>(fresh); TaskVo item = changed[0];
+            switch (kind)
+            {
+                case "progress": item.progress = 1; break;
+                case "status": item.Status = ETaskStatus.Completed; break;
+                case "score": item.Score = 1; break;
+                case "target": item.target = 2; break;
+                case "group": item.GroupId++; break;
+                case "id": item.id++; break;
+                case "scope": item.TargetScope = "25"; break;
+            }
+            changed[0] = item;
+            Check(ResearchShoppingRoundRules.ComputeHash(changed) != hash, "Hash detects a different " + kind);
+        }
+    }
+}

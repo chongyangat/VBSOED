@@ -1,6 +1,7 @@
 using Mirror;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using UnityEngine;
 using UnityGameFramework.Runtime;
 
@@ -99,7 +100,7 @@ namespace GameLogic
             foreach (var task in m_TaskList)
             {
                 if ((task.Status & ETaskStatus.Abandoned) == 0 && (task.Status & ETaskStatus.Archived) == 0
-                    && (string.IsNullOrEmpty(task.TargetScope) || task.TargetScope.Contains(targetId.ToString())))
+                    && task.MatchesTarget(targetId))
                 {
                     UpdateProgress(task.id, progressDelta);
                     return;
@@ -296,6 +297,28 @@ namespace GameLogic
         /// </summary>
         //public HashSet<int> ProductList;
         public string TargetScope;
+
+        /// <summary>
+        /// Match a complete comma-separated product ID, never a substring of another ID.
+        /// Empty scopes retain the existing unrestricted-target behavior.
+        /// Parsing spans avoids creating strings or collections for each progress event.
+        /// </summary>
+        public bool MatchesTarget(int targetId)
+        {
+            if (string.IsNullOrEmpty(TargetScope)) return true;
+
+            int start = 0;
+            while (start < TargetScope.Length)
+            {
+                int end = TargetScope.IndexOf(',', start);
+                if (end < 0) end = TargetScope.Length;
+                if (int.TryParse(TargetScope.AsSpan(start, end - start), NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out int parsedId) && parsedId == targetId)
+                    return true;
+                start = end + 1;
+            }
+            return false;
+        }
 
         /// <summary>
         /// 任务名称

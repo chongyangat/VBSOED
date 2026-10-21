@@ -14,7 +14,7 @@ namespace GameLogic
     /// This class never accesses or changes a Rigidbody, Collider, camera or scale.
     /// S/M/H describe spatial rearrangement, not validated psychometric difficulty.
     /// </summary>
-    public static class FixedProductLayoutCatalog
+    public static partial class FixedProductLayoutCatalog
     {
         public const int LayoutVersion = 1;
         public const int LayoutsPerDifficulty = 3;

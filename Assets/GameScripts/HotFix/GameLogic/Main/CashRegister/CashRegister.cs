@@ -88,6 +88,7 @@ namespace GameLogic
         /// <returns></returns>
         public bool AddGood(Product product)
         {
+            if (product == null || !MainLogicSystem.ShoppingRoundInputAllowed) return false;
             // 判断是否已经添加过该商品
             if (m_ScannedProductsList.Contains(product.Id))
             {

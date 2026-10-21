@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Assets/GameScripts/HotFix/GameLogic/Server/Supermarket/FixedProductLayoutCatalog.cs" Link="Production/FixedProductLayoutCatalog.cs" />
+    <Compile Include="../../Assets/GameScripts/HotFix/GameLogic/Server/Supermarket/FixedProductLayoutCatalog.Research.cs" Link="Production/FixedProductLayoutCatalog.Research.cs" />
   </ItemGroup>
 </Project>

@@ -28,6 +28,10 @@ namespace GameLogic.Supermarket
         /// 任务统计
         /// </summary>
         private Dictionary<int, bool> m_TaskStatistics = new Dictionary<int, bool>();
+        private int m_ListGeneration;
+        private int m_OperationGeneration;
+        private bool m_FormOpen;
+        private bool m_ResultOpening;
 
         /// <summary>
         /// 初始化任务系统
@@ -36,6 +40,27 @@ namespace GameLogic.Supermarket
         {
             // 初始化任务开始时间
             m_StartTime = Time.time;
+        }
+
+        /// <summary>Reset bookkeeping only; keep the existing hand-menu pose and opening behavior.</summary>
+        public void OnResearchShoppingRoundReset()
+        {
+            ++m_ListGeneration;
+            ++m_OperationGeneration;
+            m_StartTime = Time.time;
+            m_TaskStatistics.Clear();
+            m_IsOperatorUpdate = false;
+            ClearOldTasks();
+#if !MANAGER_SERVER
+            SwitchButton(false, false);
+#endif
+            if (m_FormOpen)
+                RequestTasksList();
+        }
+
+        private bool IsCurrentList(int generation)
+        {
+            return this != null && m_FormOpen && content != null && generation == m_ListGeneration;
         }
 
         private void OnTrialReady()
@@ -58,6 +83,8 @@ namespace GameLogic.Supermarket
         // 通过方法动态加载任务数据
         private void OnTaskListReceived(List<TaskVo> taskVoList, object userData = null)
         {
+            if (!m_FormOpen)
+                return;
             if (userData == null || userData is not string || !(userData as string).Equals(GetType().FullName))
             {
                 // 输出日志
@@ -76,15 +103,24 @@ namespace GameLogic.Supermarket
         /// </summary>
         public async Task UpdateTaskList(List<TaskVo> taskVoList)
         {
+            if (this == null || !m_FormOpen || content == null)
+                return;
+            int generation = ++m_ListGeneration;
+            // SyncList updates may rebuild while an earlier image is still loading.
+            var tasks = taskVoList == null ? new List<TaskVo>() : new List<TaskVo>(taskVoList);
             // 清空旧任务
             ClearOldTasks();
             //
-            var isHasTask = taskVoList.Count > 0;
+            var isHasTask = tasks.Count > 0;
             var isAllTasksCompleted = isHasTask;
             // 创建新任务
-            foreach (var taskVo in taskVoList)
+            foreach (var taskVo in tasks)
             {
-                var taskShower = await CreateTaskItem(taskVo);
+                if (!IsCurrentList(generation))
+                    return;
+                var taskShower = await CreateTaskItem(taskVo, generation);
+                if (!IsCurrentList(generation))
+                    return;
                 // 
                 if (taskShower == null)
                 {
@@ -106,7 +142,11 @@ namespace GameLogic.Supermarket
 
         private void RequestTasksList()
         {
-            GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().GetTaskList(-1, ETaskStatus.UnCompleted, true, GetType().FullName);
+            if (this == null || !m_FormOpen)
+                return;
+            var status = MainLogicSystem.ResearchProductLayoutActive
+                ? ETaskStatus.UnCompleted | ETaskStatus.Completed : ETaskStatus.UnCompleted;
+            GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().GetTaskList(-1, status, true, GetType().FullName);
         }
 
         private void OnTaskListUpdate()
@@ -124,40 +164,61 @@ namespace GameLogic.Supermarket
         /// </summary>
         private async Task GoToResult()
         {
-            // 准备数据
-            // 消耗时间，用00:00:00表示，基于当前时间与m_StartTime计算。
-            var caosTime = Time.time - m_StartTime;
-            var hour = (int)caosTime / 3600;
-            var minute = (int)(caosTime % 3600) / 60;
-            var second = (int)(caosTime % 3600) % 60;
-            var timeStr = $"{hour:D2}:{minute:D2}:{second:D2}";
-            // 统计任务数量
-            var completedTasksQty = 0;
-            foreach (var taskVo in m_TaskStatistics)
+            if (this == null || !m_FormOpen || !MainLogicSystem.ShoppingRoundInputAllowed
+                || MainLogicSystem.ResearchProductLayoutActive || m_ResultOpening)
+                return;
+            int operation = m_OperationGeneration;
+            m_ResultOpening = true;
+            try
             {
-                if (taskVo.Value)
+                // 准备数据
+                // 消耗时间，用00:00:00表示，基于当前时间与m_StartTime计算。
+                var caosTime = Time.time - m_StartTime;
+                var hour = (int)caosTime / 3600;
+                var minute = (int)(caosTime % 3600) / 60;
+                var second = (int)(caosTime % 3600) % 60;
+                var timeStr = $"{hour:D2}:{minute:D2}:{second:D2}";
+                // 统计任务数量
+                var completedTasksQty = 0;
+                foreach (var taskVo in m_TaskStatistics)
                 {
-                    completedTasksQty++;
+                    if (taskVo.Value)
+                    {
+                        completedTasksQty++;
+                    }
                 }
-            }
-            // 装载数据
-            var data = new Dictionary<string, object>
-                {
-                    { "CostTime", timeStr },
-                    { "CompletedTasksQty", completedTasksQty},
-                    { "TotalTasksQty", m_TaskStatistics.Count},
-                };
+                // 装载数据
+                var data = new Dictionary<string, object>
+                    {
+                        { "CostTime", timeStr },
+                        { "CompletedTasksQty", completedTasksQty},
+                        { "TotalTasksQty", m_TaskStatistics.Count},
+                    };
 #if MANAGER_SERVER
-            // 打开任务结算界面
-            await GameModule.UI.OpenUIFormAsync("Assets/AssetRaw/UI/Server/TaskS/SupermarketTasksResultForm.prefab", "UI", 0, false, data);
+                // 打开任务结算界面
+                var resultForm = await GameModule.UI.OpenUIFormAsync("Assets/AssetRaw/UI/Server/TaskS/SupermarketTasksResultForm.prefab", "UI", 0, false, data);
 #else
-            // 同步管理端
-            GameModule.Event.Fire(NetSyncStateWillChangeEventArgs.EventId, NetSyncStateWillChangeEventArgs.Create("GoToResult", null));
-            // 打开任务结算界面
-            await GameModule.UI.OpenUIFormAsync("Assets/AssetRaw/UI/Client/TaskC/SupermarketTasksResultForm.prefab", "3DUIInHand", 0, false, data);
+                // 同步管理端
+                GameModule.Event.Fire(NetSyncStateWillChangeEventArgs.EventId, NetSyncStateWillChangeEventArgs.Create("GoToResult", null));
+                // 打开任务结算界面
+                var resultForm = await GameModule.UI.OpenUIFormAsync("Assets/AssetRaw/UI/Client/TaskC/SupermarketTasksResultForm.prefab", "3DUIInHand", 0, false, data);
 #endif
-            // 关闭任务列表界面
-            GameModule.UI.CloseUIForm(GetComponent<UIForm>());
+                if (this == null || !m_FormOpen || operation != m_OperationGeneration
+                    || !MainLogicSystem.ShoppingRoundInputAllowed
+                    || MainLogicSystem.ResearchProductLayoutActive)
+                {
+                    if (resultForm != null)
+                        GameModule.UI.CloseUIForm(resultForm);
+                    return;
+                }
+                // 关闭任务列表界面
+                GameModule.UI.CloseUIForm(GetComponent<UIForm>());
+            }
+            finally
+            {
+                if (this != null)
+                    m_ResultOpening = false;
+            }
         }
 
         #endregion
@@ -206,6 +267,8 @@ namespace GameLogic.Supermarket
         /// </summary>
         private void OnGiveUpTaskClick()
         {
+            if (!m_FormOpen || !MainLogicSystem.ShoppingRoundInputAllowed || MainLogicSystem.ResearchProductLayoutActive)
+                return;
             // 先禁用按钮，避免重复点击
             m_GiveUpButton.interactable = false;
             // 放弃未完成的任务
@@ -237,6 +300,8 @@ namespace GameLogic.Supermarket
         /// </summary>
         private void OnCompletedTaskClick()
         {
+            if (!m_FormOpen || !MainLogicSystem.ShoppingRoundInputAllowed || MainLogicSystem.ResearchProductLayoutActive)
+                return;
             // 先禁用按钮，避免重复点击
             m_CompletedButton.interactable = false;
             // 归档所有的任务
@@ -254,8 +319,15 @@ namespace GameLogic.Supermarket
         /// <returns></returns>
         private async Task RefreshTaskList(Action onRefreshed = null)
         {
+            if (!MainLogicSystem.ShoppingRoundInputAllowed || MainLogicSystem.ResearchProductLayoutActive)
+                return;
+            int operation = m_OperationGeneration;
             // TODO 临时：等服务端处理完再刷新，这里可以优化，万一服务端处理慢了，这里就获取的就不是最新数据了。
             await UniTask.Delay(1000);
+            if (this == null || !m_FormOpen || operation != m_OperationGeneration
+                || !MainLogicSystem.ShoppingRoundInputAllowed
+                || MainLogicSystem.ResearchProductLayoutActive)
+                return;
             // 清空购物篮
             GameEvent.EventMgr.GetInterface<IActorLogicEvent>().ClearShoppingBasket();
             // 获取下一个批任务
@@ -274,9 +346,23 @@ namespace GameLogic.Supermarket
         /// <param name="isAllCompleted"></param>
         private void SwitchButton(bool isHasTask, bool isAllCompleted)
         {
-            m_CompletedButton.interactable = isHasTask;
+            if (MainLogicSystem.ResearchProductLayoutActive)
+            {
+                if (m_CompletedButton != null)
+                {
+                    m_CompletedButton.interactable = false;
+                    m_CompletedButton.gameObject.SetActive(false);
+                }
+                if (m_GiveUpButton != null)
+                {
+                    m_GiveUpButton.interactable = false;
+                    m_GiveUpButton.gameObject.SetActive(false);
+                }
+                return;
+            }
+            m_CompletedButton.interactable = isHasTask && MainLogicSystem.ShoppingRoundInputAllowed;
             m_CompletedButton.gameObject.SetActive(isAllCompleted);
-            m_GiveUpButton.interactable = isHasTask;
+            m_GiveUpButton.interactable = isHasTask && MainLogicSystem.ShoppingRoundInputAllowed;
             m_GiveUpButton.gameObject.SetActive(!isAllCompleted);
         }
 
@@ -287,6 +373,8 @@ namespace GameLogic.Supermarket
         /// </summary>
         private void ArchiveAllTasks()
         {
+            if (!MainLogicSystem.ShoppingRoundInputAllowed || MainLogicSystem.ResearchProductLayoutActive)
+                return;
             foreach (Transform child in content)
             {
                 var taskShower = child.GetComponent<TaskShowerController>();
@@ -300,6 +388,8 @@ namespace GameLogic.Supermarket
         /// </summary>
         private void GiveUpAllTasks()
         {
+            if (!MainLogicSystem.ShoppingRoundInputAllowed || MainLogicSystem.ResearchProductLayoutActive)
+                return;
             foreach (Transform child in content)
             {
                 var taskShower = child.GetComponent<TaskShowerController>();
@@ -315,7 +405,7 @@ namespace GameLogic.Supermarket
         /// <summary>
         /// 创建单个任务项
         /// </summary>
-        private async Task<TaskShowerController> CreateTaskItem(TaskVo task)
+        private async Task<TaskShowerController> CreateTaskItem(TaskVo task, int generation)
         {
             // TODO: 希望在服务端生成
             // 生成任务项
@@ -327,9 +417,9 @@ namespace GameLogic.Supermarket
             // 将对象名称设置为任务ID
             newTask.name = task.id.ToString();
             // 获取任务项
-            await UpdateTaskItemInfo(newTask.GetComponent<TaskShowerController>(), task);
+            await UpdateTaskItemInfo(newTask.GetComponent<TaskShowerController>(), task, generation);
             // 
-            if (newTask != null)
+            if (IsCurrentList(generation) && newTask != null)
             {
                 return newTask.GetComponent<TaskShowerController>();
             }
@@ -346,6 +436,9 @@ namespace GameLogic.Supermarket
 
         private async Task UpdateTaskAsync(TaskVo task)
         {
+            int generation = m_ListGeneration;
+            if (!IsCurrentList(generation))
+                return;
             var isFound = false;
             //
             var isHasTask = content.childCount > 0;
@@ -359,10 +452,14 @@ namespace GameLogic.Supermarket
             foreach (Transform child in content)
             {
                 var taskShower = child.GetComponent<TaskShowerController>();
+                if (taskShower == null)
+                    continue;
                 if (taskShower.m_TaskID == task.id)
                 {
                     isFound = true;
-                    await UpdateTaskItemInfo(taskShower, task);
+                    await UpdateTaskItemInfo(taskShower, task, generation);
+                    if (!IsCurrentList(generation) || taskShower == null)
+                        return;
                     // 检查剩余任务都完成了
                 }
                 // 检查任务都完成了
@@ -381,13 +478,19 @@ namespace GameLogic.Supermarket
 
             if (!isFound)
             {
+                // The item may not have been instantiated yet by an image-loading list build.
+                if (MainLogicSystem.ResearchProductLayoutActive)
+                {
+                    RequestTasksList();
+                    return;
+                }
                 // 输出日志
                 Debug.LogWarning($"任务更新，但未找到匹配任务(ID:{task.id})的任务项");
                 return;
             }
 #if MANAGER_SERVER
             // 如已无任务可完成
-            if (isNotTaskCanComplete)
+            if (isNotTaskCanComplete && !MainLogicSystem.ResearchProductLayoutActive)
             {
                 // 输出日志
                 Debug.LogWarning($"任务更新，但已无任务可完成");
@@ -404,11 +507,13 @@ namespace GameLogic.Supermarket
         /// <summary>
         /// 更新任务项信息
         /// </summary>
-        private async Task UpdateTaskItemInfo(TaskShowerController taskShower, TaskVo task)
+        private async Task UpdateTaskItemInfo(TaskShowerController taskShower, TaskVo task, int generation)
         {
+            if (!IsCurrentList(generation) || taskShower == null)
+                return;
             taskShower.m_TaskID = task.id;
-            // 更新所有任务项
-            await taskShower.SetImage(task.imageUrl); // 加载任务图片
+            // Apply state before awaiting artwork: an older image completion must
+            // never overwrite a newer progress update or a reset round.
             taskShower.SetProgress(task.progress, task.target); // 设置进度
             taskShower.SetCompletedStatus((task.Status & ETaskStatus.Completed) > 0); // 设置是否完成
             // 设置任务状态
@@ -424,6 +529,7 @@ namespace GameLogic.Supermarket
             {
                 m_TaskStatistics.Add(task.id, taskShower.IsCompleted);
             }
+            await taskShower.SetImage(task.imageUrl);
         }
 
         /// <summary>
@@ -431,8 +537,15 @@ namespace GameLogic.Supermarket
         /// </summary>
         private void ClearOldTasks()
         {
-            foreach (Transform child in content)
+            if (content == null)
+                return;
+            // Destroy is deferred until end of frame. Detach immediately so a
+            // second rebuild cannot enumerate the old and new rows together.
+            while (content.childCount > 0)
             {
+                var child = content.GetChild(0);
+                child.gameObject.SetActive(false);
+                child.SetParent(null, false);
                 Destroy(child.gameObject);
             }
         }
@@ -460,6 +573,7 @@ namespace GameLogic.Supermarket
         protected override void OnOpen(object userData)
         {
             base.OnOpen(userData);
+            m_FormOpen = true;
             // 
             // 监听任务列表更新事件
             GameEvent.AddEventListener<List<TaskVo>, object>(ITaskLogicEvent_Event.OnGetTaskListReturn, OnTaskListReceived);
@@ -483,6 +597,12 @@ namespace GameLogic.Supermarket
 
             // 初始化任务
             Init();
+            if (MainLogicSystem.ResearchProductLayoutActive)
+                RequestTasksList();
+#if !MANAGER_SERVER
+            if (MainLogicSystem.ResearchProductLayoutActive)
+                SwitchButton(false, false);
+#endif
         }
 
         /// <summary>
@@ -539,6 +659,9 @@ namespace GameLogic.Supermarket
 
         public override void OnClose(bool isShutdown, object userData)
         {
+            m_FormOpen = false;
+            ++m_ListGeneration;
+            ++m_OperationGeneration;
             // 移除任务列表更新事件监听
             GameEvent.RemoveEventListener<List<TaskVo>, object>(ITaskLogicEvent_Event.OnGetTaskListReturn, OnTaskListReceived);
             // 移除任务列表更新事件监听

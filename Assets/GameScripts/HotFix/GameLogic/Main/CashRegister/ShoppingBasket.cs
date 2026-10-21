@@ -62,6 +62,7 @@ namespace VBSOED
         /// <returns></returns>
         public bool AddGood(Product product)
         {
+            if (product == null || !MainLogicSystem.ShoppingRoundInputAllowed) return false;
             // 判断是否已经添加过该商品
             if (m_ScannedProdsInBasket.ContainsKey(product.Id))
             {
@@ -78,7 +79,11 @@ namespace VBSOED
             //m_TaskSys.PickedProduct(product.name);
             // 此处应该传入任务ID，而不是商品ID
 #if !MANAGER_SERVER
-            GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().UpdateTaskProgressByProduct(product.Id, 1);
+            // For one-per-SKU research tasks, extra identical copies must not
+            // turn a still-satisfied task incomplete when one copy is removed.
+            int taskId = ResearchShoppingRoundRules.GetTargetTaskId(product.Id);
+            if (!MainLogicSystem.ResearchProductLayoutActive || (taskId >= 0 && !ContainsResearchTask(taskId)))
+                GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().UpdateTaskProgressByProduct(product.Id, 1);
 #endif            
             // 计算
             // m_GoodTotalAmount++;
@@ -96,6 +101,7 @@ namespace VBSOED
         /// <param name="product"></param>
         private void RemoveProduct(Product product)
         {
+            if (product == null || !MainLogicSystem.ShoppingRoundInputAllowed) return;
             // 判断是否已经添加过该商品
             if (!m_ScannedProdsInBasket.ContainsKey(product.Id))
             {
@@ -108,26 +114,44 @@ namespace VBSOED
                 Debug.LogWarning($"该商品((id:{product.Id}){product.name})虽与添加过的商品同名，但非该对象，忽略。");
                 return;
             }
-#if !MANAGER_SERVER
-            // 取消获得商品
-            GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().UpdateTaskProgressByProduct(product.Id, -1); 
-#endif
             //m_TaskSys.UnpickedProduct(product.name);
             // 移除
             m_ScannedProdsInBasket.Remove(product.Id);
+#if !MANAGER_SERVER
+            int taskId = ResearchShoppingRoundRules.GetTargetTaskId(product.Id);
+            if (!MainLogicSystem.ResearchProductLayoutActive || (taskId >= 0 && !ContainsResearchTask(taskId)))
+                GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().UpdateTaskProgressByProduct(product.Id, -1);
+#endif
         }
+
+#if !MANAGER_SERVER
+        private bool ContainsResearchTask(int taskId)
+        {
+            foreach (int productId in m_ScannedProdsInBasket.Keys)
+                if (ResearchShoppingRoundRules.GetTargetTaskId(productId) == taskId) return true;
+            return false;
+        }
+#endif
 
         /// <summary>
         /// 清空商品
         /// </summary>
         public void ClearGoods()
         {
+            if (!MainLogicSystem.ShoppingRoundInputAllowed || MainLogicSystem.ResearchProductLayoutActive) return;
             // 销毁
             foreach (var item in m_ScannedProdsInBasket.Values)
             {
                 Destroy(item);
             }
             // 清空
+            m_ScannedProdsInBasket.Clear();
+        }
+
+        // Layout commit owns network object replacement. Clear only the old
+        // references, without destroying new stock or emitting progress events.
+        public void ClearRoundReferences()
+        {
             m_ScannedProdsInBasket.Clear();
         }
 

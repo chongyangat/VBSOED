@@ -154,18 +154,21 @@ namespace Codex.Editor
                 "Prefab, collider mesh or shelf scene changed since the geometry was reviewed. Actual="
                 + actualDependencies + ", expected=" + expectedDependencies + ", files=" + dependencies.Count);
 
-            string golden = File.ReadAllText("Tools/FixedProductLayoutSmoke/expected-hashes.json");
+            string golden = File.ReadAllText("Tools/FixedProductLayoutSmoke/expected-hashes.json")
+                + File.ReadAllText("Tools/FixedProductLayoutSmoke/expected-research-hashes.json");
             var seen = new HashSet<string>();
-            foreach (string difficulty in new[] { "S", "M", "H" })
-            for (int number = 1; number <= 3; number++)
+            foreach (string difficulty in new[] { "S", "M", "H", "A", "B", "C" })
+            for (int number = 1; number <= (difficulty[0] < 'D' ? 2 : 3); number++)
             {
                 object[] arguments = { difficulty, number, configs, null, null };
-                bool success = (bool)catalog.GetMethod("TryBuild").Invoke(null, arguments);
+                bool research = difficulty[0] < 'D';
+                bool success = (bool)catalog.GetMethod(research ? "TryBuildResearch" : "TryBuild").Invoke(null, arguments);
                 Require(success, "Cannot generate " + difficulty + number + ": " + arguments[4]);
                 object snapshot = arguments[3];
                 string id = (string)snapshot.GetType().GetField("LayoutId").GetValue(snapshot);
                 string hash = (string)snapshot.GetType().GetField("LayoutHash").GetValue(snapshot);
                 var placements = (IDictionary)snapshot.GetType().GetField("Placements").GetValue(snapshot);
+                if (research) ValidateResearchMetadata(catalog, snapshot, placements, configs);
                 var rows = new SortedDictionary<int, string>();
                 foreach (DictionaryEntry entry in placements)
                 {
@@ -182,7 +185,32 @@ namespace Codex.Editor
             object[] originalArguments = { configs, null, null };
             Require((bool)catalog.GetMethod("TryBuildOriginal").Invoke(null, originalArguments), "Original layout validation failed.");
             Debug.Log("[FixedProductLayoutValidation] PASS: " + count + " actual prefab collider bounds, "
-                + dependencies.Count + " dependency hashes, 9 golden layouts, original restore. No scene or physics state modified.");
+                + dependencies.Count + " dependency hashes, 9 legacy + 6 research golden layouts, original restore. No scene or physics state modified.");
+        }
+
+        private static void ValidateResearchMetadata(Type catalog, object snapshot, IDictionary placements, IDictionary configs)
+        {
+            Require((int)snapshot.GetType().GetField("LayoutVersion").GetValue(snapshot) == 2,
+                "Research catalog version changed without an updated validation.");
+            Require((string)snapshot.GetType().GetField("Difficulty").GetValue(snapshot) == "research",
+                "Research materials must not claim S/M/H difficulty.");
+            int[][] groups = (int[][])catalog.GetMethod("GetResearchDisplayGroups").Invoke(null, null);
+            var seen = new HashSet<int>();
+            foreach (int[] ids in groups)
+            {
+                Vector3 firstOriginal = ConfigVector(configs[ids[0]].GetType().GetField("Position").GetValue(configs[ids[0]]));
+                Vector3 firstActual = (Vector3)placements[ids[0]].GetType().GetField("Position").GetValue(placements[ids[0]]);
+                foreach (int id in ids)
+                {
+                    Require(seen.Add(id), "Duplicate research display-group product: " + id);
+                    Vector3 before = ConfigVector(configs[id].GetType().GetField("Position").GetValue(configs[id]));
+                    Vector3 after = (Vector3)placements[id].GetType().GetField("Position").GetValue(placements[id]);
+                    Require(after.y == before.y && ((after - firstActual) - (before - firstOriginal)).sqrMagnitude < 0.000000000001f,
+                        "Research display group split or support height changed: " + id);
+                }
+            }
+            Require(groups.Length == 65 && seen.Count == configs.Count && placements.Count == configs.Count,
+                "Research display-group coverage changed.");
         }
 
         private static Type FindType(string name)

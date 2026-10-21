@@ -1,0 +1,122 @@
+[
+  {
+    "id": 1,
+    "group": 10001,
+    "productIds": [
+      13,
+      102,
+      275,
+      332,
+      339,
+      355,
+      392,
+      393,
+      440,
+      531,
+      543,
+      632
+    ],
+    "image": "Assets/AssetRaw/Actor/Products/Icons/Cake_p6lebj.png",
+    "required": 2
+  },
+  {
+    "id": 2,
+    "group": 10001,
+    "productIds": [
+      164,
+      234,
+      363,
+      397,
+      460,
+      547
+    ],
+    "image": "Assets/AssetRaw/Actor/Products/Icons/Cheese_ipc281.png",
+    "required": 1
+  },
+  {
+    "id": 3,
+    "group": 10001,
+    "productIds": [],
+    "image": "Assets/AssetRaw/Actor/Products/Icons/Laundry_mm7gx5.png",
+    "required": 1
+  },
+  {
+    "id": 4,
+    "group": 10001,
+    "productIds": [],
+    "image": "Assets/AssetRaw/Actor/Products/Icons/WaterBottle_cbaimv.png",
+    "required": 1
+  },
+  {
+    "id": 10,
+    "group": 10003,
+    "productIds": [
+      41,
+      42,
+      73,
+      88,
+      117,
+      170,
+      213,
+      263,
+      278,
+      467,
+      468,
+      478,
+      561,
+      665,
+      676
+    ],
+    "image": "Assets/AssetRaw/Actor/Products/Icons/Sauce_cfrew8_Var01.png",
+    "required": 2
+  },
+  {
+    "id": 11,
+    "group": 10003,
+    "productIds": [
+      4,
+      61,
+      241,
+      259,
+      409,
+      515,
+      567,
+      656,
+      672
+    ],
+    "image": "Assets/AssetRaw/Actor/Products/Icons/Cleanser_o964qg_Var01.png",
+    "required": 2
+  },
+  {
+    "id": 12,
+    "group": 10003,
+    "productIds": [
+      6,
+      14,
+      78,
+      133,
+      151,
+      195,
+      298,
+      325,
+      364,
+      466,
+      517,
+      653
+    ],
+    "image": "Assets/AssetRaw/Actor/Products/Icons/WineBottle_2b6kjh.png",
+    "required": 1
+  },
+  {
+    "id": 13,
+    "group": 10003,
+    "productIds": [
+      100,
+      138,
+      169,
+      375
+    ],
+    "image": "Assets/AssetRaw/Actor/Products/Icons/FlourPack_ckgfmu_Var02.png",
+    "required": 1
+  }
+]
