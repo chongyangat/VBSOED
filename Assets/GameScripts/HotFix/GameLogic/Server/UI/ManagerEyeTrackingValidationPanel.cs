@@ -200,6 +200,7 @@ namespace GameLogic
             if (expanded) m_HeadMotionPanel?.Collapse();
             m_Details.SetActive(expanded);
             m_Root.SetActive(true);
+            if (expanded) ManagerOperatorPanelFocus.BringToFront(m_Root);
             m_NextRefresh = 0f;
             FitToAvailableSpace();
         }
@@ -250,6 +251,7 @@ namespace GameLogic
             m_StartLabel = m_Start.GetComponentInChildren<TextMeshProUGUI>();
             m_Output = MakeText(m_Details.transform, "Output", "", new Vector2(18f, 12f), new Vector2(724f, 64f), 17f);
             m_Output.overflowMode = TextOverflowModes.Ellipsis;
+            ManagerOperatorPanelFocus.Bind(m_Root);
         }
 
         private Button MakeButton(Transform parent, string name, string text, Vector2 position, Vector2 size, Color color, Action action)

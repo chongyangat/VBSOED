@@ -154,21 +154,19 @@ namespace Codex.Editor
                 "Prefab, collider mesh or shelf scene changed since the geometry was reviewed. Actual="
                 + actualDependencies + ", expected=" + expectedDependencies + ", files=" + dependencies.Count);
 
-            string golden = File.ReadAllText("Tools/FixedProductLayoutSmoke/expected-hashes.json")
-                + File.ReadAllText("Tools/FixedProductLayoutSmoke/expected-research-hashes.json");
+            string golden = File.ReadAllText("Tools/FixedProductLayoutSmoke/expected-research-hashes.json");
             var seen = new HashSet<string>();
-            foreach (string difficulty in new[] { "S", "M", "H", "A", "B", "C" })
-            for (int number = 1; number <= (difficulty[0] < 'D' ? 2 : 3); number++)
+            foreach (string material in new[] { "A", "B", "C" })
+            for (int number = 1; number <= 2; number++)
             {
-                object[] arguments = { difficulty, number, configs, null, null };
-                bool research = difficulty[0] < 'D';
-                bool success = (bool)catalog.GetMethod(research ? "TryBuildResearch" : "TryBuild").Invoke(null, arguments);
-                Require(success, "Cannot generate " + difficulty + number + ": " + arguments[4]);
+                object[] arguments = { material, number, configs, null, null };
+                bool success = (bool)catalog.GetMethod("TryBuildResearch").Invoke(null, arguments);
+                Require(success, "Cannot generate " + material + number + ": " + arguments[4]);
                 object snapshot = arguments[3];
                 string id = (string)snapshot.GetType().GetField("LayoutId").GetValue(snapshot);
                 string hash = (string)snapshot.GetType().GetField("LayoutHash").GetValue(snapshot);
                 var placements = (IDictionary)snapshot.GetType().GetField("Placements").GetValue(snapshot);
-                if (research) ValidateResearchMetadata(catalog, snapshot, placements, configs);
+                ValidateResearchMetadata(catalog, snapshot, placements, configs);
                 var rows = new SortedDictionary<int, string>();
                 foreach (DictionaryEntry entry in placements)
                 {
@@ -185,7 +183,7 @@ namespace Codex.Editor
             object[] originalArguments = { configs, null, null };
             Require((bool)catalog.GetMethod("TryBuildOriginal").Invoke(null, originalArguments), "Original layout validation failed.");
             Debug.Log("[FixedProductLayoutValidation] PASS: " + count + " actual prefab collider bounds, "
-                + dependencies.Count + " dependency hashes, 9 legacy + 6 research golden layouts, original restore. No scene or physics state modified.");
+                + dependencies.Count + " dependency hashes, 6 research golden layouts, original restore. No scene or physics state modified.");
         }
 
         private static void ValidateResearchMetadata(Type catalog, object snapshot, IDictionary placements, IDictionary configs)

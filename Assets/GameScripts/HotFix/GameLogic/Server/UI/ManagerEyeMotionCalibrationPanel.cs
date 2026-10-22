@@ -201,7 +201,11 @@ namespace GameLogic
             m_Scroll.gameObject.SetActive(expanded);
             m_ScrollHint.gameObject.SetActive(expanded);
             FitToAvailableSpace();
-            if (expanded) m_Scroll.verticalNormalizedPosition = 1f;
+            if (expanded)
+            {
+                m_Scroll.verticalNormalizedPosition = 1f;
+                ManagerOperatorPanelFocus.BringToFront(m_Root);
+            }
             m_NextRefresh = 0f;
         }
 
@@ -288,6 +292,7 @@ namespace GameLogic
             m_Output = MakeText(m_Content.transform, "Output", "Output: Calibration_date_time inside the current or next experiment recording folder.",
                 new Vector2(18f, 55f), new Vector2(724f, 46f), 18f);
             m_Output.overflowMode = TextOverflowModes.Ellipsis;
+            ManagerOperatorPanelFocus.Bind(m_Root);
         }
 
         private Button MakeButton(Transform parent, string name, string label, Vector2 position,

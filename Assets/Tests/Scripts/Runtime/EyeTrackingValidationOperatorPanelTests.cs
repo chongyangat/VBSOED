@@ -8,6 +8,7 @@ using GameMain;
 using NUnit.Framework;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
@@ -112,6 +113,69 @@ namespace Project.Test
                 "The old collapsed task entrance must remain below the new panel without overlap.");
             Assert.LessOrEqual(rect.anchoredPosition.y + rect.rect.height * rect.localScale.y, 1080f * 0.68f,
                 "The Record controls in the upper third stay clear.");
+        }
+
+        [Test]
+        public void ExpandingCalibrationPanelsRaisesThemAboveTheLaterCreatedVisionLauncher()
+        {
+            GameObject form = Make("ManagerMainForm", true);
+            ((RectTransform)form.transform).sizeDelta = new Vector2(1920f, 1080f);
+            ManagerEyeMotionCalibrationPanel head = form.AddComponent<ManagerEyeMotionCalibrationPanel>();
+            head.Open(null, () => null, () => false);
+            ManagerEyeTrackingValidationPanel validation = form.AddComponent<ManagerEyeTrackingValidationPanel>();
+            validation.Open(null, () => null, () => false, head);
+            ManagerVisionSimulationPanel vision = form.AddComponent<ManagerVisionSimulationPanel>();
+            vision.Open(null, () => null);
+            GameObject launcher = Field<GameObject>(vision, "m_Launcher");
+            GameObject validationRoot = Field<GameObject>(validation, "m_Root");
+            GameObject headRoot = Field<GameObject>(head, "m_Root");
+            Assert.Greater(launcher.transform.GetSiblingIndex(), validationRoot.transform.GetSiblingIndex(),
+                "Reproduce the production creation order that used to cover the 13-point controls.");
+
+            validationRoot.transform.Find("Expand").GetComponent<Button>().onClick.Invoke();
+            Assert.AreEqual(form.transform.childCount - 1, validationRoot.transform.GetSiblingIndex());
+            Invoke(vision, "Refresh");
+            Assert.AreEqual(form.transform.childCount - 1, validationRoot.transform.GetSiblingIndex(),
+                "A background status refresh must not take focus away from the operator.");
+
+            headRoot.transform.Find("Expand").GetComponent<Button>().onClick.Invoke();
+            Assert.AreEqual(form.transform.childCount - 1, headRoot.transform.GetSiblingIndex());
+            Invoke(validation, "Refresh");
+            Assert.IsFalse(validationRoot.activeSelf, "Retain the existing shared-space rule.");
+            validation.ShowRecordingBlocked("test warning");
+            Assert.IsTrue(validationRoot.activeSelf);
+            Assert.IsFalse(head.IsExpanded);
+            Assert.AreEqual(form.transform.childCount - 1, validationRoot.transform.GetSiblingIndex(),
+                "Programmatic expansion (also used by F10) must raise the warning and task controls.");
+        }
+
+        [Test]
+        public void SelectingAPanelControlRaisesItsRootWithoutConsumingThePointerEvent()
+        {
+            GameObject form = Make("ManagerMainForm", true);
+            GameObject panel = Make("Panel", true);
+            panel.transform.SetParent(form.transform, false);
+            GameObject buttonObject = Make("Button", true);
+            buttonObject.transform.SetParent(panel.transform, false);
+            buttonObject.AddComponent<Image>();
+            Button button = buttonObject.AddComponent<Button>();
+            int clicks = 0;
+            button.onClick.AddListener(() => ++clicks);
+            ManagerOperatorPanelFocus.Bind(panel);
+            GameObject coveringPanel = Make("Later panel", true);
+            coveringPanel.transform.SetParent(form.transform, false);
+            var pointer = new PointerEventData(null) { button = PointerEventData.InputButton.Left };
+
+            ExecuteEvents.Execute(buttonObject, pointer, ExecuteEvents.pointerDownHandler);
+            Assert.AreEqual(form.transform.childCount - 1, panel.transform.GetSiblingIndex());
+            Assert.IsFalse(pointer.used, "Focusing must allow the existing Button handler to receive its click.");
+            ExecuteEvents.Execute(buttonObject, pointer, ExecuteEvents.pointerClickHandler);
+            Assert.AreEqual(1, clicks);
+
+            coveringPanel.transform.SetAsLastSibling();
+            buttonObject.GetComponent<ManagerOperatorPanelFocus>().OnSelect(new BaseEventData(null));
+            Assert.AreEqual(form.transform.childCount - 1, panel.transform.GetSiblingIndex(),
+                "Keyboard/input selection follows the same panel order as pointer interaction.");
         }
 
 #if UNITY_EDITOR

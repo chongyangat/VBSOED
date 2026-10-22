@@ -67,6 +67,7 @@ namespace GameLogic
             // local blocked message that would hide its eventual completion.
             m_LocalMessage = "";
             Refresh();
+            ManagerOperatorPanelFocus.BringToFront(m_Root);
 #endif
         }
 
@@ -92,6 +93,7 @@ namespace GameLogic
                 QuestSystemEyeCalibrationManager.EnsureInstance().Begin(m_BackendOverride, m_BlockingReason);
             else QuestSystemEyeCalibrationManager.EnsureInstance().Begin(m_BlockingReason);
             Refresh();
+            ManagerOperatorPanelFocus.BringToFront(m_Root);
         }
 
         private void StartQuestCalibration()
@@ -106,6 +108,7 @@ namespace GameLogic
         {
             m_ShowDetails = !m_ShowDetails;
             Refresh();
+            if (m_ShowDetails) ManagerOperatorPanelFocus.BringToFront(m_Root);
         }
 
         private void Refresh()
@@ -180,6 +183,7 @@ namespace GameLogic
             m_Check = MakeButton(m_Details.transform, "CheckStatus", "检查状态", new Vector2(258f, 6f),
                 new Vector2(148f, 30f), () => QuestSystemEyeCalibrationManager.Instance?.CheckAgain());
             m_CheckLabel = m_Check.GetComponentInChildren<TextMeshProUGUI>();
+            ManagerOperatorPanelFocus.Bind(m_Root);
         }
 
         private Button MakeButton(Transform parent, string name, string text, Vector2 position, Vector2 size, Action action)

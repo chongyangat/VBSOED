@@ -9,16 +9,14 @@ using UnityEngine;
 namespace GameLogic
 {
     /// <summary>
-    /// Versioned supermarket pilot conditions. All decisions run on the PC once,
+    /// Versioned supermarket research materials. All decisions run on the PC once,
     /// against the authored baseline; clients receive the resulting placements.
     /// This class never accesses or changes a Rigidbody, Collider, camera or scale.
-    /// S/M/H describe spatial rearrangement, not validated psychometric difficulty.
+    /// A/B/C are counterbalanced materials, not validated difficulty levels.
     /// </summary>
     public static partial class FixedProductLayoutCatalog
     {
-        public const int LayoutVersion = 1;
-        public const int LayoutsPerDifficulty = 3;
-        private const float StackTolerance = 0.01f;
+        public const int OriginalLayoutVersion = 1;
         private const float ContactTolerance = 0.0001f;
 
         public sealed class Placement
@@ -67,65 +65,6 @@ namespace GameLogic
             public Vector3 SupportMax;
         }
 
-        public static bool TryBuild(string difficulty, int number,
-            Dictionary<int, cfg.ObjBase> configs, out Snapshot snapshot, out string error)
-        {
-            snapshot = null;
-            difficulty = (difficulty ?? string.Empty).Trim().ToUpperInvariant();
-            if ((difficulty != "S" && difficulty != "M" && difficulty != "H")
-                || number < 1 || number > LayoutsPerDifficulty)
-            {
-                error = "Choose S, M or H and layout number 1, 2 or 3.";
-                return false;
-            }
-            if (!TryCreateCells(configs, out Cell[] cells, out error)) return false;
-
-            var placements = new Dictionary<int, Placement>(configs.Count);
-            for (int source = 0; source < cells.Length; source++)
-            {
-                Cell cell = cells[source];
-                int column = source / 5;
-                int row = source % 5;
-                // S retains all cells; M rotates all four racks together; H uses
-                // independent row permutations. None changes the support height.
-                int shift = difficulty == "S" ? 0 : difficulty == "M" ? number : (number + row) % 4;
-                int target = ((column + shift) % 4) * 5 + row;
-                int swapBudget = difficulty == "S" ? 1 : difficulty == "M" ? 2 : 5;
-                ApplySafeInternalSwaps(cell, number, source, swapBudget);
-                // The authored rack spacings are 0.709/0.701/0.703 m, with
-                // millimetre depth offsets. Use measured board centers, not a
-                // rounded 0.7 m grid, so edge products retain their support.
-                double dx = (double)ShelfAnchors[target / 5].x - ShelfAnchors[column].x;
-                double dz = (double)ShelfAnchors[target / 5].z - ShelfAnchors[column].z;
-                for (int stackIndex = 0; stackIndex < cell.Stacks.Count; stackIndex++)
-                {
-                    Stack stack = cell.Stacks[stackIndex];
-                    foreach (Item item in stack.Items)
-                    {
-                        placements.Add(item.Id, new Placement
-                        {
-                            // Explicitly preserve each source pivot's Y. Averaging
-                            // source/target pivots made bags float and stacks sink.
-                            // Mono and modern .NET may retain a different float
-                            // intermediate for a three-term sum. Compute in
-                            // explicit double, then round once when storing the
-                            // final Vector3; Y/rotation remain their original bits.
-                            Position = new Vector3((float)((double)item.Position.x + stack.Shift.x + dx),
-                                item.Position.y, (float)((double)item.Position.z + stack.Shift.z + dz)),
-                            Rotation = item.Rotation,
-                            SourceCell = source,
-                            TargetCell = target,
-                            StackGroup = stackIndex
-                        });
-                    }
-                }
-            }
-            snapshot = MakeSnapshot(difficulty + number.ToString(CultureInfo.InvariantCulture),
-                difficulty, number, configs, placements);
-            error = string.Empty;
-            return true;
-        }
-
         public static bool TryBuildOriginal(Dictionary<int, cfg.ObjBase> configs,
             out Snapshot snapshot, out string error)
         {
@@ -152,7 +91,7 @@ namespace GameLogic
                     SourceCell = cell, TargetCell = cell, StackGroup = -1
                 });
             }
-            snapshot = MakeSnapshot("ORIGINAL", string.Empty, 0, configs, placements);
+            snapshot = MakeSnapshot("ORIGINAL", string.Empty, 0, configs, placements, OriginalLayoutVersion);
             error = string.Empty;
             return true;
         }
@@ -180,15 +119,6 @@ namespace GameLogic
                 };
                 Cell cell = cells[CellIndex(item.Position)];
                 cell.Items.Add(item);
-                Stack stack = cell.Stacks.FirstOrDefault(group =>
-                    Math.Abs(group.Anchor.x - item.Position.x) <= StackTolerance
-                    && Math.Abs(group.Anchor.z - item.Position.z) <= StackTolerance);
-                if (stack == null)
-                {
-                    stack = new Stack { Anchor = item.Position };
-                    cell.Stacks.Add(stack);
-                }
-                stack.Items.Add(item);
             }
             for (int index = 0; index < cells.Length; index++)
             {
@@ -294,10 +224,10 @@ namespace GameLogic
         }
 
         private static Snapshot MakeSnapshot(string id, string difficulty, int number,
-            Dictionary<int, cfg.ObjBase> configs, Dictionary<int, Placement> placements)
+            Dictionary<int, cfg.ObjBase> configs, Dictionary<int, Placement> placements, int version)
         {
             return new Snapshot { LayoutId = id, Difficulty = difficulty, LayoutNumber = number,
-                LayoutVersion = LayoutVersion, BaselineSignature = ComputeBaselineSignature(configs),
+                LayoutVersion = version, BaselineSignature = ComputeBaselineSignature(configs),
                 LayoutHash = ComputeLayoutHash(placements), Placements = placements };
         }
 

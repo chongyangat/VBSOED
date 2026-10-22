@@ -8,7 +8,7 @@ namespace GameLogic
 {
     public static partial class FixedProductLayoutCatalog
     {
-        // Independent catalog identity: released S/M/H version 1 remains unchanged.
+        // Keep version 2 and the six released hashes stable after retiring S/M/H.
         // A/B/C are counterbalanced materials, NOT an assumed difficulty gradient.
         public const int ResearchLayoutVersion = 2;
         public const int ResearchRoundsPerMaterial = 2;
@@ -118,8 +118,7 @@ namespace GameLogic
                 }
             }
             snapshot = MakeSnapshot(materialSet + round.ToString(CultureInfo.InvariantCulture),
-                "research", round, configs, placements);
-            snapshot.LayoutVersion = ResearchLayoutVersion;
+                "research", round, configs, placements, ResearchLayoutVersion);
             error = string.Empty;
             return true;
         }

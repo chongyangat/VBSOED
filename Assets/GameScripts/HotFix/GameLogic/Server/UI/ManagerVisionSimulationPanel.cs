@@ -107,8 +107,7 @@ namespace GameLogic
             m_Expanded = expanded;
             m_Window.SetActive(expanded);
             m_Launcher.SetActive(!expanded && m_Open);
-            if (expanded) m_Window.transform.SetAsLastSibling();
-            else m_Launcher.transform.SetAsLastSibling();
+            ManagerOperatorPanelFocus.BringToFront(expanded ? m_Window : m_Launcher);
             Refresh();
         }
 
@@ -161,6 +160,8 @@ namespace GameLogic
             m_Apply = MakeButton(m_Window.transform, "Apply", "应用并持续叠加", new Vector2(22, 10), new Vector2(528, 36), Apply);
             MakeButton(m_Window.transform, "Stop", "立即关闭视觉模拟", new Vector2(570, 10), new Vector2(528, 36),
                 Stop, new Color(.65f, .12f, .08f));
+            ManagerOperatorPanelFocus.Bind(m_Launcher);
+            ManagerOperatorPanelFocus.Bind(m_Window);
         }
 
         private EyeFields BuildEye(float x, bool left)

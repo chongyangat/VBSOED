@@ -124,25 +124,22 @@ namespace GameLogic
             && (Instance == null || Instance.m_LayoutSyncStatus != "failed");
         public static bool ProductLayoutAvailable => Instance != null && Instance.m_IsTrialStarted
             && Instance.IsProductSpawnList() && Instance.m_SpawnedNetObjsList.Count > 0;
-        public static bool RequestFixedProductLayout(string difficulty, int variant) =>
-            Instance != null && Instance.TryLoadFixedLayout(difficulty, variant, false);
         public static bool RequestOriginalProductLayout() =>
-            Instance != null && Instance.TryLoadFixedLayout("", 0, true, false, ResearchProductLayoutActive);
+            Instance != null && Instance.TryLoadFixedLayout("", 0, true);
         public static bool RequestResearchProductLayout(string materialSet, int round) =>
-            Instance != null && Instance.TryLoadFixedLayout(materialSet, round, false, true, true);
+            Instance != null && Instance.TryLoadFixedLayout(materialSet, round, false);
         public static bool RequestCurrentProductLayoutRestore()
         {
             if (Instance == null) return false;
             if (Instance.m_LayoutId == "ORIGINAL") return RequestOriginalProductLayout();
             string id = Instance.m_LayoutId;
-            if (id.Length != 2 || id[1] < '1' || id[1] > '3') return false;
-            return Instance.TryLoadFixedLayout(id.Substring(0, 1), id[1] - '0', false,
-                Instance.m_ResearchProductLayoutActive, Instance.m_ResearchProductLayoutActive);
+            if (!Instance.m_ResearchProductLayoutActive || id.Length != 2
+                || id[0] < 'A' || id[0] > 'C' || id[1] < '1' || id[1] > '2') return false;
+            return RequestResearchProductLayout(id.Substring(0, 1), id[1] - '0');
         }
         public static bool RequestProductLayoutReset() => RequestCurrentProductLayoutRestore();
 
-        private bool TryLoadFixedLayout(string difficulty, int variant, bool original,
-            bool research = false, bool resetShoppingRound = false)
+        private bool TryLoadFixedLayout(string materialSet, int round, bool original)
         {
             if (!ProductLayoutAvailable || ProductLayoutBusy || !NetworkServer.active)
                 return RejectLayout("No active supermarket, or a layout is already loading.");
@@ -150,7 +147,8 @@ namespace GameLogic
                 return RejectLayout("Fixed layouts are validated only for SupermarketForZBLib2. Use Restore Original here.");
             // Leaving research mode also ends that round; never retain references
             // to the replaced products in a basket/register or completed task.
-            resetShoppingRound |= m_ResearchProductLayoutActive;
+            bool research = !original;
+            bool resetShoppingRound = research || m_ResearchProductLayoutActive;
             string businessBlocker = resetShoppingRound ? ValidateResearchShoppingTasks() : GetLayoutBusinessBlocker();
             if (businessBlocker != null) return RejectLayout(businessBlocker);
             var configs = GetSpawnObjsForScene(m_CurSelScene.ObjsSpawnListId);
@@ -158,8 +156,7 @@ namespace GameLogic
             string error;
             bool valid = original
                 ? FixedProductLayoutCatalog.TryBuildOriginal(configs, out snapshot, out error)
-                : research ? FixedProductLayoutCatalog.TryBuildResearch(difficulty, variant, configs, out snapshot, out error)
-                : FixedProductLayoutCatalog.TryBuild(difficulty, variant, configs, out snapshot, out error);
+                : FixedProductLayoutCatalog.TryBuildResearch(materialSet, round, configs, out snapshot, out error);
             if (!valid) return RejectLayout(error);
             if (m_SpawnedNetObjsList.Count != configs.Count || m_SpawnedNetObjsList.Any(
                 item => item.m_Prefab == null || item.m_Instance == null
@@ -463,7 +460,6 @@ namespace GameLogic
         public static bool ProductLayoutBusy => Instance != null && Instance.m_QuestLayoutRequest != null;
         public static bool ProductLayoutRecordingAllowed => true;
         public static bool ProductLayoutAvailable => false;
-        public static bool RequestFixedProductLayout(string difficulty, int variant) => false;
         public static bool RequestOriginalProductLayout() => false;
         public static bool RequestProductLayoutReset() => false;
         public static bool RequestResearchProductLayout(string materialSet, int round) => false;

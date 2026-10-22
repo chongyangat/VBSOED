@@ -49,11 +49,11 @@ internal static class Program
         var snapshots = new Dictionary<string, FixedProductLayoutCatalog.Snapshot>();
         var hashes = new HashSet<string>();
         var timer = Stopwatch.StartNew();
-        foreach (string difficulty in new[] { "S", "M", "H", "A", "B", "C" })
+        foreach (string material in new[] { "A", "B", "C" })
         {
-            for (int number = 1; number <= (difficulty[0] < 'D' ? 2 : 3); number++)
+            for (int number = 1; number <= FixedProductLayoutCatalog.ResearchRoundsPerMaterial; number++)
             {
-                Check(TryBuildCondition(difficulty, number, configs, out var snapshot, out error), error);
+                Check(FixedProductLayoutCatalog.TryBuildResearch(material, number, configs, out var snapshot, out error), error);
                 snapshots.Add(snapshot.LayoutId, snapshot);
                 Check(hashes.Add(snapshot.LayoutHash), "Two layout IDs produce identical layouts");
                 Check(snapshot.Placements.Keys.OrderBy(id => id).SequenceEqual(configs.Keys.OrderBy(id => id)), "Product identity changed");
@@ -94,9 +94,8 @@ internal static class Program
                 }
                 Check(mapping.Count == 20 && mapping.Values.Distinct().Count() == 20, "Cell permutation is not bijective");
                 Check(internallyMoved > 0, "Condition did not rearrange any internal positions");
-                if (difficulty == "S") Check(mapping.All(p => p.Key == p.Value), "S changes source cells");
-                else Check(mapping.Any(p => p.Key != p.Value), "Layout did not change cells");
-                if (difficulty[0] < 'D') ValidateResearchGroups(snapshot, items);
+                Check(mapping.Any(p => p.Key != p.Value), "Layout did not change cells");
+                ValidateResearchGroups(snapshot, items);
                 for (int a = 0; a < items.Length; a++)
                 {
                     for (int b = a + 1; b < items.Length; b++)
@@ -119,38 +118,26 @@ internal static class Program
                 var reversed = configs.Reverse().ToDictionary(p => p.Key, p => p.Value);
                 CultureInfo previousCulture = CultureInfo.CurrentCulture;
                 CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
-                Check(TryBuildCondition(difficulty, number, reversed, out var repeated, out error), error);
+                Check(FixedProductLayoutCatalog.TryBuildResearch(material, number, reversed, out var repeated, out error), error);
                 CultureInfo.CurrentCulture = previousCulture;
                 Check(repeated.LayoutHash == snapshot.LayoutHash, "Order/culture-dependent layout");
                 Console.WriteLine(snapshot.LayoutId + ": " + snapshot.LayoutHash + ", internally moved=" + internallyMoved);
             }
         }
         timer.Stop();
-        Check(!FixedProductLayoutCatalog.TryBuild("X", 1, configs, out _, out _), "Invalid difficulty accepted");
-        Check(!FixedProductLayoutCatalog.TryBuild("S", 4, configs, out _, out _), "Invalid number accepted");
+        Check(!FixedProductLayoutCatalog.TryBuildResearch("X", 1, configs, out _, out _), "Invalid material accepted");
+        Check(!FixedProductLayoutCatalog.TryBuildResearch("A", 0, configs, out _, out _), "Invalid round accepted");
         var changed = configs.ToDictionary(p => p.Key, p => p.Value);
         Geometry first = items[0]; float[] altered = (float[])first.position.Clone(); altered[1] += .0001f;
         changed[first.id] = new cfg.ObjBase(first.name, first.prefab, altered, first.rotation);
-        Check(!FixedProductLayoutCatalog.TryBuild("S", 1, changed, out _, out _), "Changed support height accepted");
+        Check(!FixedProductLayoutCatalog.TryBuildResearch("A", 1, changed, out _, out _), "Changed support height accepted");
         changed = configs.ToDictionary(p => p.Key, p => p.Value); changed.Remove(first.id);
-        Check(!FixedProductLayoutCatalog.TryBuild("S", 1, changed, out _, out _), "Missing product accepted");
-        string goldenPath = Path.Combine(directory, "expected-hashes.json");
-        var actualHashes = snapshots.Where(p => p.Key[0] >= 'D').ToDictionary(p => p.Key, p => p.Value.LayoutHash);
-        if (args.Contains("--write-golden")) File.WriteAllText(goldenPath, JsonSerializer.Serialize(actualHashes, new JsonSerializerOptions { WriteIndented = true }) + "\n");
-        var goldenHashes = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(goldenPath));
-        Check(actualHashes.Count == goldenHashes.Count && actualHashes.All(p => goldenHashes[p.Key] == p.Value), "Version 1 layout changed; intentionally version the catalog before changing fixed conditions");
+        Check(!FixedProductLayoutCatalog.TryBuildResearch("A", 1, changed, out _, out _), "Missing product accepted");
         ValidateResearchCatalog(snapshots, configs, items, directory, args);
         Directory.CreateDirectory(Path.Combine(directory, "output"));
         File.WriteAllText(Path.Combine(directory, "output", "placements.json"), JsonSerializer.Serialize(snapshots,
             new JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
-        Console.WriteLine("PASS: " + checks + " assertions; real 206-product geometry; 9 unchanged legacy conditions + 6 research layouts; " + timer.ElapsedMilliseconds + " ms including exhaustive pairwise verification.");
-    }
-    private static bool TryBuildCondition(string label, int number, Dictionary<int, cfg.ObjBase> configs,
-        out FixedProductLayoutCatalog.Snapshot snapshot, out string error)
-    {
-        return label[0] < 'D'
-            ? FixedProductLayoutCatalog.TryBuildResearch(label, number, configs, out snapshot, out error)
-            : FixedProductLayoutCatalog.TryBuild(label, number, configs, out snapshot, out error);
+        Console.WriteLine("PASS: " + checks + " assertions; real 206-product geometry; 6 unchanged research layouts and original restoration; " + timer.ElapsedMilliseconds + " ms including exhaustive pairwise verification.");
     }
 
     private static void ValidateResearchGroups(FixedProductLayoutCatalog.Snapshot snapshot, Geometry[] items)
@@ -201,14 +188,15 @@ internal static class Program
                 Check(!firstPositions.SequenceEqual(secondPositions), "Target only relabeled identical instances");
             }
         }
-        Check(!FixedProductLayoutCatalog.TryBuildResearch("S", 1, configs, out _, out _), "Legacy label accepted as research material");
+        foreach (string retired in new[] { "S", "M", "H" })
+            Check(!FixedProductLayoutCatalog.TryBuildResearch(retired, 1, configs, out _, out _), "Retired label accepted as research material");
         Check(!FixedProductLayoutCatalog.TryBuildResearch("A", 3, configs, out _, out _), "Invalid research round accepted");
         Check(!FixedProductLayoutCatalog.TryBuildResearch(null, 1, configs, out _, out _), "Null research label accepted");
         var changed = configs.ToDictionary(x => x.Key, x => x.Value);
         changed.Remove(206);
         Check(!FixedProductLayoutCatalog.TryBuildResearch("A", 1, changed, out _, out _), "Changed inventory accepted in research");
         string goldenPath = Path.Combine(directory, "expected-research-hashes.json");
-        var hashes = snapshots.Where(x => x.Key[0] < 'D').ToDictionary(x => x.Key, x => x.Value.LayoutHash);
+        var hashes = snapshots.ToDictionary(x => x.Key, x => x.Value.LayoutHash);
         if (args.Contains("--write-research-golden"))
             File.WriteAllText(goldenPath, JsonSerializer.Serialize(hashes, new JsonSerializerOptions { WriteIndented = true }) + "\n");
         var golden = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(goldenPath));
@@ -222,7 +210,7 @@ internal static class Program
         report.AppendLine();
         report.AppendLine("| Layout | SKU (instance IDs) | Rack | Shelf | Copies | Mean X | Mean Y | Mean Z | X span | Z span |");
         report.AppendLine("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
-        foreach (var pair in snapshots.Where(x => x.Key[0] < 'D'))
+        foreach (var pair in snapshots)
         foreach (int[] group in targets)
         {
             var values = group.Select(id => pair.Value.Placements[id]).ToArray();
