@@ -44,6 +44,13 @@ namespace GameLogic
             }
         }
 
+        /// <summary>
+        /// Returns the recorder already present in the scene without creating a
+        /// new persistent object. Task completion logging uses this to avoid
+        /// starting a recorder as a side effect of a progress callback.
+        /// </summary>
+        public static ProductMovementRecorder ExistingInstance => m_Instance;
+
 
 
         #endregion
@@ -435,6 +442,62 @@ namespace GameLogic
         }
 
         /// <summary>
+        /// Records one successful research shopping task and, when the fifth
+        /// task is reached, the completed batch. These are low-frequency
+        /// annotations in the existing JSONL sidecar; they do not add Quest
+        /// traffic or per-frame sampling. The authoritative task update is
+        /// emitted only by the PC/server TaskSystem, so PC and Quest cannot
+        /// duplicate the same success event.
+        /// </summary>
+        public bool RecordResearchTaskCompleted(TaskVo task, int completedTaskCount,
+            int totalTaskCount, bool roundCompleted)
+        {
+            if (!_isRecording || _layoutEventWriter == null || task.target <= 0)
+                return false;
+
+            LayoutEventSnapshot metadata = _latestLayoutSnapshot;
+            DateTimeOffset eventTime = DateTimeOffset.Now;
+            string eventType = roundCompleted ? "ShoppingRoundCompleted" : "ShoppingTaskCompleted";
+            lock (_layoutEventLock)
+            {
+                if (_layoutEventWriter == null)
+                    return false;
+
+                var json = new StringBuilder(512);
+                json.Append('{');
+                AppendJsonNumber(json, "schemaVersion", 1);
+                AppendJsonNumber(json, "eventSequence", ++_layoutEventSequence);
+                AppendJsonString(json, "sessionId", _layoutEventSessionId);
+                AppendJsonString(json, "eventType", eventType);
+                AppendJsonNumber(json, "sceneId", metadata != null ? metadata.SceneId : 0);
+                AppendJsonString(json, "scenePath", metadata != null ? metadata.ScenePath : string.Empty);
+                AppendJsonNumber(json, "layoutRevision", metadata != null ? metadata.LayoutRevision : 0);
+                AppendJsonNumber(json, "seed", metadata != null ? metadata.Seed : 0);
+                AppendJsonString(json, "difficulty", metadata != null ? metadata.Difficulty : string.Empty);
+                AppendJsonString(json, "layoutId", metadata != null ? metadata.LayoutId : string.Empty);
+                AppendJsonNumber(json, "layoutVersion", metadata != null ? metadata.LayoutVersion : 0);
+                AppendJsonString(json, "layoutHash", metadata != null ? metadata.LayoutHash : string.Empty);
+                AppendJsonString(json, "syncStatus", metadata != null ? metadata.SyncStatus : "unknown");
+                AppendJsonNumber(json, "timePcMs", eventTime.ToUnixTimeMilliseconds());
+                AppendJsonString(json, "timestamp", eventTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture));
+                AppendJsonNumber(json, "taskId", task.id);
+                AppendJsonString(json, "targetScope", task.TargetScope ?? string.Empty);
+                AppendJsonNumber(json, "progress", task.progress);
+                AppendJsonNumber(json, "target", task.target);
+                AppendJsonBool(json, "success", true);
+                AppendJsonNumber(json, "completedTaskCount", completedTaskCount);
+                AppendJsonNumber(json, "totalTaskCount", totalTaskCount);
+                AppendJsonBool(json, "roundCompleted", roundCompleted);
+                EnqueueLayoutEventLine(json.ToString());
+            }
+
+            Log.Info("[ResearchRound] recorded " + eventType + " task=" + task.id +
+                " progress=" + task.progress + "/" + task.target +
+                " completed=" + completedTaskCount + "/" + totalTaskCount);
+            return true;
+        }
+
+        /// <summary>
         /// Pauses movement sampling while the host destroys and respawns a layout.
         /// </summary>
         public void BeginLayoutReset()
@@ -760,6 +823,12 @@ namespace GameLogic
         {
             if (builder.Length > 0 && builder[builder.Length - 1] != '{') builder.Append(',');
             builder.Append('"').Append(name).Append("\":").Append(value.ToString("R", CultureInfo.InvariantCulture));
+        }
+
+        private static void AppendJsonBool(StringBuilder builder, string name, bool value)
+        {
+            if (builder.Length > 0 && builder[builder.Length - 1] != '{') builder.Append(',');
+            builder.Append('"').Append(name).Append(":").Append(value ? "true" : "false");
         }
 
         private static string EscapeJson(string value)

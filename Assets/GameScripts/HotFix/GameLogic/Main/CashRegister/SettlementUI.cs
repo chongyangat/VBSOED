@@ -22,6 +22,14 @@ namespace GameLogic
 
         private void OnTriggerEnter(Collider other)
         {
+            // Research rounds are completed from the authoritative five-item
+            // task list. Do not let the legacy checkout trigger open a result
+            // page or end the experiment when a participant passes the hand
+            // through the cashier area.
+            if (MainLogicSystem.ResearchProductLayoutActive)
+            {
+                return;
+            }
             if (!m_HasTriggered)
             {
                 m_HasTriggered = true;

@@ -18,6 +18,14 @@ namespace GameLogic
         /// </summary>
         private TaskList m_SyncTaskList;
         private bool m_TaskListUpdatePending;
+#if MANAGER_SERVER
+        // Research task completion is recorded from the authoritative SyncList
+        // callback. A completed task can produce more than one OP_SET callback
+        // during Mirror/UI refresh, so keep an idempotent set for the active
+        // five-item round.
+        private readonly HashSet<int> m_RecordedResearchTasks = new HashSet<int>();
+        private bool m_RecordedResearchRound;
+#endif
 
         /// <summary>
         /// 尝试绑定 Mirror 生成的同步任务列表。
@@ -69,9 +77,56 @@ namespace GameLogic
                 case SyncList<TaskVo>.Operation.OP_SET:
                     // 发送任务更新事件
                     GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().OnTaskUpdate(newTask);
+#if MANAGER_SERVER
+                    RecordResearchCompletion(newTask);
+#endif
                     break;
             }
         }
+
+#if MANAGER_SERVER
+        private void RecordResearchCompletion(TaskVo task)
+        {
+            if (!MainLogicSystem.ResearchProductLayoutActive || m_SyncTaskList == null ||
+                !ResearchShoppingRoundRules.IsValid(m_SyncTaskList.m_TaskList))
+                return;
+
+            if (task.id < 5 || task.id >= 5 + ResearchShoppingRoundRules.TaskCount)
+                return;
+
+            if (task.progress < task.target || task.target <= 0)
+            {
+                m_RecordedResearchTasks.Remove(task.id);
+                m_RecordedResearchRound = false;
+                return;
+            }
+
+            ProductMovementRecorder recorder = ProductMovementRecorder.ExistingInstance;
+            if (recorder == null || !recorder.IsRecording)
+            {
+                Log.Info("[ResearchRound] task completed without an active product recording: " + task.id);
+                return;
+            }
+
+            if (!m_RecordedResearchTasks.Add(task.id))
+                return;
+
+            int completed = 0;
+            bool allCompleted = true;
+            foreach (TaskVo current in m_SyncTaskList.m_TaskList)
+            {
+                if (current.progress >= current.target && current.target > 0)
+                    completed++;
+                else
+                    allCompleted = false;
+            }
+
+            bool roundCompleted = allCompleted && !m_RecordedResearchRound;
+            if (recorder.RecordResearchTaskCompleted(task, completed,
+                ResearchShoppingRoundRules.TaskCount, roundCompleted) && roundCompleted)
+                m_RecordedResearchRound = true;
+        }
+#endif
 
         #endregion
 
@@ -259,6 +314,10 @@ namespace GameLogic
 
         override public void OnStart()
         {
+#if MANAGER_SERVER
+            m_RecordedResearchTasks.Clear();
+            m_RecordedResearchRound = false;
+#endif
             GameEvent.AddEventListener<TaskVo>(ITaskLogicEvent_Event.Add, Add);
             GameEvent.AddEventListener<List<TaskVo>>(ITaskLogicEvent_Event.AddList, AddList);
             GameEvent.AddEventListener<int, int>(ITaskLogicEvent_Event.UpdateProgress, UpdateProgress);
@@ -309,6 +368,10 @@ namespace GameLogic
 
             m_SyncTaskList = null;
             m_TaskListUpdatePending = false;
+#if MANAGER_SERVER
+            m_RecordedResearchTasks.Clear();
+            m_RecordedResearchRound = false;
+#endif
         }
 
         #endregion
