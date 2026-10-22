@@ -35,6 +35,18 @@ def inventory():
     assert r.offset == len(r.data)
     return products
 
+def reviewed_safety_baseline(products):
+    # Independent authoring expectation, not a layout implementation. Keep raw
+    # input poses for signature checks and verify the C# correction against this.
+    by_id = {p['id']: p for p in products}
+    for p in products:
+        p['authoredPosition'] = p['position'][:]
+        p['authoredRotation'] = p['rotation'][:]
+    front, back = by_id[131], by_id[132]
+    assert front['prefab'] == back['prefab'] and front['name'] == back['name'] == 'LeShiD_yuanwei (1)'
+    back['position'][1] = front['position'][1]
+    back['rotation'] = front['rotation'][:]
+
 def vector(text, name):
     m = re.search(re.escape(name) + r': \{x: ([^,]+), y: ([^,]+), z: ([^}]+)\}', text)
     assert m, name
@@ -135,12 +147,13 @@ def shelf_supports(dependencies):
     return result
 
 if __name__=='__main__':
-    products=inventory(); dependencies=geometry(products);shelves=shelf_supports(dependencies)
+    products=inventory(); reviewed_safety_baseline(products)
+    dependencies=geometry(products);shelves=shelf_supports(dependencies)
     output=Path(__file__).with_name('geometry-input.json')
     output.write_text(json.dumps(dict(products=products,dependencies=dependencies,shelves=shelves),ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     print(f'Read {len(products)} products and {len(dependencies)} collider/prefab dependencies')
     bits=lambda x: format(struct.unpack('<I',struct.pack('<f',x))[0], '08x')
-    canonical=''.join('|'.join([str(p['id']),p['name'],p['prefab']]+[bits(v) for v in p['position']+p['rotation']])+'\n' for p in sorted(products,key=lambda p:p['id']))
+    canonical=''.join('|'.join([str(p['id']),p['name'],p['prefab']]+[bits(v) for v in p['authoredPosition']+p['authoredRotation']])+'\n' for p in sorted(products,key=lambda p:p['id']))
     signature=hashlib.sha256(canonical.encode()).hexdigest()
     f=lambda x: format(struct.unpack('<f',struct.pack('<f',x))[0], '.9g')+'f'
     data='        public const string ReviewedBaselineSignature = "'+signature+'";\n'

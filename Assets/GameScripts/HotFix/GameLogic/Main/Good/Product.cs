@@ -58,6 +58,19 @@ namespace GameLogic
 
         #region Mirror
 
+        /// <summary>Called synchronously by the Quest spawn factory before any physics step.</summary>
+        public void PrepareNetworkDisplay()
+        {
+            if (m_DisplayPhysics == null)
+            {
+                var identity = GetComponentInParent<NetworkIdentity>();
+                var root = identity != null ? identity.gameObject : gameObject;
+                m_DisplayPhysics = root.GetComponent<ProductDisplayPhysics>() ?? root.AddComponent<ProductDisplayPhysics>();
+            }
+            m_DisplayPhysics.SetProductId(m_Id);
+            m_DisplayPhysics.BeginDisplay();
+        }
+
         public override void OnStartClient()
         {
             if (isServer)
@@ -67,12 +80,8 @@ namespace GameLogic
 
             // Initial entry and randomized respawns share the same display state.
             // Keep untouched products fixed until the first grab, without a timeout.
-            m_DisplayPhysics = GetComponent<ProductDisplayPhysics>();
-            if (m_DisplayPhysics == null)
-            {
-                m_DisplayPhysics = gameObject.AddComponent<ProductDisplayPhysics>();
-            }
-            m_DisplayPhysics.BeginDisplay();
+            PrepareNetworkDisplay();
+            m_DisplayPhysics.ConfirmNetworkSpawn();
             // TODO 工期关系，暂时所有商品都被最近连接的客户端获取所有权，仅适用单一客户端的情况，后期需要修改。
             // 输出日志
             Log.Debug($"商品((id:{m_Id}){gameObject.name})({netId})获取网络所有权");

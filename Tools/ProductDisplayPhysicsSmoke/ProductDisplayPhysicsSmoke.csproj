@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Stubs.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/Common/ProductDisplayPhysics.cs" Link="Production/ProductDisplayPhysics.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/Common/ProductLayoutInteractionGuard.cs" Link="Production/ProductLayoutInteractionGuard.cs" />
+    <Compile Include="../../Assets/GameScripts/HotFix/GameLogic/Main/Good/Product.cs" Link="Production/Product.cs" />
+    <Compile Include="../../Library/PackageCache/com.meta.xr.sdk.interaction@72.0.0/Runtime/Scripts/Unity/RigidbodyKinematicLocker.cs" Link="SDK/RigidbodyKinematicLocker.cs" />
+  </ItemGroup>
+</Project>

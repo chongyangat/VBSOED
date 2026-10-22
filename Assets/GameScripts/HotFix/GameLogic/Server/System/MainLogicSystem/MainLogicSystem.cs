@@ -928,6 +928,19 @@ namespace GameLogic
                 .ToDictionary(group => group.Key, group => group.First().m_Prefab);
             m_SpawnedNetObjsList.Clear();
 
+            // First entry uses the same PC-authored, versioned safe baseline as
+            // Restore Original. Quest receives these exact poses in SpawnMessage.
+            if (m_ActiveProductPlacements == null && IsProductSpawnList()
+                && m_CurSelScene.Path == "Assets/AssetRaw/Scenes/Supermarket/SupermarketForZBLib2.unity")
+            {
+                if (!FixedProductLayoutCatalog.TryBuildOriginal(objConfigsList, out var initial, out var initialError))
+                    throw new System.InvalidOperationException("Invalid initial product layout: " + initialError);
+                m_ActiveProductPlacements = initial.Placements.ToDictionary(pair => pair.Key,
+                    pair => new SpawnPlacement { Position = pair.Value.Position, Rotation = pair.Value.Rotation });
+                m_LayoutVersion = initial.LayoutVersion;
+                m_LayoutHash = initial.LayoutHash;
+            }
+
             var orderedConfigs = objConfigsList.OrderBy(item => item.Key).ToList();
             var count = orderedConfigs.Count;
             for (int index = 0; index < count; index++)
@@ -978,8 +991,12 @@ namespace GameLogic
             }
 
             if (m_LayoutId == "ORIGINAL" && string.IsNullOrEmpty(m_LayoutHash)
-                && FixedProductLayoutCatalog.TryBuildOriginal(objConfigsList, out var original, out _))
+                && FixedProductLayoutCatalog.TryBuildOriginal(objConfigsList, out var original, out _,
+                    m_CurSelScene.Path == "Assets/AssetRaw/Scenes/Supermarket/SupermarketForZBLib2.unity"))
+            {
                 m_LayoutHash = original.LayoutHash;
+                m_LayoutVersion = original.LayoutVersion;
+            }
             var liveProducts = m_SpawnedNetObjsList
                 .Where(item => item.m_Instance != null && item.m_Instance.activeInHierarchy)
                 .ToDictionary(item => item.id, item => item.m_Instance.transform);
@@ -1052,6 +1069,7 @@ namespace GameLogic
                 Log.Warning($"网络对象列表为空，不能生成");
                 return;
             }
+            ProductTouchGrabReleaseRecovery.InstallForSceneHands();
             // 遍历配置列表
             var count = objConfigsList.Count;
             for (int index = 0; index < count; index++)
@@ -1131,6 +1149,10 @@ namespace GameLogic
                     rig.isKinematic = true;
                     // 输出日志
                     Log.Info($"The spawned product is {cloneObj.name}");
+#else
+                    // Mirror delays OnStartClient during its initial spawn batch.
+                    // Protect and gate interaction now, before the next physics step.
+                    cloneObj.GetComponentInChildren<Product>(true).PrepareNetworkDisplay();
 #endif
 
                     break;

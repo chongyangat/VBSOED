@@ -14,25 +14,60 @@ namespace GameMain
     {
         private readonly List<Rigidbody> m_LockedBodies = new List<Rigidbody>();
         private readonly List<Grabbable> m_Grabbables = new List<Grabbable>();
+        private readonly List<MonoBehaviour> m_SuspendedInteractables = new List<MonoBehaviour>();
         private bool m_DisplayInitialized;
         private bool m_HasBeenGrabbed;
+        private bool m_NetworkReady;
+        private int m_InteractionBlocks;
+        private int m_ProductId;
+
+        public bool IsDisplayInitialized => m_DisplayInitialized;
+        public bool HasBeenGrabbed => m_HasBeenGrabbed;
+
+        public void SetProductId(int productId) => m_ProductId = productId;
 
         public void BeginDisplay()
         {
-            EndDisplay();
+            // SpawnHandler and OnStartClient may be separated by multiple frames.
+            // The later callback must not reset a live grab or acquire a second lock.
+            if (m_DisplayInitialized) return;
             m_DisplayInitialized = true;
             m_HasBeenGrabbed = false;
+            m_NetworkReady = false;
             if (isActiveAndEnabled)
             {
                 HoldForDisplay();
+                SuspendInteractables();
             }
+        }
+
+        public void ConfirmNetworkSpawn()
+        {
+            BeginDisplay();
+            m_NetworkReady = true;
+            RefreshInteractionGate();
+        }
+
+        public void BlockLayoutInteraction()
+        {
+            m_InteractionBlocks++;
+            SuspendInteractables();
+        }
+
+        public void ReleaseLayoutInteraction()
+        {
+            if (m_InteractionBlocks > 0) m_InteractionBlocks--;
+            RefreshInteractionGate();
         }
 
         public void EndDisplay()
         {
             m_DisplayInitialized = false;
+            m_NetworkReady = false;
+            m_InteractionBlocks = 0;
             UnsubscribeGrabbables();
             ReleaseDisplayLocks();
+            RestoreInteractables();
         }
 
         private void OnEnable()
@@ -41,16 +76,19 @@ namespace GameMain
             {
                 HoldForDisplay();
             }
+            RefreshInteractionGate();
         }
 
         private void OnDisable()
         {
             UnsubscribeGrabbables();
             ReleaseDisplayLocks();
+            RestoreInteractables();
         }
 
         private void HoldForDisplay()
         {
+            if (m_LockedBodies.Count != 0) return;
             foreach (var body in GetComponentsInChildren<Rigidbody>(true))
             {
                 if (!body.isKinematic)
@@ -81,21 +119,50 @@ namespace GameMain
                 grabbable.WhenPointerEventRaised += OnPointerEvent;
                 m_Grabbables.Add(grabbable);
             }
+            if (m_ProductId == 131 || m_ProductId == 132)
+                Debug.Log($"[ProductDisplay] protected id={m_ProductId} position={transform.position} bodies={m_LockedBodies.Count}", this);
         }
 
         private void OnPointerEvent(PointerEvent pointerEvent)
         {
-            if (m_HasBeenGrabbed || pointerEvent.Type != PointerEventType.Select)
-            {
-                return;
-            }
+            if (pointerEvent.Type != PointerEventType.Select
+                && pointerEvent.Type != PointerEventType.Unselect
+                && pointerEvent.Type != PointerEventType.Cancel) return;
+            Debug.Log($"[ProductDisplay] id={m_ProductId} event={pointerEvent.Type} pointer={pointerEvent.Identifier} ready={m_NetworkReady} blocks={m_InteractionBlocks} position={transform.position}", this);
+            if (m_HasBeenGrabbed || pointerEvent.Type != PointerEventType.Select) return;
 
             // Grabbable acquires its own lock before raising Select. Release only
             // our lock; the SDK keeps the body kinematic until the last hand lets go,
             // then restores the original state and applies its normal throw velocity.
             m_HasBeenGrabbed = true;
-            UnsubscribeGrabbables();
             ReleaseDisplayLocks();
+        }
+
+        private void RefreshInteractionGate()
+        {
+            if (!m_DisplayInitialized || !isActiveAndEnabled) return;
+            if (m_NetworkReady && m_InteractionBlocks == 0) RestoreInteractables();
+            else SuspendInteractables();
+        }
+
+        private void SuspendInteractables()
+        {
+            // Only on spawn/layout events; never scans products in Update.
+            foreach (var behaviour in GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (behaviour != null && behaviour.enabled && behaviour is IInteractable)
+                {
+                    m_SuspendedInteractables.Add(behaviour);
+                    behaviour.enabled = false;
+                }
+            }
+        }
+
+        private void RestoreInteractables()
+        {
+            foreach (var behaviour in m_SuspendedInteractables)
+                if (behaviour != null) behaviour.enabled = true;
+            m_SuspendedInteractables.Clear();
         }
 
         private void UnsubscribeGrabbables()

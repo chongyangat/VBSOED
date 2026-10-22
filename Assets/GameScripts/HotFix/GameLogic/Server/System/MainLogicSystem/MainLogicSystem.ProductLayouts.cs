@@ -155,7 +155,8 @@ namespace GameLogic
             FixedProductLayoutCatalog.Snapshot snapshot;
             string error;
             bool valid = original
-                ? FixedProductLayoutCatalog.TryBuildOriginal(configs, out snapshot, out error)
+                ? FixedProductLayoutCatalog.TryBuildOriginal(configs, out snapshot, out error,
+                    m_CurSelScene.Path == "Assets/AssetRaw/Scenes/Supermarket/SupermarketForZBLib2.unity")
                 : FixedProductLayoutCatalog.TryBuildResearch(materialSet, round, configs, out snapshot, out error);
             if (!valid) return RejectLayout(error);
             if (m_SpawnedNetObjsList.Count != configs.Count || m_SpawnedNetObjsList.Any(

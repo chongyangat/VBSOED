@@ -94,6 +94,10 @@ namespace Codex.Editor
             foreach (DictionaryEntry entry in products)
                 configs.Add(entry.Key, entry.Value.GetType().GetField("Obj").GetValue(entry.Value));
 
+            object[] originalArguments = { configs, null, null, true };
+            Require((bool)catalog.GetMethod("TryBuildOriginal").Invoke(null, originalArguments), "Original layout validation failed.");
+            var originalPlacements = (IDictionary)originalArguments[1].GetType().GetField("Placements").GetValue(originalArguments[1]);
+
             var expectedRows = (float[,])catalog.GetField("GeometryRows", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
             var dependencies = new SortedDictionary<string, string>(StringComparer.Ordinal);
             int count = 0;
@@ -105,7 +109,9 @@ namespace Codex.Editor
                 AddDependency(dependencies, path);
                 GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 Require(prefab != null, "Cannot load product prefab: " + path);
-                Vector3 rotation = ConfigVector(objBase.GetField("Rotation").GetValue(config));
+                // Audit actual collision geometry at the reviewed safety pose,
+                // not the retired tilted pose still present in the input table.
+                Vector3 rotation = (Vector3)originalPlacements[id].GetType().GetField("Rotation").GetValue(originalPlacements[id]);
                 Matrix4x4 root = Matrix4x4.TRS(Vector3.zero, Quaternion.Euler(rotation), prefab.transform.localScale);
                 bool initialized = false;
                 Bounds result = default;
@@ -166,7 +172,7 @@ namespace Codex.Editor
                 string id = (string)snapshot.GetType().GetField("LayoutId").GetValue(snapshot);
                 string hash = (string)snapshot.GetType().GetField("LayoutHash").GetValue(snapshot);
                 var placements = (IDictionary)snapshot.GetType().GetField("Placements").GetValue(snapshot);
-                ValidateResearchMetadata(catalog, snapshot, placements, configs);
+                ValidateResearchMetadata(catalog, snapshot, placements, originalPlacements);
                 var rows = new SortedDictionary<int, string>();
                 foreach (DictionaryEntry entry in placements)
                 {
@@ -180,15 +186,13 @@ namespace Codex.Editor
                     + ", actual=" + hash + ", expected=" + expectedHash);
                 Debug.Log("[FixedProductLayoutValidation] " + id + " " + hash);
             }
-            object[] originalArguments = { configs, null, null };
-            Require((bool)catalog.GetMethod("TryBuildOriginal").Invoke(null, originalArguments), "Original layout validation failed.");
             Debug.Log("[FixedProductLayoutValidation] PASS: " + count + " actual prefab collider bounds, "
                 + dependencies.Count + " dependency hashes, 6 research golden layouts, original restore. No scene or physics state modified.");
         }
 
-        private static void ValidateResearchMetadata(Type catalog, object snapshot, IDictionary placements, IDictionary configs)
+        private static void ValidateResearchMetadata(Type catalog, object snapshot, IDictionary placements, IDictionary baseline)
         {
-            Require((int)snapshot.GetType().GetField("LayoutVersion").GetValue(snapshot) == 2,
+            Require((int)snapshot.GetType().GetField("LayoutVersion").GetValue(snapshot) == 3,
                 "Research catalog version changed without an updated validation.");
             Require((string)snapshot.GetType().GetField("Difficulty").GetValue(snapshot) == "research",
                 "Research materials must not claim S/M/H difficulty.");
@@ -196,18 +200,18 @@ namespace Codex.Editor
             var seen = new HashSet<int>();
             foreach (int[] ids in groups)
             {
-                Vector3 firstOriginal = ConfigVector(configs[ids[0]].GetType().GetField("Position").GetValue(configs[ids[0]]));
+                Vector3 firstOriginal = (Vector3)baseline[ids[0]].GetType().GetField("Position").GetValue(baseline[ids[0]]);
                 Vector3 firstActual = (Vector3)placements[ids[0]].GetType().GetField("Position").GetValue(placements[ids[0]]);
                 foreach (int id in ids)
                 {
                     Require(seen.Add(id), "Duplicate research display-group product: " + id);
-                    Vector3 before = ConfigVector(configs[id].GetType().GetField("Position").GetValue(configs[id]));
+                    Vector3 before = (Vector3)baseline[id].GetType().GetField("Position").GetValue(baseline[id]);
                     Vector3 after = (Vector3)placements[id].GetType().GetField("Position").GetValue(placements[id]);
                     Require(after.y == before.y && ((after - firstActual) - (before - firstOriginal)).sqrMagnitude < 0.000000000001f,
                         "Research display group split or support height changed: " + id);
                 }
             }
-            Require(groups.Length == 65 && seen.Count == configs.Count && placements.Count == configs.Count,
+            Require(groups.Length == 65 && seen.Count == baseline.Count && placements.Count == baseline.Count,
                 "Research display-group coverage changed.");
         }
 

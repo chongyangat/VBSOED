@@ -9,6 +9,7 @@ namespace GameMain
     public sealed class ProductLayoutInteractionGuard : IDisposable
     {
         private readonly List<MonoBehaviour> m_Disabled = new List<MonoBehaviour>();
+        private readonly List<ProductDisplayPhysics> m_Displays = new List<ProductDisplayPhysics>();
 
         public bool TryAdd(GameObject root, bool beforeStart = false)
         {
@@ -17,6 +18,14 @@ namespace GameMain
             var behaviours = root.GetComponentsInChildren<MonoBehaviour>(true);
             foreach (var behaviour in behaviours)
                 if (behaviour is IInteractable view && view.State == InteractableState.Select) return false;
+            foreach (var display in root.GetComponentsInChildren<ProductDisplayPhysics>(true))
+            {
+                if (!display.IsDisplayInitialized) continue;
+                // Share the spawn gate so an early layout release cannot enable
+                // an object still waiting for Mirror's initial batch to finish.
+                display.BlockLayoutInteraction();
+                m_Displays.Add(display);
+            }
             foreach (var behaviour in behaviours)
             {
                 if (behaviour != null && behaviour.isActiveAndEnabled
@@ -35,6 +44,9 @@ namespace GameMain
             foreach (var behaviour in m_Disabled)
                 if (behaviour != null) behaviour.enabled = true;
             m_Disabled.Clear();
+            foreach (var display in m_Displays)
+                if (display != null) display.ReleaseLayoutInteraction();
+            m_Displays.Clear();
         }
     }
 }

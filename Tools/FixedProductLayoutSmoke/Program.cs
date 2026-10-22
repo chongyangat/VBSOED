@@ -17,6 +17,8 @@ internal static class Program
         public string prefab { get; set; }
         public float[] position { get; set; }
         public float[] rotation { get; set; }
+        public float[] authoredPosition { get; set; }
+        public float[] authoredRotation { get; set; }
         public float[] minOffset { get; set; }
         public float[] maxOffset { get; set; }
     }
@@ -40,12 +42,33 @@ internal static class Program
         string directory = args.Length > 0 ? args[0] : Directory.GetCurrentDirectory();
         Input input = JsonSerializer.Deserialize<Input>(File.ReadAllText(Path.Combine(directory, "geometry-input.json")));
         Geometry[] items = input.products;
-        Dictionary<int, cfg.ObjBase> configs = items.ToDictionary(p => p.id, p => new cfg.ObjBase(p.name, p.prefab, p.position, p.rotation));
+        Dictionary<int, cfg.ObjBase> configs = items.ToDictionary(p => p.id, p => new cfg.ObjBase(p.name, p.prefab, p.authoredPosition, p.authoredRotation));
         Check(items.Length == 206, "Test must use the real 206-product baseline");
         Check(FixedProductLayoutCatalog.TryBuildOriginal(configs, out var original, out string error), error);
-        Check(original.LayoutId == "ORIGINAL" && original.Placements.Count == 206, "Original metadata");
+        Check(original.LayoutId == "ORIGINAL" && original.Placements.Count == 206 && original.LayoutVersion == 3, "Original safety baseline metadata");
         foreach (Geometry item in items)
-            Check(V(original.Placements[item.id].Position).SequenceEqual(item.position), "Original positions changed");
+        {
+            Check(V(original.Placements[item.id].Position).SequenceEqual(item.position), "Reviewed original positions changed");
+            Check(V(original.Placements[item.id].Rotation).SequenceEqual(item.rotation), "Reviewed original rotations changed");
+            if (item.id != 132)
+                Check(item.position.SequenceEqual(item.authoredPosition) && item.rotation.SequenceEqual(item.authoredRotation),
+                    "Safety repair changed an unrelated product");
+        }
+        ValidateYellowSupport(original, input);
+        Geometry yellowBack = items.Single(item => item.id == 132);
+        Check(original.Placements[132].Position.x == yellowBack.authoredPosition[0]
+            && original.Placements[132].Position.z == yellowBack.authoredPosition[2], "Safety repair changed the authored back-row slot");
+        var unrelated = new Dictionary<int, cfg.ObjBase> { { 132, configs[132] } };
+        Check(FixedProductLayoutCatalog.TryBuildOriginal(unrelated, out var unrelatedOriginal, out error), error);
+        Check(unrelatedOriginal.LayoutVersion == 1
+            && V(unrelatedOriginal.Placements[132].Position).SequenceEqual(yellowBack.authoredPosition)
+            && V(unrelatedOriginal.Placements[132].Rotation).SequenceEqual(yellowBack.authoredRotation),
+            "Safety repair leaked into an unreviewed inventory/scene");
+        Check(FixedProductLayoutCatalog.TryBuildOriginal(configs, out var otherSceneOriginal, out error, false), error);
+        Check(otherSceneOriginal.LayoutVersion == 1
+            && V(otherSceneOriginal.Placements[132].Position).SequenceEqual(yellowBack.authoredPosition)
+            && V(otherSceneOriginal.Placements[132].Rotation).SequenceEqual(yellowBack.authoredRotation),
+            "Safety repair leaked into another scene using the same inventory");
         var snapshots = new Dictionary<string, FixedProductLayoutCatalog.Snapshot>();
         var hashes = new HashSet<string>();
         var timer = Stopwatch.StartNew();
@@ -96,6 +119,7 @@ internal static class Program
                 Check(internallyMoved > 0, "Condition did not rearrange any internal positions");
                 Check(mapping.Any(p => p.Key != p.Value), "Layout did not change cells");
                 ValidateResearchGroups(snapshot, items);
+                ValidateYellowSupport(snapshot, input);
                 for (int a = 0; a < items.Length; a++)
                 {
                     for (int b = a + 1; b < items.Length; b++)
@@ -137,12 +161,34 @@ internal static class Program
         Directory.CreateDirectory(Path.Combine(directory, "output"));
         File.WriteAllText(Path.Combine(directory, "output", "placements.json"), JsonSerializer.Serialize(snapshots,
             new JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
-        Console.WriteLine("PASS: " + checks + " assertions; real 206-product geometry; 6 unchanged research layouts and original restoration; " + timer.ElapsedMilliseconds + " ms including exhaustive pairwise verification.");
+        Console.WriteLine("PASS: " + checks + " assertions; real 206-product geometry; 6 version-3 research layouts and safe original restoration; " + timer.ElapsedMilliseconds + " ms including exhaustive pairwise verification.");
+    }
+
+    private static void ValidateYellowSupport(FixedProductLayoutCatalog.Snapshot snapshot, Input input)
+    {
+        foreach (int id in new[] { 131, 132 })
+        {
+            Geometry item = input.products.Single(p => p.id == id);
+            var placement = snapshot.Placements[id];
+            float[] position = V(placement.Position);
+            int cell = Cell(position);
+            Check(cell % 5 == 4, "Yellow bag moved off the top shelf");
+            Board support = input.shelves[cell / 5][4];
+            float clearance = position[1] + item.minOffset[1] - support.max[1];
+            Check(clearance >= .0005f && clearance <= .0015f,
+                "Yellow bag must have a sub-1.5mm supported clearance, without penetration or suspension: " + id);
+            foreach (int axis in new[] { 0, 2 })
+                Check(position[axis] + item.minOffset[axis] >= support.min[axis]
+                    && position[axis] + item.maxOffset[axis] <= support.max[axis], "Yellow support footprint overhang: " + id);
+        }
+        Check(snapshot.Placements[131].Position.y == snapshot.Placements[132].Position.y
+            && V(snapshot.Placements[131].Rotation).SequenceEqual(V(snapshot.Placements[132].Rotation)),
+            "Yellow front/back copies must share the reviewed upright baseline");
     }
 
     private static void ValidateResearchGroups(FixedProductLayoutCatalog.Snapshot snapshot, Geometry[] items)
     {
-        Check(snapshot.LayoutVersion == 2 && snapshot.Difficulty == "research", "Research catalog metadata");
+        Check(snapshot.LayoutVersion == 3 && snapshot.Difficulty == "research", "Research catalog metadata");
         var groups = FixedProductLayoutCatalog.GetResearchDisplayGroups();
         Check(groups.Length == 65, "Reviewed merchandising group count changed");
         Check(groups.SelectMany(ids => ids).OrderBy(id => id).SequenceEqual(items.Select(x => x.id).OrderBy(id => id)),
@@ -202,11 +248,27 @@ internal static class Program
         var golden = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(goldenPath));
         Check(hashes.Count == 6 && golden.Count == hashes.Count && hashes.All(x => golden[x.Key] == x.Value),
             "Released research layout changed; intentionally version before changing fixed materials");
+        var legacyHashes = JsonSerializer.Deserialize<Dictionary<string, string>>(
+            File.ReadAllText(Path.Combine(directory, "expected-research-v2-hashes.json")));
+        foreach (var pair in snapshots)
+        {
+            var legacy = pair.Value.Placements.ToDictionary(entry => entry.Key, entry => new FixedProductLayoutCatalog.Placement
+            {
+                Position = entry.Value.Position, Rotation = entry.Value.Rotation
+            });
+            Geometry back = byId[132];
+            legacy[132].Position.y = back.authoredPosition[1];
+            legacy[132].Rotation = new Vector3(back.authoredRotation[0], back.authoredRotation[1], back.authoredRotation[2]);
+            Check(FixedProductLayoutCatalog.ComputeLayoutHash(legacy) == legacyHashes[pair.Key],
+                "Version-3 safety fix changed another product or a yellow-bag X/Z slot: " + pair.Key);
+            Check(pair.Value.LayoutHash != legacyHashes[pair.Key], "New baseline reused its legacy layout hash");
+        }
 
         var report = new System.Text.StringBuilder();
-        report.AppendLine("# Research materials: geometric review, catalog version 2");
+        report.AppendLine("# Research materials: geometric review, catalog version 3");
         report.AppendLine();
         report.AppendLine("Generated from the production catalog and real 206-product/20-cell geometry. A/B/C are material identifiers, not validated difficulty levels. Every row below summarizes all acceptable identical copies of one target SKU. Rack and shelf indices are one-based; coordinates are the authored scene's metres.");
+        report.AppendLine("Version 3 corrects only instance 132's authored tilt/height to match upright instance 131. Original restoration and all six layouts use the same supported baseline (about 0.94 mm collider-to-board clearance). All other product poses and all X/Z slots are unchanged from version 2; historical recordings retain their stored poses.");
         report.AppendLine();
         report.AppendLine("| Layout | SKU (instance IDs) | Rack | Shelf | Copies | Mean X | Mean Y | Mean Z | X span | Z span |");
         report.AppendLine("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
@@ -242,7 +304,7 @@ internal static class Program
                 occurrences.Average(x => x.X), occurrences.Average(x => Math.Abs(x.X)), occurrences.Average(x => x.Y), occurrences.Average(x => x.Z)));
         }
         report.AppendLine();
-        report.AppendLine("Matched by construction: target identities/counts, original per-item Y/rotation, SKU display shape, same-height cell movement, identical internal-swap budget and safety tests. Every target changes rack between rounds 1 and 2. Four racks cannot provide six unique racks per target, so some cross-material positions can recur.");
+        report.AppendLine("Matched by construction: target identities/counts, reviewed baseline per-item Y/rotation, SKU display shape, same-height cell movement, identical internal-swap budget and safety tests. Every target changes rack between rounds 1 and 2. Four racks cannot provide six unique racks per target, so some cross-material positions can recur.");
         report.AppendLine();
         report.AppendLine("Not established by this report: equal perceptual difficulty, path length from the actual participant start, eccentricity from calibrated eyes, visual occlusion/salience, or dynamic headset interaction safety. X/rack differences remain and must be counterbalanced across visual conditions; this report must not be presented as an equivalence test. Record actual start/body position and pretest all six layouts before formal collection. No floor placement, collider disable, physics freezing, scaling, or camera/projection changes are part of the catalog.");
         Directory.CreateDirectory(Path.Combine(directory, "output"));

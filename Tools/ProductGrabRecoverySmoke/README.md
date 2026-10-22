@@ -1,0 +1,15 @@
+# Product touch-grab release recovery
+
+Run `dotnet run --project Tools/ProductGrabRecoverySmoke/ProductGrabRecoverySmoke.csproj -c Release`.
+
+The executable compiles the production `ProductOpenHandReleasePolicy.cs`, not a copied model. It checks full-hand geometry (including a wide-object grip without pinch), the installed Meta v72 authored default open skeleton, mirrored/rotated/scaled hands, invalid joints, fresh sample ordering, continuous open duration, invalid tracking, outages, re-grips, independent hands and repeated selections. These synthetic tests do not establish actual Quest tracking sensitivity or measure performance.
+
+Integration: call `GameMain.ProductTouchGrabReleaseRecovery.InstallForSceneHands()` once when preparing the Quest experiment. The call is idempotent; it resolves each touch interactor's existing same-object `HandRef`. Alternatively, use `Configure(interactor, trackedHand)` with an explicitly bound real tracked hand. Do not pass the SDK's static `_openHand` or `SyntheticHand`. No Launcher prefab/scene or Meta package edits are needed.
+
+Only a selection whose parent has `ProductDisplayPhysics` is monitored. It subscribes to new hand updates only while selecting that product; no `Update`, physics query, per-product observer, scene scan during interaction, or pose-array allocation is added. All required joints, current data version, tracked/high-confidence hand and individual finger confidence must be valid. Absence of pinch alone never counts as open.
+
+Initial conservative thresholds (need Quest validation, not an assertion of a confirmed root cause): four fingers at most 55 degrees at MCP relative to wrist-to-knuckle ray, 25 degrees at PIP/DIP; thumb at most 35 degrees at its IP joint and separated by at least 60% of palm width from index knuckle and all fingertips. A complete open pose must persist for 0.25 seconds across at least four fresh samples, with no gap over 0.1 seconds. Invalid/old/stalled samples and re-grips cannot accumulate evidence. These thresholds are separate from the SDK's unchanged `curlDeltaThreshold=3` and `curlTimeThreshold=0.05`.
+
+The recovery queues `SetComputeShouldUnselectOverride(..., true)` once. The next normal SDK processing pass clears its touch finger locks and performs normal Grabbable Unselect and kinematic-lock accounting. It does not directly release the other hand, change colliders, gravity, body constraints, transforms, ownership or shopping state. The SDK clears the one-shot override on Unselect; component disable cancels its own still-pending request.
+
+Before collecting experimental data, verify in the headset: both hands, yellow/green/lime bags and bottles/cans, top/edge/front grasps, ordinary full grips without pinch, intentional release, partial opening, two-hand transfer, occlusion/tracking recovery, repeated grabs, normal gravity/collisions, PC/Quest agreement and subsequent layout loading. Verify the `[ProductGrabRecovery]` event only occurs after a sustained real opening and does not introduce erroneous releases. Native Unity compilation and real-device testing are distinct from this policy regression.

@@ -16,7 +16,8 @@ namespace GameLogic
     /// </summary>
     public static partial class FixedProductLayoutCatalog
     {
-        public const int OriginalLayoutVersion = 1;
+        public const int OriginalLayoutVersion = 3;
+        private const int UnreviewedOriginalLayoutVersion = 1;
         private const float ContactTolerance = 0.0001f;
 
         public sealed class Placement
@@ -66,7 +67,7 @@ namespace GameLogic
         }
 
         public static bool TryBuildOriginal(Dictionary<int, cfg.ObjBase> configs,
-            out Snapshot snapshot, out string error)
+            out Snapshot snapshot, out string error, bool useReviewedSafetyPose = true)
         {
             snapshot = null;
             if (configs == null || configs.Count == 0)
@@ -74,6 +75,9 @@ namespace GameLogic
                 error = "The active scene has no product configuration.";
                 return false;
             }
+            // Only this exact reviewed inventory receives the safety correction.
+            // Other scenes and altered configurations retain their authored poses.
+            bool reviewed = useReviewedSafetyPose && ComputeBaselineSignature(configs) == ReviewedBaselineSignature;
             var placements = new Dictionary<int, Placement>(configs.Count);
             foreach (var pair in configs.OrderBy(entry => entry.Key))
             {
@@ -84,16 +88,31 @@ namespace GameLogic
                     return false;
                 }
                 Vector3 position = ToVector(pair.Value.Position);
+                Vector3 rotation = ToVector(pair.Value.Rotation);
+                if (reviewed) ApplyReviewedSafetyPose(pair.Key, configs, ref position, ref rotation);
                 int cell = CellIndex(position);
                 placements.Add(pair.Key, new Placement
                 {
-                    Position = position, Rotation = ToVector(pair.Value.Rotation),
+                    Position = position, Rotation = rotation,
                     SourceCell = cell, TargetCell = cell, StackGroup = -1
                 });
             }
-            snapshot = MakeSnapshot("ORIGINAL", string.Empty, 0, configs, placements, OriginalLayoutVersion);
+            snapshot = MakeSnapshot("ORIGINAL", string.Empty, 0, configs, placements,
+                reviewed ? OriginalLayoutVersion : UnreviewedOriginalLayoutVersion);
             error = string.Empty;
             return true;
+        }
+
+        private static void ApplyReviewedSafetyPose(int id, Dictionary<int, cfg.ObjBase> configs,
+            ref Vector3 position, ref Vector3 rotation)
+        {
+            if (id != 132) return;
+            // The back yellow bag was authored at a 20-degree tilt, penetrating
+            // the support board by 12 mm. Author ONE upright baseline, matching
+            // the front bag's supported height/rotation while keeping its X/Z.
+            // Subsequent layouts still move the complete 131/132 display group.
+            position.y = configs[131].Position.Y;
+            rotation = ToVector(configs[131].Rotation);
         }
 
         private static bool TryCreateCells(Dictionary<int, cfg.ObjBase> configs,
@@ -117,6 +136,7 @@ namespace GameLogic
                     Min = new Vector3(GeometryRows[index, 1], GeometryRows[index, 2], GeometryRows[index, 3]),
                     Max = new Vector3(GeometryRows[index, 4], GeometryRows[index, 5], GeometryRows[index, 6])
                 };
+                ApplyReviewedSafetyPose(id, configs, ref item.Position, ref item.Rotation);
                 Cell cell = cells[CellIndex(item.Position)];
                 cell.Items.Add(item);
             }
@@ -413,7 +433,7 @@ namespace GameLogic
             { 129, -0.0838629305f, -6.44095489e-05f, -0.034839537f, 0.0838624015f, 0.229911029f, 0.0348392129f },
             { 130, -0.088062942f, -0.0168756209f, -0.149999321f, 0.0838487819f, 0.213217765f, 0.0305779241f },
             { 131, -0.0826258808f, -6.33307209e-05f, -0.0347024836f, 0.0826250017f, 0.226078704f, 0.0347022153f },
-            { 132, -0.0826143399f, -0.0120286252f, -0.110588476f, 0.0826132819f, 0.224147677f, 0.0325599052f },
+            { 132, -0.0826258808f, -6.33307209e-05f, -0.0347024836f, 0.0826250017f, 0.226078704f, 0.0347022153f },
             { 133, -0.0557091348f, -8.37900006e-05f, -0.0557091311f, 0.0557663403f, 0.177399457f, 0.0557479821f },
             { 134, -0.0557091348f, -8.37900006e-05f, -0.0557091311f, 0.0557663403f, 0.177399457f, 0.0557479821f },
             { 135, -0.0557091348f, -8.37900006e-05f, -0.0557091311f, 0.0557663403f, 0.177399457f, 0.0557479821f },

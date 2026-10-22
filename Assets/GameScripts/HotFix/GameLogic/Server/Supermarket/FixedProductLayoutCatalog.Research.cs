@@ -8,9 +8,10 @@ namespace GameLogic
 {
     public static partial class FixedProductLayoutCatalog
     {
-        // Keep version 2 and the six released hashes stable after retiring S/M/H.
+        // Version 3 corrects the one authored yellow-bag support pose. Version 2
+        // recordings remain replayable from their stored actual placements.
         // A/B/C are counterbalanced materials, NOT an assumed difficulty gradient.
-        public const int ResearchLayoutVersion = 2;
+        public const int ResearchLayoutVersion = 3;
         public const int ResearchRoundsPerMaterial = 2;
         private const int ResearchInternalSwapBudget = 2;
 
