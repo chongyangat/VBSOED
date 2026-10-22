@@ -219,6 +219,30 @@ namespace Project.Test
             }
         }
 
+#if UNITY_EDITOR
+        [Test]
+        public void ProductMovementRecorder_RecordsLayoutBoundariesAndRestartsFromCurrentLayout()
+        {
+            if (Application.isPlaying) Assert.Ignore("This isolated recorder fixture is EditMode-only.");
+            Type validationType = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(assembly => assembly.GetType("Codex.Editor.CodexProductLayoutContinuityValidation"))
+                .FirstOrDefault(type => type != null);
+            Assert.IsNotNull(validationType, "Editor continuity validation entry was not compiled.");
+            MethodInfo run = validationType.GetMethod("RunScenario", BindingFlags.Public | BindingFlags.Static);
+            Assert.IsNotNull(run, "Editor continuity scenario entry was not found.");
+
+            string outputDirectory = Path.Combine(m_TestDirectory, "LayoutContinuity");
+            object summary = run.Invoke(null, new object[] { outputDirectory });
+            StringAssert.Contains("PASS", summary as string);
+            Assert.IsTrue(File.Exists(Path.Combine(outputDirectory, "ProductMovement_LayoutContinuity.csv")));
+            Assert.IsTrue(File.Exists(Path.Combine(outputDirectory, "ProductLayoutEvents_LayoutContinuity.jsonl")));
+            Assert.IsTrue(File.Exists(Path.Combine(outputDirectory, "ProductMovement_LayoutContinuity_Restart.csv")));
+            Assert.IsTrue(File.Exists(Path.Combine(outputDirectory, "ProductLayoutEvents_LayoutContinuity_Restart.jsonl")));
+            StringAssert.Contains("SYNTHETIC-NOT-HUMAN",
+                File.ReadAllText(Path.Combine(outputDirectory, "SYNTHETIC-NOT-HUMAN.txt")));
+        }
+#endif
+
         private void CreateFile(string fileName)
         {
             string fullPath = Path.Combine(m_TestDirectory, fileName);
