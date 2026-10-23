@@ -1555,6 +1555,23 @@ namespace GameLogic
 
             base.OnInit();
 
+#if MANAGER_SERVER
+            // Fit the complete PC design area when the window changes size or aspect ratio.
+            var uiRoot = GameModule.UI.UIRoot;
+            var scaler = uiRoot != null ? uiRoot.GetComponent<UnityEngine.UI.CanvasScaler>() : null;
+            if (scaler != null)
+            {
+                scaler.uiScaleMode = UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
+                scaler.referenceResolution = new Vector2(1920f, 1080f);
+                scaler.screenMatchMode = UnityEngine.UI.CanvasScaler.ScreenMatchMode.Expand;
+                Log.Info("PC UI: fit 1920x1080 reference area with CanvasScaler Expand.");
+            }
+            else
+            {
+                Log.Warning("PC UI canvas scaler was not found.");
+            }
+#endif
+
             OnEnterDebug();
 
             // 初始化网络发现模块
