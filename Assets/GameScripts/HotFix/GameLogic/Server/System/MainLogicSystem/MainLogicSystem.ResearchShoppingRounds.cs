@@ -45,7 +45,8 @@ namespace GameLogic
             for (int i = 0; i < fresh.Count; ++i)
                 list.m_TaskList[i] = fresh[i];
             Log.Info("[ResearchRound] Started layout=" + m_LayoutId + ", revision=" + m_ProductLayoutRevision
-                + ", shopping catalog=" + ResearchShoppingRoundRules.CatalogVersion + ", tea=" + fresh.First(task => task.id == 9).name
+                + ", shopping catalog=" + ResearchShoppingRoundRules.CatalogVersion
+                + ", targets=[" + string.Join("; ", fresh.Select(task => task.id + ":" + task.name + "(" + task.TargetScope + ")")) + "]"
                 + ", previous task progress=[" + previousProgress + "]; five requirements reset to 0/1."
                 + " Full shopping list; participant chooses order; next round requires PC Load.");
         }

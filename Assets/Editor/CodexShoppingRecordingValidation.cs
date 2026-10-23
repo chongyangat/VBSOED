@@ -39,7 +39,7 @@ namespace Codex.Editor
                 DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffZ") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8)));
             Directory.CreateDirectory(output);
             File.WriteAllText(Path.Combine(output, "SYNTHETIC-NOT-HUMAN.txt"),
-                "Synthetic recorder regression, not participant data. No products were instantiated. Layout hashes and the first four display labels/icons are synthetic; production catalog scopes and A1/A2 tea selection are used.\n");
+                "Synthetic recorder regression, not participant data. No products were instantiated. Layout hashes are synthetic; all five targets use the production catalog-2 scopes, labels and icons.\n");
             var report = new StringBuilder();
             GameObject recorderObject = null, taskObject = null, duplicateObject = null;
             Component recorder = null;
@@ -69,7 +69,7 @@ namespace Codex.Editor
                 Array second = ToArray(taskType, (IEnumerable)CallStatic(rulesType, "CreateForLayout", "A2", template));
                 string firstDefinition = Hash(rulesType, "ComputeDefinitionHash", first);
                 string secondDefinition = Hash(rulesType, "ComputeDefinitionHash", second);
-                Require(firstDefinition != secondDefinition, "Layout-bound tea selection must change the definition hash.");
+                Require(firstDefinition != secondDefinition, "Changing the five layout-bound SKUs must change the definition hash.");
                 SetTasks(live, taskType, first);
                 ApplyLayout(recorder, "A1", 1, FirstLayoutHash, "verified");
                 Require(!(bool)Call(recorder, "RecordShoppingListSnapshot"), "A stopped recorder must not write list snapshots.");
@@ -158,6 +158,28 @@ namespace Codex.Editor
                     && (string)thirdRows[0]["sessionId"] != (string)secondRows[0]["sessionId"],
                     "The early-start recording must have its own session ID.");
                 report.AppendLine("PASS early Recording queues no empty/stale shopping list; task readiness writes exactly one full A1 definition/state and Stop flushes it. JSONL event counts: 4 / 7 / 1.");
+                // The authoritative writer must preserve every one of the nine
+                // new lists, rather than only exercising a round-1/round-2 pair.
+                string[] layoutIds = { "A1", "A2", "A3", "B1", "B2", "B3", "C1", "C2", "C3" };
+                var nineTasks = new List<Array>();
+                for (int index = 0; index < layoutIds.Length; ++index)
+                {
+                    string layoutId = layoutIds[index];
+                    Array tasks = ToArray(taskType, (IEnumerable)CallStatic(rulesType, "CreateForLayout", layoutId, template));
+                    nineTasks.Add(tasks);
+                    ApplyLayout(recorder, layoutId, 100 + index, (index + 1).ToString("x").PadLeft(64, '0'), "verified");
+                    SetTasks(live, taskType, tasks);
+                    if (index == 0) Start(recorder, Path.Combine(output, "ProductMovement_Shopping_NineRounds.csv"));
+                    else Require((bool)Call(recorder, "RecordShoppingListSnapshot"), "Every confirmed round must record its complete list.");
+                }
+                string ninePath = (string)recorderType.GetProperty("LayoutEventFilePath").GetValue(recorder);
+                Call(recorder, "StopRecording");
+                List<JObject> nineRows = ReadAll(ninePath);
+                Require(nineRows.Count == 9, "The three-material, three-round recording needs exactly nine list snapshots.");
+                for (int index = 0; index < layoutIds.Length; ++index)
+                    CheckSnapshot(nineRows[index], nineTasks[index], layoutIds[index], 100 + index,
+                        (index + 1).ToString("x").PadLeft(64, '0'), Hash(rulesType, "ComputeDefinitionHash", nineTasks[index]));
+                report.AppendLine("PASS all nine catalog-2 layouts write their five actual SKU definitions, quantities and clear state in order.");
                 File.WriteAllText(Path.Combine(output, "validation.txt"), report.ToString());
                 Debug.Log("[ShoppingRecordingValidation] " + report + "Output: " + output);
             }
@@ -257,7 +279,7 @@ namespace Codex.Editor
             Require((string)row["eventType"] == "ShoppingListSnapshot", "Expected a complete list boundary.");
             Require((string)row["layoutId"] == layout && (int)row["layoutRevision"] == revision
                 && (string)row["layoutHash"] == layoutHash && (string)row["syncStatus"] == "verified", "Snapshot layout metadata mismatch.");
-            Require((int)row["shoppingCatalogVersion"] == 1 && (int)row["shoppingHashVersion"] == 2
+            Require((int)row["shoppingCatalogVersion"] == 2 && (int)row["shoppingHashVersion"] == 2
                 && (string)row["shoppingListId"] == layout && (string)row["shoppingListHash"] == definitionHash, "Selected definition/hash identity mismatch.");
             var recorded = (JArray)row["shoppingTasks"];
             Require(recorded != null && recorded.Count == 5, "Snapshot must contain every target, including unfinished ones.");

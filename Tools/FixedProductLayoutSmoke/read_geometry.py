@@ -146,11 +146,21 @@ def shelf_supports(dependencies):
     result.sort(key=lambda boards:boards[0]['min'][0]);assert len(result)==4
     return result
 
+def authored_start_position():
+    scene=(ROOT/'Assets/AssetRaw/Scenes/Supermarket/SupermarketForZBLib2.unity').read_text(encoding='utf-8-sig')
+    sections=re.split(r'^--- !u!',scene,flags=re.M)
+    roots=[section for section in sections if section.startswith('1 &') and re.search(r'^  m_Name: StartPos$',section,re.M)]
+    assert len(roots)==1, 'Expected one authored scene StartPos'
+    transform_id=re.search(r'component: \{fileID: (\d+)\}',roots[0]).group(1)
+    transform=next(section for section in sections if section.startswith('4 &'+transform_id+'\n'))
+    assert 'm_Father: {fileID: 0}' in transform, 'StartPos must remain a root transform for this planar-reference audit'
+    return vector(transform,'m_LocalPosition')
+
 if __name__=='__main__':
     products=inventory(); reviewed_safety_baseline(products)
     dependencies=geometry(products);shelves=shelf_supports(dependencies)
     output=Path(__file__).with_name('geometry-input.json')
-    output.write_text(json.dumps(dict(products=products,dependencies=dependencies,shelves=shelves),ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+    output.write_text(json.dumps(dict(products=products,dependencies=dependencies,shelves=shelves,startPosition=authored_start_position()),ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     print(f'Read {len(products)} products and {len(dependencies)} collider/prefab dependencies')
     bits=lambda x: format(struct.unpack('<I',struct.pack('<f',x))[0], '08x')
     canonical=''.join('|'.join([str(p['id']),p['name'],p['prefab']]+[bits(v) for v in p['authoredPosition']+p['authoredRotation']])+'\n' for p in sorted(products,key=lambda p:p['id']))

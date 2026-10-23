@@ -16,6 +16,19 @@ namespace Codex.Editor
     /// <summary>Native uGUI draw/raycast check; no scene assets, Quest commands or recording changes.</summary>
     public static class CodexOperatorPanelFocusValidation
     {
+        public static void ValidateNineRoundShoppingUpdate()
+        {
+            CodexShoppingTeaIconTools.ExportResearchProductIcons();
+            ValidateNineRoundState();
+        }
+
+        public static void ValidateNineRoundState()
+        {
+            CodexFixedProductLayoutValidation.Validate();
+            CodexShoppingRecordingValidation.Validate();
+            Validate();
+        }
+
         public static void ValidateLayoutShoppingUpdate()
         {
             CodexShoppingTeaIconTools.ExportResearchTeaIcons();

@@ -12,17 +12,20 @@ namespace GameLogic
         // recordings remain replayable from their stored actual placements.
         // A/B/C are counterbalanced materials, NOT an assumed difficulty gradient.
         public const int ResearchLayoutVersion = 3;
-        public const int ResearchRoundsPerMaterial = 2;
+        public const int ResearchRoundsPerMaterial = 3;
         private const int ResearchInternalSwapBudget = 2;
 
-        // [A1,A2,B1,B2,C1,C2; bottom-to-top shelf row]. Each row is a circular
-        // permutation of the same four racks. Round 2 differs by two racks within
-        // each material, ensuring that every SKU changes rack between rounds.
+        // Append-only order [A1,A2,B1,B2,C1,C2,A3,B3,C3; bottom-to-top row].
+        // Preserve the released six row shifts AND internal-swap seeds exactly.
+        // Round 2 is round 1 + 2 racks; round 3 is round 1 + 1 rack (mod 4).
+        // Thus every display group occupies three different same-height cells
+        // within each material. LayoutVersion 3 still denotes the same safety pose.
         private static readonly int[,] ResearchRackShifts =
         {
             { 1, 2, 3, 1, 2 }, { 3, 0, 1, 3, 0 },
             { 2, 3, 0, 2, 3 }, { 0, 1, 2, 0, 1 },
-            { 3, 1, 2, 3, 1 }, { 1, 3, 0, 1, 3 }
+            { 3, 1, 2, 3, 1 }, { 1, 3, 0, 1, 3 },
+            { 2, 3, 0, 2, 3 }, { 3, 0, 1, 3, 0 }, { 0, 2, 3, 0, 2 }
         };
 
         // Reviewed units cover every baseline ID once. All copies of each SKU
@@ -85,20 +88,21 @@ namespace GameLogic
             if ((materialSet != "A" && materialSet != "B" && materialSet != "C")
                 || round < 1 || round > ResearchRoundsPerMaterial)
             {
-                error = "Choose material A, B or C and round 1 or 2.";
+                error = "Choose material A, B or C and round 1, 2 or 3.";
                 return false;
             }
             if (!TryCreateCells(configs, out Cell[] cells, out error)
                 || !TryApplyResearchDisplayGroups(configs, cells, out error)) return false;
 
-            int layoutIndex = (materialSet[0] - 'A') * 2 + round - 1;
+            int materialIndex = materialSet[0] - 'A';
+            int layoutIndex = round == 3 ? 6 + materialIndex : materialIndex * 2 + round - 1;
             var placements = new Dictionary<int, Placement>(configs.Count);
             for (int source = 0; source < cells.Length; source++)
             {
                 Cell cell = cells[source];
                 int column = source / 5, row = source % 5;
                 int target = ((column + ResearchRackShifts[layoutIndex, row]) % 4) * 5 + row;
-                // Same candidate rule/budget for all six layouts. Unsafe swaps
+                // Same candidate rule/budget for all nine layouts. Unsafe swaps
                 // are skipped; safety tolerances are never relaxed to force a move.
                 ApplySafeInternalSwaps(cell, 101 + layoutIndex, source, ResearchInternalSwapBudget);
                 double dx = (double)ShelfAnchors[target / 5].x - ShelfAnchors[column].x;

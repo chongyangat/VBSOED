@@ -81,25 +81,37 @@ internal static class BasketSmoke
             check(f.Basket.GetScannedProductCount() == 0 && f.Events.Calls.Count == calls && !first.gameObject.Destroyed, reason + " gate still permits transaction-owned reference cleanup");
         }
 
-        foreach (string layout in new[] { "A1", "A2", "B1", "B2", "C1", "C2" })
+        int[] catalogProductIds = CatalogSmoke.Layouts.SelectMany(layout => ResearchShoppingRoundRules.CreateForLayout(layout, definitions))
+            .SelectMany(task => task.TargetScope.Split(',').Select(int.Parse)).Distinct().ToArray();
+        foreach (string layout in CatalogSmoke.Layouts)
         {
             var layoutTasks = ResearchShoppingRoundRules.CreateForLayout(layout, definitions);
-            int[] teaIds = layoutTasks.Single(task => task.id == 9).TargetScope.Split(',').Select(int.Parse).ToArray();
+            int[] activeIds = layoutTasks.SelectMany(task => task.TargetScope.Split(',').Select(int.Parse)).ToArray();
             f = new Fixture(layoutTasks);
-            foreach (int id in Enumerable.Range(63, 12).Except(teaIds))
+            foreach (int id in catalogProductIds.Except(activeIds))
             {
                 var distractor = f.Product(id);
-                check(f.Basket.AddGood(distractor), "Distractor tea may physically enter the basket");
+                check(f.Basket.AddGood(distractor), "Inactive family variants may physically enter the basket");
                 f.Remove(distractor);
             }
-            check(f.Events.Calls.Count == 0 && f.Progress(9) == 0, "Other tea flavors do not advance or debit " + layout);
-            var tea1 = f.Product(teaIds[0]); var tea2 = f.Product(teaIds[1]);
-            check(f.Basket.AddGood(tea1) && f.Basket.AddGood(tea2), "Two valid tea copies may physically enter " + layout);
-            check(f.Progress(9) == 1 && f.Events.Calls.Count == 1, "Valid duplicates count once for " + layout);
-            f.Remove(tea1);
-            check(f.Progress(9) == 1 && f.Events.Calls.Count == 1, "Removing one valid copy preserves credit in " + layout);
-            f.Remove(tea2);
-            check(f.Progress(9) == 0 && f.Events.Calls.Count == 2, "Last valid tea exit removes exactly one credit in " + layout);
+            check(f.Events.Calls.Count == 0 && f.Events.Tasks.m_TaskList.All(task => task.progress == 0), "Inactive variants never advance or debit any task in " + layout);
+            foreach (TaskVo task in layoutTasks)
+            {
+                int[] ids = task.TargetScope.Split(',').Select(int.Parse).ToArray();
+                var copy1 = f.Product(ids[0]); var copy2 = f.Product(ids[1]);
+                calls = f.Events.Calls.Count;
+                check(f.Basket.AddGood(copy1) && f.Basket.AddGood(copy2), "Two equivalent active copies may physically enter " + layout + " task " + task.id);
+                check(f.Progress(task.id) == 1 && f.Events.Calls.Count == calls + 1, "All five families credit their active variant only once");
+                f.Remove(copy1);
+                check(f.Progress(task.id) == 1 && f.Events.Calls.Count == calls + 1, "Removing one equivalent copy preserves credit");
+                f.Remove(copy2);
+                check(f.Progress(task.id) == 0 && f.Events.Calls.Count == calls + 2, "Removing the last equivalent copy removes exactly one credit");
+            }
+            f = new Fixture(layoutTasks);
+            foreach (TaskVo task in layoutTasks.AsEnumerable().Reverse())
+                check(f.Basket.AddGood(f.Product(int.Parse(task.TargetScope.Split(',').Last()))), "Any allowed copy can be picked in freely chosen order: " + layout);
+            check(f.Events.Calls.Count == 5 && f.Events.Tasks.m_TaskList.All(task => task.progress == 1 && task.Status == ETaskStatus.Completed),
+                "All five new variants complete exactly one task each in " + layout);
         }
 
         f = new Fixture(definitions, false);

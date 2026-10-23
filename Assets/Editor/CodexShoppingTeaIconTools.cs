@@ -31,6 +31,35 @@ namespace Codex.Editor
             new TeaCue("DongFangWulong", "DongFangBlackOolong", "heiwulong_base color.png")
         };
 
+        // Actual shelf variants introduced by shopping catalog 2. All source
+        // materials are read from the prefab; no runtime material is modified.
+        private static readonly TeaCue[] AdditionalProducts =
+        {
+            new TeaCue("BaiChun_caomei", "BaiChun_caomei", "baichun_caomei_base color.png"),
+            new TeaCue("BaiChun_qiaokeli", "BaiChun_qiaokeli", "baichun_qiaokeli_base color.png"),
+            new TeaCue("Baishi", "Baishi", "baishi_base color.png"),
+            new TeaCue("Xuebi", "Xuebi", "xuebi_base color.png"),
+            new TeaCue("LeShiD_huanggua", "LeShiD_huanggua", "LeshiD_huanggua_base color.png"),
+            new TeaCue("LeShiD_qingning", "LeShiD_qingning", "LeshiD_qingning_base color.png"),
+            new TeaCue("Qdi_moka", "Qdi_moka", "Qdi_moka_base color.png"),
+            new TeaCue("Qdi_zhenzi", "Qdi_zhenzi", "Qdi_zhenzi_base color.png")
+        };
+
+        public static void ExportResearchProductCandidates()
+        {
+            Directory.CreateDirectory(OutputDirectory);
+            foreach (TeaCue cue in AdditionalProducts)
+                foreach (int yaw in new[] { 0, 90, 180, 270 })
+                    Render(cue, Path.Combine(OutputDirectory, cue.Icon + "-yaw" + yaw + ".png"), yaw);
+        }
+
+        public static void ExportResearchProductIcons()
+        {
+            // All eight yaw-0 fronts were checked against the four-view contact
+            // sheet; retain actual package artwork rather than synthesizing it.
+            foreach (TeaCue cue in AdditionalProducts) ExportIcon(cue, 0);
+        }
+
         [MenuItem("Tools/Codex/Export Layout Shopping Tea Icons")]
         public static void ExportResearchTeaIcons()
         {
@@ -75,6 +104,8 @@ namespace Codex.Editor
             importer.maxTextureSize = 1024;
             importer.textureCompression = TextureImporterCompression.Uncompressed;
             importer.SaveAndReimport();
+            if (AssetDatabase.LoadAssetAtPath<Sprite>(iconPath) == null)
+                throw new InvalidOperationException("Exported shopping cue was not imported as a Sprite: " + iconPath);
             Debug.Log("[ShoppingTeaIcon] Exported " + iconPath + " from the shelf prefab, yaw=" + yaw);
         }
 
@@ -107,17 +138,19 @@ namespace Codex.Editor
             var preview = new PreviewRenderUtility();
             var previewMaterials = new Dictionary<Material, Material>();
             Texture2D result = null;
+            bool previewOpen = false;
             try
             {
                 preview.camera.orthographic = true;
-                preview.camera.orthographicSize = bounds.size.y * 0.56f;
+                Vector3 direction = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
+                float projectedWidth = Mathf.Abs(direction.z) * bounds.size.x + Mathf.Abs(direction.x) * bounds.size.z;
+                preview.camera.orthographicSize = Mathf.Max(bounds.size.y, projectedWidth) * 0.56f;
                 preview.camera.nearClipPlane = 0.01f;
                 preview.camera.farClipPlane = 10f;
                 preview.camera.clearFlags = CameraClearFlags.SolidColor;
                 preview.camera.backgroundColor = Color.clear;
                 preview.camera.allowHDR = false;
                 preview.camera.allowMSAA = false;
-                Vector3 direction = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
                 preview.camera.transform.position = bounds.center + direction * 1f;
                 preview.camera.transform.LookAt(bounds.center, Vector3.up);
                 preview.lights[0].intensity = 0.9f;
@@ -126,6 +159,7 @@ namespace Codex.Editor
                 preview.lights[1].transform.rotation = Quaternion.Euler(0, yaw + 180 + 45, 0);
                 preview.ambientColor = new Color(0.65f, 0.65f, 0.65f, 1f);
                 preview.BeginPreview(new Rect(0, 0, Size, Size), GUIStyle.none);
+                previewOpen = true;
                 foreach (var filter in filters)
                 {
                     Mesh mesh = filter.sharedMesh;
@@ -148,6 +182,7 @@ namespace Codex.Editor
                 }
                 preview.Render();
                 var rendered = preview.EndPreview() as RenderTexture;
+                previewOpen = false;
                 if (rendered == null) throw new InvalidOperationException("Unity preview render returned no texture; run with graphics enabled.");
                 RenderTexture previous = RenderTexture.active;
                 try
@@ -171,6 +206,7 @@ namespace Codex.Editor
             finally
             {
                 if (result != null) UnityEngine.Object.DestroyImmediate(result);
+                if (previewOpen) preview.EndPreview();
                 preview.Cleanup();
                 foreach (var material in previewMaterials.Values) UnityEngine.Object.DestroyImmediate(material);
             }
@@ -211,8 +247,11 @@ namespace Codex.Editor
                         SerializedProperty value = binding.FindPropertyRelative("second");
                         Texture candidate = value.FindPropertyRelative("m_Texture").objectReferenceValue as Texture;
                         string path = AssetDatabase.GetAssetPath(candidate).Replace('\\', '/');
-                        if (candidate == null || !path.EndsWith("/" + expectedTexture, StringComparison.OrdinalIgnoreCase)) continue;
-                        textureProperty = binding.FindPropertyRelative("first").stringValue;
+                        string property = binding.FindPropertyRelative("first").stringValue;
+                        bool packageBinding = property == "_BaseMap" || property == "_MainTex" || property == "_BaseColorMap";
+                        if (candidate == null || (string.IsNullOrEmpty(expectedTexture) ? !packageBinding
+                            : !path.EndsWith("/" + expectedTexture, StringComparison.OrdinalIgnoreCase))) continue;
+                        textureProperty = property;
                         texture = candidate;
                         textureScale = value.FindPropertyRelative("m_Scale").vector2Value;
                         textureOffset = value.FindPropertyRelative("m_Offset").vector2Value;
@@ -224,7 +263,8 @@ namespace Codex.Editor
 
             string texturePath = AssetDatabase.GetAssetPath(texture);
             if (string.IsNullOrEmpty(texturePath)
-                || !texturePath.Replace('\\', '/').EndsWith("/" + expectedTexture, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrEmpty(expectedTexture)
+                && !texturePath.Replace('\\', '/').EndsWith("/" + expectedTexture, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("Expected the actual shelf tea package texture " + expectedTexture + ", but material binds: " + texturePath);
             var material = new Material(shader) { name = "ShoppingCue_" + source.name, hideFlags = HideFlags.HideAndDontSave };
             material.SetTexture("_MainTex", texture);

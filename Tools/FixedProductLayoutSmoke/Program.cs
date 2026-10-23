@@ -23,7 +23,7 @@ internal static class Program
         public float[] maxOffset { get; set; }
     }
     private sealed class Board { public float[] min { get; set; } public float[] max { get; set; } }
-    private sealed class Input { public Geometry[] products { get; set; } public Board[][] shelves { get; set; } }
+    private sealed class Input { public Geometry[] products { get; set; } public Board[][] shelves { get; set; } public float[] startPosition { get; set; } }
     private static int checks;
     private static void Check(bool value, string reason) { checks++; if (!value) throw new Exception(reason); }
     private static int Cell(float[] p) => (p[0] < -.7f ? 0 : p[0] < 0 ? 1 : p[0] < .7f ? 2 : 3) * 5
@@ -157,11 +157,11 @@ internal static class Program
         Check(!FixedProductLayoutCatalog.TryBuildResearch("A", 1, changed, out _, out _), "Changed support height accepted");
         changed = configs.ToDictionary(p => p.Key, p => p.Value); changed.Remove(first.id);
         Check(!FixedProductLayoutCatalog.TryBuildResearch("A", 1, changed, out _, out _), "Missing product accepted");
-        ValidateResearchCatalog(snapshots, configs, items, directory, args);
+        ValidateResearchCatalog(snapshots, configs, items, input.startPosition, directory, args);
         Directory.CreateDirectory(Path.Combine(directory, "output"));
         File.WriteAllText(Path.Combine(directory, "output", "placements.json"), JsonSerializer.Serialize(snapshots,
             new JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
-        Console.WriteLine("PASS: " + checks + " assertions; real 206-product geometry; 6 version-3 research layouts and safe original restoration; " + timer.ElapsedMilliseconds + " ms including exhaustive pairwise verification.");
+        Console.WriteLine("PASS: " + checks + " assertions; real 206-product geometry; 9 version-3 research layouts and safe original restoration; " + timer.ElapsedMilliseconds + " ms including exhaustive pairwise verification.");
     }
 
     private static void ValidateYellowSupport(FixedProductLayoutCatalog.Snapshot snapshot, Input input)
@@ -215,49 +215,64 @@ internal static class Program
     }
 
     private static void ValidateResearchCatalog(Dictionary<string, FixedProductLayoutCatalog.Snapshot> snapshots,
-        Dictionary<int, cfg.ObjBase> configs, Geometry[] items, string directory, string[] args)
+        Dictionary<int, cfg.ObjBase> configs, Geometry[] items, float[] startPosition, string directory, string[] args)
     {
-        var targets = new[] { new[] { 25, 26 }, new[] { 97, 98, 99, 100 }, new[] { 131, 132 },
-            new[] { 145, 146 }, new[] { 63, 64, 65, 66 }, new[] { 67, 68, 69, 70 }, new[] { 71, 72, 73, 74 } };
-        // Independent expectation for shopping catalog v1; task smoke separately
-        // checks the production mapping and active-list scoring rules.
-        int[][] TargetsForLayout(string id)
+        // Independent audited shopping assignment, not inferred from a layout name.
+        // Each value lists the five display-group first IDs for that layout.
+        var targetFirstIds = JsonSerializer.Deserialize<Dictionary<string, int[]>>(
+            File.ReadAllText(Path.Combine(directory, "research-shopping-targets.json")));
+        var displayGroups = FixedProductLayoutCatalog.GetResearchDisplayGroups().ToDictionary(group => group[0]);
+        Check(targetFirstIds.Count == 9 && targetFirstIds.Keys.OrderBy(id => id).SequenceEqual(snapshots.Keys.OrderBy(id => id)),
+            "Shopping target map must define exactly the nine active layouts");
+        foreach (var pair in targetFirstIds)
+            Check(pair.Value.Length == 5 && pair.Value.Distinct().Count() == 5 && pair.Value.All(displayGroups.ContainsKey),
+                "Each layout needs five existing distinct display groups: " + pair.Key);
+        int[][] TargetsForLayout(string id) => targetFirstIds[id].Select(firstId => displayGroups[firstId]).ToArray();
+        int[] commonPool = Enumerable.Range(1, 3).SelectMany(round => targetFirstIds["A" + round]).OrderBy(id => id).ToArray();
+        foreach (string material in new[] { "A", "B", "C" })
         {
-            int tea = id == "A1" || id == "C2" ? 4 : id == "A2" || id == "B1" ? 5 : 6;
-            return targets.Take(4).Concat(new[] { targets[tea] }).ToArray();
+            int[] pool = Enumerable.Range(1, 3).SelectMany(round => targetFirstIds[material + round]).OrderBy(id => id).ToArray();
+            Check(pool.Length == 15 && pool.Distinct().Count() == 15 && pool.SequenceEqual(commonPool),
+                "Each material must cover the same fifteen target SKUs without repeating across its rounds");
         }
+        Check(startPosition != null && startPosition.Length == 3 && startPosition.All(float.IsFinite), "Reviewed scene StartPos is required for planar reference distances");
+        double PlanarDistance(double x, double z) => Math.Sqrt((x - startPosition[0]) * (x - startPosition[0]) + (z - startPosition[2]) * (z - startPosition[2]));
         var byId = items.ToDictionary(item => item.id);
         foreach (string material in new[] { "A", "B", "C" })
         {
-            var first = snapshots[material + "1"];
-            var second = snapshots[material + "2"];
-            foreach (var group in targets)
+            var rounds = Enumerable.Range(1, 3).Select(round => snapshots[material + round]).ToArray();
+            foreach (int[] group in FixedProductLayoutCatalog.GetResearchDisplayGroups())
             {
-                Check(group.All(id => first.Placements[id].TargetCell / 5 != second.Placements[id].TargetCell / 5),
-                    "A repeated target kept its rack: " + material + " / " + group[0]);
-                // Compare SKU position sets, not instance hash: relabeling identical cans is not a new layout.
-                var firstPositions = group.Select(id => string.Join("|", V(first.Placements[id].Position).Select(x => x.ToString("R", CultureInfo.InvariantCulture)))).OrderBy(x => x);
-                var secondPositions = group.Select(id => string.Join("|", V(second.Placements[id].Position).Select(x => x.ToString("R", CultureInfo.InvariantCulture)))).OrderBy(x => x);
-                Check(!firstPositions.SequenceEqual(secondPositions), "Target only relabeled identical instances");
+                foreach (int id in group)
+                    Check(rounds.Select(snapshot => snapshot.Placements[id].TargetCell / 5).Distinct().Count() == 3,
+                        "A display group kept its rack between two rounds: " + material + " / " + id);
+                // Compare visible SKU position sets, not merely instance IDs.
+                string[] positions = rounds.Select(snapshot => string.Join(";", group.Select(id =>
+                    string.Join("|", V(snapshot.Placements[id].Position).Select(x => x.ToString("R", CultureInfo.InvariantCulture)))).OrderBy(x => x))).ToArray();
+                Check(positions.Distinct().Count() == 3, "A display group only relabeled identical instances: " + material + " / " + group[0]);
             }
         }
         foreach (string retired in new[] { "S", "M", "H" })
             Check(!FixedProductLayoutCatalog.TryBuildResearch(retired, 1, configs, out _, out _), "Retired label accepted as research material");
-        Check(!FixedProductLayoutCatalog.TryBuildResearch("A", 3, configs, out _, out _), "Invalid research round accepted");
+        Check(!FixedProductLayoutCatalog.TryBuildResearch("A", 4, configs, out _, out _), "Invalid research round accepted");
         Check(!FixedProductLayoutCatalog.TryBuildResearch(null, 1, configs, out _, out _), "Null research label accepted");
         var changed = configs.ToDictionary(x => x.Key, x => x.Value);
         changed.Remove(206);
         Check(!FixedProductLayoutCatalog.TryBuildResearch("A", 1, changed, out _, out _), "Changed inventory accepted in research");
         string goldenPath = Path.Combine(directory, "expected-research-hashes.json");
         var hashes = snapshots.ToDictionary(x => x.Key, x => x.Value.LayoutHash);
+        var releasedSix = JsonSerializer.Deserialize<Dictionary<string, string>>(
+            File.ReadAllText(Path.Combine(directory, "expected-research-v3-six-layout-hashes.json")));
+        Check(releasedSix.Count == 6 && releasedSix.All(pair => hashes.TryGetValue(pair.Key, out string hash) && hash == pair.Value),
+            "Adding round three changed a previously released layout pose/hash");
         if (args.Contains("--write-research-golden"))
             File.WriteAllText(goldenPath, JsonSerializer.Serialize(hashes, new JsonSerializerOptions { WriteIndented = true }) + "\n");
         var golden = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(goldenPath));
-        Check(hashes.Count == 6 && golden.Count == hashes.Count && hashes.All(x => golden[x.Key] == x.Value),
+        Check(hashes.Count == 9 && golden.Count == hashes.Count && hashes.All(x => golden[x.Key] == x.Value),
             "Released research layout changed; intentionally version before changing fixed materials");
         var legacyHashes = JsonSerializer.Deserialize<Dictionary<string, string>>(
             File.ReadAllText(Path.Combine(directory, "expected-research-v2-hashes.json")));
-        foreach (var pair in snapshots)
+        foreach (var pair in snapshots.Where(pair => legacyHashes.ContainsKey(pair.Key)))
         {
             var legacy = pair.Value.Placements.ToDictionary(entry => entry.Key, entry => new FixedProductLayoutCatalog.Placement
             {
@@ -275,7 +290,7 @@ internal static class Program
         report.AppendLine("# Research materials: geometric review, catalog version 3");
         report.AppendLine();
         report.AppendLine("Generated from the production catalog and real 206-product/20-cell geometry. A/B/C are material identifiers, not validated difficulty levels. Every row below summarizes all acceptable identical copies of one target SKU. Rack and shelf indices are one-based; coordinates are the authored scene's metres.");
-        report.AppendLine("Version 3 corrects only instance 132's authored tilt/height to match upright instance 131. Original restoration and all six layouts use the same supported baseline (about 0.94 mm collider-to-board clearance). All other product poses and all X/Z slots are unchanged from version 2; historical recordings retain their stored poses.");
+        report.AppendLine("Version 3 corrects only instance 132's authored tilt/height to match upright instance 131. Original restoration and all nine layouts use the same supported baseline (about 0.94 mm collider-to-board clearance). The original six layouts preserve all other product poses and X/Z slots from version 2; the three added layouts use the same reviewed safety rules; historical recordings retain their stored poses.");
         report.AppendLine();
         report.AppendLine("| Layout | SKU (instance IDs) | Rack | Shelf | Copies | Mean X | Mean Y | Mean Z | X span | Z span |");
         report.AppendLine("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
@@ -291,29 +306,62 @@ internal static class Program
                 values.Max(x => x.Position.x) - values.Min(x => x.Position.x), values.Max(x => x.Position.z) - values.Min(x => x.Position.z)));
         }
         report.AppendLine();
-        report.AppendLine("## Pair-level material summaries");
+        report.AppendLine("## Height and reference-distance audit");
         report.AppendLine();
-        report.AppendLine("Each target occurrence contributes equally (10 occurrences per material), regardless of its number of copies. Absolute X is measured relative to scene X=0; it is not walking distance or an eye eccentricity measure.");
+        report.AppendLine(string.Format(CultureInfo.InvariantCulture,
+            "Authored scene StartPos = ({0:F3}, {1:F3}, {2:F3}) m, read from the actual root transform. Distances below are straight-line X/Z distances to this fixed reference. They are not traveled path length, eye-to-object distance, or the participant's actual position at every round; loading a layout does not teleport the participant back to StartPos.", startPosition[0], startPosition[1], startPosition[2]));
         report.AppendLine();
-        report.AppendLine("| Material | Target occurrences on racks 1 / 2 / 3 / 4 | Mean target X | Mean absolute target X | Mean target Y | Mean target Z |");
-        report.AppendLine("| --- | --- | --- | --- | --- | --- |");
+        report.AppendLine("| Layout | Targets on shelves 1 / 2 / 3 / 4 / 5 | Mean target pivot Y (m) | Mean centroid reference distance (m) | Mean nearest-copy reference distance (m) |");
+        report.AppendLine("| --- | --- | --- | --- | --- |");
+        foreach (var pair in snapshots)
+        {
+            var values = TargetsForLayout(pair.Key).Select(group => new
+            {
+                Shelf = pair.Value.Placements[group[0]].TargetCell % 5,
+                MeanY = group.Average(id => (double)pair.Value.Placements[id].Position.y),
+                CentroidDistance = PlanarDistance(group.Average(id => (double)pair.Value.Placements[id].Position.x), group.Average(id => (double)pair.Value.Placements[id].Position.z)),
+                NearestDistance = group.Min(id => PlanarDistance(pair.Value.Placements[id].Position.x, pair.Value.Placements[id].Position.z))
+            }).ToArray();
+            Check(Enumerable.Range(0, 5).Select(shelf => values.Count(value => value.Shelf == shelf)).SequenceEqual(new[] { 0, 0, 1, 2, 2 }), "Per-round five-family shelf-height counts changed: " + pair.Key);
+            report.AppendLine(string.Format(CultureInfo.InvariantCulture, "| {0} | {1} | {2:F4} | {3:F4} | {4:F4} |", pair.Key,
+                string.Join(" / ", Enumerable.Range(0, 5).Select(shelf => values.Count(value => value.Shelf == shelf))),
+                values.Average(value => value.MeanY), values.Average(value => value.CentroidDistance), values.Average(value => value.NearestDistance)));
+        }
+        report.AppendLine();
+        report.AppendLine("| Task family | Target pivot Y range (m) | Maximum within-family Y difference (mm) |");
+        report.AppendLine("| --- | --- | --- |");
+        string[] families = { "BaiChun", "Canned drink", "Bagged Lay's", "QDi cake", "Oriental Leaf tea" };
+        for (int slot = 0; slot < 5; slot++)
+        {
+            double[] heights = snapshots.Select(pair => TargetsForLayout(pair.Key)[slot].Average(id => (double)pair.Value.Placements[id].Position.y)).ToArray();
+            report.AppendLine(string.Format(CultureInfo.InvariantCulture, "| {0} | {1:F4}–{2:F4} | {3:F2} |", families[slot], heights.Min(), heights.Max(), (heights.Max() - heights.Min()) * 1000d));
+        }
+        report.AppendLine();
+        report.AppendLine("The shelf-level counts match across all nine rounds; individual product pivot heights and horizontal target distances still differ. Neither matching counts nor small height differences establishes equal visual-search difficulty.");
+        report.AppendLine();
+        report.AppendLine("## Three-round material summaries");
+        report.AppendLine();
+        report.AppendLine("Each target occurrence contributes equally (15 occurrences per material), regardless of its number of copies. Absolute X is measured relative to scene X=0; it is not walking distance or an eye eccentricity measure.");
+        report.AppendLine();
+        report.AppendLine("| Material | Target occurrences on racks 1 / 2 / 3 / 4 | Mean target X | Mean absolute target X | Mean target Y | Mean target Z | Mean centroid reference distance |");
+        report.AppendLine("| --- | --- | --- | --- | --- | --- | --- |");
         foreach (string material in new[] { "A", "B", "C" })
         {
-            var occurrences = new[] { 1, 2 }.SelectMany(round => TargetsForLayout(material + round).Select(group => new
+            var occurrences = new[] { 1, 2, 3 }.SelectMany(round => TargetsForLayout(material + round).Select(group => new
             {
                 Rack = snapshots[material + round].Placements[group[0]].TargetCell / 5,
                 X = group.Average(id => (double)snapshots[material + round].Placements[id].Position.x),
                 Y = group.Average(id => (double)snapshots[material + round].Placements[id].Position.y),
                 Z = group.Average(id => (double)snapshots[material + round].Placements[id].Position.z)
             })).ToArray();
-            report.AppendLine(string.Format(CultureInfo.InvariantCulture, "| {0} | {1} | {2:F4} | {3:F4} | {4:F4} | {5:F4} |",
+            report.AppendLine(string.Format(CultureInfo.InvariantCulture, "| {0} | {1} | {2:F4} | {3:F4} | {4:F4} | {5:F4} | {6:F4} |",
                 material, string.Join(" / ", Enumerable.Range(0, 4).Select(rack => occurrences.Count(x => x.Rack == rack))),
-                occurrences.Average(x => x.X), occurrences.Average(x => Math.Abs(x.X)), occurrences.Average(x => x.Y), occurrences.Average(x => x.Z)));
+                occurrences.Average(x => x.X), occurrences.Average(x => Math.Abs(x.X)), occurrences.Average(x => x.Y), occurrences.Average(x => x.Z), occurrences.Average(x => PlanarDistance(x.X, x.Z))));
         }
         report.AppendLine();
-        report.AppendLine("Shopping catalog v1: first four targets stay fixed; fifth target is Chenpi white tea in A1/C2, Qinggan Pu'er in A2/B1, black oolong in B2/C1. Each round requires five items, one each. A pair of rounds no longer repeats all five SKU identities. All three tea groups retain their four copies and original shelf height. Layout positions, safety tests and six pose hashes are unchanged. For repeated SKUs, all copies change rack between paired rounds; cross-material positions can recur.");
+        report.AppendLine("Shopping catalog v2: all five task positions vary by the fixed nine-layout assignment in research-shopping-targets.json. Each round requires five items, one each; every material set uses the same fifteen SKU identities exactly once across three rounds. Every one of the 65 display groups changes rack pairwise across all three rounds, while each group keeps all its copies, stack/front-back relations and shelf height. The earlier six pose hashes remain unchanged; A3/B3/C3 append deterministic safe poses. Cross-material rack positions can recur.");
         report.AppendLine();
-        report.AppendLine("Not established by this report: equal perceptual difficulty, path length from the actual participant start, eccentricity from calibrated eyes, visual occlusion/salience, or dynamic headset interaction safety. X/rack differences remain and must be counterbalanced across visual conditions; this report must not be presented as an equivalence test. Record actual start/body position and pretest all six layouts before formal collection. No floor placement, collider disable, physics freezing, scaling, or camera/projection changes are part of the catalog.");
+        report.AppendLine("Not established by this report: equal perceptual difficulty, path length from the actual participant start, eccentricity from calibrated eyes, visual occlusion/salience, or dynamic headset interaction safety. X/rack differences remain and must be counterbalanced across visual conditions; this report must not be presented as an equivalence test. Record actual start/body position and pretest all nine layouts before formal collection. No floor placement, collider disable, physics freezing, scaling, or camera/projection changes are part of the catalog.");
         Directory.CreateDirectory(Path.Combine(directory, "output"));
         File.WriteAllText(Path.Combine(directory, "output", "research-geometry-review.md"), report.ToString());
         if (args.Contains("--write-research-review")) File.WriteAllText(Path.Combine(directory, "research-geometry-review.md"), report.ToString());

@@ -29,7 +29,7 @@ namespace GameLogic
         private Button m_Restart;
         private Button m_Restore;
         private readonly Button[] m_MaterialButtons = new Button[3];
-        private readonly Button[] m_RoundButtons = new Button[2];
+        private readonly Button[] m_RoundButtons = new Button[FixedProductLayoutCatalog.ResearchRoundsPerMaterial];
         private Font m_Font;
         private bool m_Open;
         private bool m_Expanded;

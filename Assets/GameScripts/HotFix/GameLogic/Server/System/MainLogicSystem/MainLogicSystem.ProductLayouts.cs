@@ -17,7 +17,7 @@ namespace GameLogic
         // Uses the existing reliable player RPC/Command channel: no new AOT wire types.
         private const string LayoutChannel = "FixedProductLayoutV1";
         private int m_LayoutGeneration;
-        private string m_LayoutStatus = "Original layout. Select research material A/B/C and round 1/2, then Load.";
+        private string m_LayoutStatus = "Original layout. Select research material A/B/C and round 1/2/3, then Load.";
         private ProductLayoutInteractionGuard m_LayoutInteractionGuard;
         private bool m_ResearchProductLayoutActive;
         private bool m_ShoppingRoundReady = true;
@@ -141,7 +141,7 @@ namespace GameLogic
             if (Instance.m_LayoutId == "ORIGINAL") return RequestOriginalProductLayout();
             string id = Instance.m_LayoutId;
             if (!Instance.m_ResearchProductLayoutActive || id.Length != 2
-                || id[0] < 'A' || id[0] > 'C' || id[1] < '1' || id[1] > '2') return false;
+                || id[0] < 'A' || id[0] > 'C' || id[1] < '1' || id[1] > '0' + FixedProductLayoutCatalog.ResearchRoundsPerMaterial) return false;
             return RequestResearchProductLayout(id.Substring(0, 1), id[1] - '0');
         }
         public static bool RequestProductLayoutReset() => RequestCurrentProductLayoutRestore();
@@ -643,7 +643,7 @@ namespace GameLogic
             ++m_LayoutGeneration;
             m_LayoutInteractionGuard?.Dispose();
             m_LayoutInteractionGuard = null;
-            m_LayoutStatus = "Original layout. Select research material A/B/C and round 1/2, then Load.";
+            m_LayoutStatus = "Original layout. Select research material A/B/C and round 1/2/3, then Load.";
             m_ResearchProductLayoutActive = false;
             m_ShoppingRoundReady = true;
 #if MANAGER_SERVER

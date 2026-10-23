@@ -46,8 +46,6 @@ internal static class Program
         CheckRoundRules(targets.Select(row => new TaskVo(row.Id, "Product " + row.Id,
             string.Join(",", row.ProductIdsList), row.ProImgPath, row.RequiredCounts, 0, row.GroupId)).ToList());
 
-        CheckLayoutLists(root, originalTasks);
-
         var others = table.DataList.Where(row => row.GroupId != 10002).Select(row => new
         {
             id = row.Id,
@@ -91,61 +89,8 @@ internal static class Program
         BasketSmoke.Run(Check, targets.Select(row => new TaskVo(row.Id, "Product " + row.Id,
             string.Join(",", row.ProductIdsList), row.ProImgPath, row.RequiredCounts, 0, row.GroupId)).ToList());
         IconLoadSmoke.Run(Check).GetAwaiter().GetResult();
+        CatalogSmoke.Run(Check, root, originalTasks);
         Console.WriteLine($"PASS: {checks} checks. Production task rules, configuration, exact ID matching, and Quest-side shopping-basket accounting. No Unity physics, networking or headset execution is simulated.");
-    }
-
-    private static void CheckLayoutLists(string root, List<TaskVo> original)
-    {
-        string[] layouts = { "A1", "A2", "B1", "B2", "C1", "C2", "ORIGINAL" };
-        int[] starts = { 63, 67, 67, 71, 71, 63, 63 };
-        string[] icons = { "DongFangBaicha", "DongFangPuer", "DongFangPuer", "DongFangBlackOolong", "DongFangBlackOolong", "DongFangBaicha", "DongFangBaicha" };
-        var inventory = new cfg.TbProductsList(new Luban.ByteBuf(File.ReadAllBytes(Path.Combine(root, "Assets/AssetRaw/Configs/bytes/tbproductslist.bytes"))));
-        Check(ResearchShoppingRoundRules.IsValidForLayout("ORIGINAL", original), "Initial original list with inventory-derived name is recordable without a layout load");
-        var current = original;
-        for (int i = 0; i < layouts.Length; i++)
-        {
-            var fresh = ResearchShoppingRoundRules.CreateForLayout(layouts[i], current);
-            Check(ResearchShoppingRoundRules.IsValid(fresh) && ResearchShoppingRoundRules.IsValidForLayout(layouts[i], fresh), "Layout-bound catalog validates " + layouts[i]);
-            Check(fresh.All(task => task.progress == 0 && task.target == 1 && task.Score == 0 && task.Status == ETaskStatus.UnCompleted), "Each layout starts five fresh one-item tasks");
-            TaskVo tea = fresh.Single(task => task.id == 9);
-            Check(tea.TargetScope == string.Join(",", Enumerable.Range(starts[i], 4)), "Exact tea copies for " + layouts[i]);
-            Check(tea.imageUrl == "Assets/AssetRaw/Actor/Products/Icons/" + icons[i] + ".png", "Correct actual shelf icon for " + layouts[i]);
-            Check(File.Exists(Path.Combine(root, tea.imageUrl)) && File.Exists(Path.Combine(root, tea.imageUrl + ".meta")),
-                "Every layout-bound cue and Unity import metadata exist: " + layouts[i]);
-            string sourcePrefab = starts[i] == 63 ? "DongFangBaicha" : starts[i] == 67 ? "DongFangPuer" : "DongFangWulong";
-            foreach (int productId in Enumerable.Range(starts[i], 4))
-                Check(inventory.Get(productId).Obj.PrefabPath == "Assets/AssetRaw/Actor/Products/Products(1)/Prefabs/" + sourcePrefab + ".prefab", "Every tea target resolves to its real shelf prefab in " + layouts[i]);
-            for (int productId = 63; productId <= 74; productId++)
-                Check(ResearchShoppingRoundRules.GetTargetTaskId(fresh, productId) == (productId >= starts[i] && productId < starts[i] + 4 ? 9 : -1), "Only the active tea variant counts in " + layouts[i]);
-            var changed = new List<TaskVo>(fresh);
-            TaskVo broken = changed[4]; broken.imageUrl = "old.png"; changed[4] = broken;
-            Check(!ResearchShoppingRoundRules.IsValidForLayout(layouts[i], changed), "Wrong icon cannot acknowledge layout " + layouts[i]);
-            Check(ResearchShoppingRoundRules.ComputeFullHash(changed) != ResearchShoppingRoundRules.ComputeFullHash(fresh), "Full hash detects presentation mismatch");
-            Check(ResearchShoppingRoundRules.ComputeHash(changed) == ResearchShoppingRoundRules.ComputeHash(fresh), "Legacy hash remains backward compatible");
-            broken = fresh[4]; broken.name = "wrong tea"; changed[4] = broken;
-            Check(ResearchShoppingRoundRules.IsValidForLayout(layouts[i], changed) == (layouts[i] == "ORIGINAL"), "Research layout requires catalog name; original inventory name remains compatible");
-            Check(ResearchShoppingRoundRules.ComputeDefinitionHash(changed) != ResearchShoppingRoundRules.ComputeDefinitionHash(fresh), "Definition proof includes target name");
-            current = new List<TaskVo>(fresh);
-            for (int t = 0; t < current.Count; t++)
-            {
-                TaskVo done = current[t]; done.progress = 1; done.Score = 7; done.Status = ETaskStatus.Completed; current[t] = done;
-            }
-            Check(ResearchShoppingRoundRules.ComputeDefinitionHash(current) == ResearchShoppingRoundRules.ComputeDefinitionHash(fresh), "Prepare proof ignores prior progress");
-            Check(ResearchShoppingRoundRules.ComputeFullHash(current) != ResearchShoppingRoundRules.ComputeFullHash(fresh), "Full ACK requires progress reset");
-            var restored = ResearchShoppingRoundRules.CreateForLayout(layouts[i], current);
-            Check(ResearchShoppingRoundRules.ComputeFullHash(restored) == ResearchShoppingRoundRules.ComputeFullHash(fresh), "Restore Current reproduces the same fixed list");
-            for (int t = 0; t < 4; t++)
-                Check(fresh[t].name == original[t].name && fresh[t].imageUrl == original[t].imageUrl && fresh[t].TargetScope == original[t].TargetScope, "Four common target definitions stay unchanged");
-        }
-        Check(!ResearchShoppingRoundRules.IsValidForLayout("A2", ResearchShoppingRoundRules.CreateForLayout("A1", original)), "Correct list for another layout cannot satisfy this layout");
-        foreach (string unknown in new[] { "", "A3", "H1", "a1", "D1" })
-        {
-            Check(!ResearchShoppingRoundRules.IsKnownLayout(unknown) && !ResearchShoppingRoundRules.IsValidForLayout(unknown, original), "Unknown layout rejected");
-            bool threw = false;
-            try { ResearchShoppingRoundRules.CreateForLayout(unknown, original); } catch (ArgumentException) { threw = true; }
-            Check(threw, "Unknown layout cannot silently fall back to a wrong list");
-        }
-        Check(ResearchShoppingRoundRules.GetTargetTaskId(null, 63) == -1, "No active list never accepts a target");
     }
 
     private static void CheckTeaTarget(string root, cfg.SupermaketTasks tea)
