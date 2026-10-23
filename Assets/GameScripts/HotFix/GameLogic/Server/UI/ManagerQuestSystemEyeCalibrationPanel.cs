@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using GameMain;
 using TMPro;
 using UnityEngine;
@@ -10,7 +10,7 @@ namespace GameLogic
     public sealed class ManagerQuestSystemEyeCalibrationPanel : MonoBehaviour
     {
 #if MANAGER_SERVER
-        private GameObject m_Root, m_Details;
+        private GameObject m_Root, m_Details, m_Launcher;
         private RectTransform m_Rect;
         private TMP_FontAsset m_Font;
         private TextMeshProUGUI m_Label, m_Status, m_CheckLabel, m_ToggleLabel;
@@ -52,7 +52,16 @@ namespace GameLogic
             m_BlockingReason = null;
             m_BackendOverride = null;
             if (m_Root != null) m_Root.SetActive(false);
+            if (m_Launcher != null) m_Launcher.SetActive(false);
             // Closing this UI must not cancel Android calibration or unlock another session.
+#endif
+        }
+
+        public void Collapse()
+        {
+#if MANAGER_SERVER
+            m_ShowDetails = false;
+            if (m_Root != null) Refresh();
 #endif
         }
 
@@ -85,6 +94,7 @@ namespace GameLogic
         private void StartCalibration()
         {
             if (QuestSystemEyeCalibrationGate.IsBusy) { ShowBlocked(); return; }
+            ManagerOperatorPanelLayout.CollapseOthers(this);
             m_ShowDetails = true;
             m_LocalMessage = "";
             string reason = m_BlockingReason != null ? m_BlockingReason() : null;
@@ -107,6 +117,7 @@ namespace GameLogic
         private void ToggleDetails()
         {
             m_ShowDetails = !m_ShowDetails;
+            if (m_ShowDetails) ManagerOperatorPanelLayout.CollapseOthers(this);
             Refresh();
             if (m_ShowDetails) ManagerOperatorPanelFocus.BringToFront(m_Root);
         }
@@ -114,10 +125,8 @@ namespace GameLogic
         private void Refresh()
         {
             if (!m_Open || m_Root == null) return;
-            bool covered = (m_Head != null && m_Head.IsExpanded) ||
-                (m_Validation != null && m_Validation.IsExpanded) || (m_Vision != null && m_Vision.IsExpanded);
-            m_Root.SetActive(!covered);
-            if (covered) return;
+            m_Launcher.SetActive(true);
+            m_Root.SetActive(m_ShowDetails);
             QuestSystemEyeCalibrationManager manager = QuestSystemEyeCalibrationManager.Instance;
             bool busy = QuestSystemEyeCalibrationGate.IsBusy;
             if (busy) m_LocalMessage = "";
@@ -141,8 +150,8 @@ namespace GameLogic
             m_StartCalibrationLabel.text = startingCalibration ? "正在发送 Start…" : "Start 校准";
             m_Check.gameObject.SetActive(manager != null && (manager.IsWaitingForExit || manager.ReturnFailed));
             m_CheckLabel.text = manager != null && manager.ReturnFailed ? "重试返回" : "检查状态";
-            ManagerOperatorPanelLayout.Fit(m_Rect,
-                new Vector2(420f, details ? 190f : 48f), 240f);
+            ManagerOperatorPanelLayout.FitLauncher((RectTransform)m_Launcher.transform, 0);
+            ManagerOperatorPanelLayout.FitPopup(m_Rect, new Vector2(420f, 142f), 0);
         }
 
         private void Build()
@@ -154,19 +163,22 @@ namespace GameLogic
             m_Rect.anchorMin = m_Rect.anchorMax = m_Rect.pivot = new Vector2(1f, 0f);
             m_Rect.anchoredPosition = new Vector2(-34f, 268f);
             m_Root.GetComponent<Image>().color = new Color(0.025f, 0.065f, 0.11f, 0.98f);
-            m_Start = MakeButton(m_Root.transform, "StartSystemEyeCalibration", "系统眼动校准", Vector2.zero,
+            m_Launcher = new GameObject("QuestSystemEyeCalibrationLauncher", typeof(RectTransform));
+            m_Launcher.layer = gameObject.layer;
+            m_Launcher.transform.SetParent(transform, false);
+            m_Start = MakeButton(m_Launcher.transform, "StartSystemEyeCalibration", "系统眼动校准", Vector2.zero,
                 new Vector2(336f, 48f), StartCalibration);
             m_Label = m_Start.GetComponentInChildren<TextMeshProUGUI>();
             m_Label.enableAutoSizing = true;
             m_Label.fontSizeMin = 16f;
             m_Label.fontSizeMax = 21f;
-            m_Toggle = MakeButton(m_Root.transform, "ToggleSystemEyeCalibrationDetails", "展开", new Vector2(336f, 0f),
+            m_Toggle = MakeButton(m_Launcher.transform, "ToggleSystemEyeCalibrationDetails", "展开", new Vector2(336f, 0f),
                 new Vector2(84f, 48f), ToggleDetails);
             m_ToggleLabel = m_Toggle.GetComponentInChildren<TextMeshProUGUI>();
             m_Details = new GameObject("Details", typeof(RectTransform));
             m_Details.layer = gameObject.layer;
             m_Details.transform.SetParent(m_Root.transform, false);
-            SetRect((RectTransform)m_Details.transform, new Vector2(0f, 48f), new Vector2(420f, 142f));
+            SetRect((RectTransform)m_Details.transform, Vector2.zero, new Vector2(420f, 142f));
             m_Status = MakeText(m_Details.transform, "Status", "", new Vector2(14f, 40f), new Vector2(392f, 96f), 18f);
             m_Status.enableAutoSizing = true;
             m_Status.fontSizeMin = 16f;
@@ -179,6 +191,7 @@ namespace GameLogic
                 new Vector2(148f, 30f), () => QuestSystemEyeCalibrationManager.Instance?.CheckAgain());
             m_CheckLabel = m_Check.GetComponentInChildren<TextMeshProUGUI>();
             ManagerOperatorPanelFocus.Bind(m_Root);
+            ManagerOperatorPanelFocus.Bind(m_Launcher);
         }
 
         private Button MakeButton(Transform parent, string name, string text, Vector2 position, Vector2 size, Action action)

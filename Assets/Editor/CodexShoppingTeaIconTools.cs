@@ -12,17 +12,39 @@ namespace Codex.Editor
     /// </summary>
     public static class CodexShoppingTeaIconTools
     {
-        private const string PrefabPath = "Assets/AssetRaw/Actor/Products/Products(1)/Prefabs/DongFangBaicha.prefab";
-        private const string IconPath = "Assets/AssetRaw/Actor/Products/Icons/DongFangBaicha.png";
+        private const string PrefabDirectory = "Assets/AssetRaw/Actor/Products/Products(1)/Prefabs/";
+        private const string IconDirectory = "Assets/AssetRaw/Actor/Products/Icons/";
         private const string OutputDirectory = "Build/ResearchShoppingTeaIcons";
         private const int Size = 768;
+
+        private readonly struct TeaCue
+        {
+            public readonly string Prefab, Icon, Texture;
+            public TeaCue(string prefab, string icon, string texture)
+            { Prefab = prefab; Icon = icon; Texture = texture; }
+        }
+
+        private static readonly TeaCue[] Teas =
+        {
+            new TeaCue("DongFangBaicha", "DongFangBaicha", "baicha_base color.png"),
+            new TeaCue("DongFangPuer", "DongFangPuer", "puer_base color.png"),
+            new TeaCue("DongFangWulong", "DongFangBlackOolong", "heiwulong_base color.png")
+        };
+
+        [MenuItem("Tools/Codex/Export Layout Shopping Tea Icons")]
+        public static void ExportResearchTeaIcons()
+        {
+            // All three shelf models share the same front-facing mesh and UVs.
+            // Inspect the exported packaging labels before deploying the cues.
+            foreach (TeaCue tea in Teas) ExportIcon(tea, 0);
+        }
 
         [MenuItem("Tools/Codex/Preview Shopping White Tea Icon")]
         public static void ExportCandidates()
         {
             Directory.CreateDirectory(OutputDirectory);
             foreach (int yaw in new[] { 0, 90, 180, 270 })
-                Render(Path.Combine(OutputDirectory, "DongFangBaicha-yaw" + yaw + ".png"), yaw);
+                Render(Teas[0], Path.Combine(OutputDirectory, "DongFangBaicha-yaw" + yaw + ".png"), yaw);
             Debug.Log("[ShoppingTeaIcon] Four views exported to " + OutputDirectory + ". Inspect the label before choosing a view.");
         }
 
@@ -34,25 +56,33 @@ namespace Codex.Editor
             if (index < 0 || index + 1 >= args.Length || !int.TryParse(args[index + 1], out int yaw)
                 || (yaw != 0 && yaw != 90 && yaw != 180 && yaw != 270))
                 throw new ArgumentException("Choose an inspected view using -codexTeaIconYaw 0|90|180|270.");
-            Render(IconPath, yaw);
-            AssetDatabase.ImportAsset(IconPath, ImportAssetOptions.ForceSynchronousImport);
-            var importer = (TextureImporter)AssetImporter.GetAtPath(IconPath);
+            ExportIcon(Teas[0], yaw);
+        }
+
+        private static void ExportIcon(TeaCue tea, int yaw)
+        {
+            string iconPath = IconDirectory + tea.Icon + ".png";
+            Render(tea, iconPath, yaw);
+            AssetDatabase.ImportAsset(iconPath, ImportAssetOptions.ForceSynchronousImport);
+            var importer = (TextureImporter)AssetImporter.GetAtPath(iconPath);
             importer.textureType = TextureImporterType.Sprite;
             importer.spriteImportMode = SpriteImportMode.Single;
             importer.mipmapEnabled = false;
             importer.alphaIsTransparency = true;
             importer.sRGBTexture = true;
             importer.wrapMode = TextureWrapMode.Clamp;
+            importer.filterMode = FilterMode.Bilinear;
             importer.maxTextureSize = 1024;
             importer.textureCompression = TextureImporterCompression.Uncompressed;
             importer.SaveAndReimport();
-            Debug.Log("[ShoppingTeaIcon] Exported " + IconPath + " from the shelf prefab, yaw=" + yaw);
+            Debug.Log("[ShoppingTeaIcon] Exported " + iconPath + " from the shelf prefab, yaw=" + yaw);
         }
 
-        private static void Render(string path, int yaw)
+        private static void Render(TeaCue tea, string path, int yaw)
         {
-            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath);
-            if (prefab == null) throw new FileNotFoundException("White-tea shelf prefab missing", PrefabPath);
+            string prefabPath = PrefabDirectory + tea.Prefab + ".prefab";
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            if (prefab == null) throw new FileNotFoundException("Tea shelf prefab missing", prefabPath);
             var filters = prefab.GetComponentsInChildren<MeshFilter>(true);
             bool found = false;
             var bounds = new Bounds();
@@ -110,7 +140,7 @@ namespace Codex.Editor
                         if (source == null) throw new InvalidOperationException("Missing shelf-model material.");
                         if (!previewMaterials.TryGetValue(source, out Material cueMaterial))
                         {
-                            cueMaterial = CreateCueMaterial(source);
+                            cueMaterial = CreateCueMaterial(source, tea.Texture);
                             previewMaterials.Add(source, cueMaterial);
                         }
                         preview.DrawMesh(mesh, matrix, cueMaterial, submesh);
@@ -132,6 +162,9 @@ namespace Codex.Editor
                 }
                 finally { RenderTexture.active = previous; }
                 ValidateRenderedImage(result);
+                Texture2D cropped = CropTransparentPadding(result);
+                UnityEngine.Object.DestroyImmediate(result);
+                result = cropped;
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 File.WriteAllBytes(path, result.EncodeToPNG());
             }
@@ -143,7 +176,7 @@ namespace Codex.Editor
             }
         }
 
-        private static Material CreateCueMaterial(Material source)
+        private static Material CreateCueMaterial(Material source, string expectedTexture)
         {
             Shader shader = Shader.Find("Unlit/Texture");
             if (shader == null || !shader.isSupported || ShaderUtil.ShaderHasError(shader))
@@ -178,7 +211,7 @@ namespace Codex.Editor
                         SerializedProperty value = binding.FindPropertyRelative("second");
                         Texture candidate = value.FindPropertyRelative("m_Texture").objectReferenceValue as Texture;
                         string path = AssetDatabase.GetAssetPath(candidate).Replace('\\', '/');
-                        if (candidate == null || !path.EndsWith("/baicha_base color.png", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (candidate == null || !path.EndsWith("/" + expectedTexture, StringComparison.OrdinalIgnoreCase)) continue;
                         textureProperty = binding.FindPropertyRelative("first").stringValue;
                         texture = candidate;
                         textureScale = value.FindPropertyRelative("m_Scale").vector2Value;
@@ -191,8 +224,8 @@ namespace Codex.Editor
 
             string texturePath = AssetDatabase.GetAssetPath(texture);
             if (string.IsNullOrEmpty(texturePath)
-                || !texturePath.Replace('\\', '/').EndsWith("/baicha_base color.png", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Expected the actual Chenpi-white-tea package texture, but material binds: " + texturePath);
+                || !texturePath.Replace('\\', '/').EndsWith("/" + expectedTexture, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Expected the actual shelf tea package texture " + expectedTexture + ", but material binds: " + texturePath);
             var material = new Material(shader) { name = "ShoppingCue_" + source.name, hideFlags = HideFlags.HideAndDontSave };
             material.SetTexture("_MainTex", texture);
             material.SetTextureScale("_MainTex", textureScale);
@@ -200,6 +233,26 @@ namespace Codex.Editor
             Debug.Log("[ShoppingTeaIcon] Cue shading=Unlit/Texture; source shader=" + (source.shader != null ? source.shader.name : "missing")
                 + "; source property=" + textureProperty + "; package texture=" + texturePath);
             return material;
+        }
+
+        private static Texture2D CropTransparentPadding(Texture2D source)
+        {
+            // Tight, upright sprite: preserve the bottle proportions but let the existing
+            // preserveAspect UI use the full card height instead of fitting a padded square.
+            Color32[] pixels = source.GetPixels32();
+            int left = source.width, right = -1, bottom = source.height, top = -1;
+            for (int y = 0; y < source.height; ++y)
+                for (int x = 0; x < source.width; ++x)
+                    if (pixels[y * source.width + x].a > 16)
+                    { left = Math.Min(left, x); right = Math.Max(right, x); bottom = Math.Min(bottom, y); top = Math.Max(top, y); }
+            int margin = Math.Max(4, Mathf.RoundToInt((top - bottom + 1) * .012f));
+            left = Math.Max(0, left - margin); bottom = Math.Max(0, bottom - margin);
+            right = Math.Min(source.width - 1, right + margin); top = Math.Min(source.height - 1, top + margin);
+            var cropped = new Texture2D(right - left + 1, top - bottom + 1, TextureFormat.RGBA32, false);
+            cropped.SetPixels(source.GetPixels(left, bottom, cropped.width, cropped.height));
+            cropped.Apply();
+            ValidateRenderedImage(cropped);
+            return cropped;
         }
 
         private static void ValidateRenderedImage(Texture2D result)

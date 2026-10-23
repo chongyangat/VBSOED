@@ -41,10 +41,11 @@ namespace GameLogic
                 task.id + ":" + task.progress + "/" + task.target + ":" + task.Status));
             // Set on the authoritative SyncList, so Mirror sends the exact same
             // statuses to Quest. Keep all five entries, including completed ones.
-            var fresh = ResearchShoppingRoundRules.CreateFresh(list.m_TaskList);
+            var fresh = ResearchShoppingRoundRules.CreateForLayout(m_LayoutId, list.m_TaskList);
             for (int i = 0; i < fresh.Count; ++i)
                 list.m_TaskList[i] = fresh[i];
             Log.Info("[ResearchRound] Started layout=" + m_LayoutId + ", revision=" + m_ProductLayoutRevision
+                + ", shopping catalog=" + ResearchShoppingRoundRules.CatalogVersion + ", tea=" + fresh.First(task => task.id == 9).name
                 + ", previous task progress=[" + previousProgress + "]; five requirements reset to 0/1."
                 + " Full shopping list; participant chooses order; next round requires PC Load.");
         }

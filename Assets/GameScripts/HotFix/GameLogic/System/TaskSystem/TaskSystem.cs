@@ -27,6 +27,13 @@ namespace GameLogic
         private bool m_RecordedResearchRound;
 #endif
 
+        /// <summary>Resolve basket credit against the current Mirror list, including its selected tea flavor.</summary>
+        public int GetActiveResearchTaskId(int productId)
+        {
+            return TryBindSyncTaskList()
+                ? ResearchShoppingRoundRules.GetTargetTaskId(m_SyncTaskList.m_TaskList, productId) : -1;
+        }
+
         /// <summary>
         /// 尝试绑定 Mirror 生成的同步任务列表。
         /// TaskList 可能晚于 OnTrialReady 到达客户端，绑定成功后

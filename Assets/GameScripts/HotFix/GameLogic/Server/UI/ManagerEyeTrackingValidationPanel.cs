@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using GameMain;
 using TMPro;
 using UnityEngine;
@@ -11,7 +11,7 @@ namespace GameLogic
     public sealed class ManagerEyeTrackingValidationPanel : MonoBehaviour
     {
 #if MANAGER_SERVER
-        private GameObject m_Root;
+        private GameObject m_Root, m_Launcher;
         private GameObject m_Details;
         private RectTransform m_RootRect;
         private TMP_FontAsset m_Font;
@@ -52,6 +52,7 @@ namespace GameLogic
             m_IsRecording = null;
             m_HeadMotionPanel = null;
             if (m_Root != null) m_Root.SetActive(false);
+            if (m_Launcher != null) m_Launcher.SetActive(false);
 #endif
         }
 
@@ -151,10 +152,8 @@ namespace GameLogic
 
         private void Refresh()
         {
-            // The old task's expanded panel owns this corner; F10 can still switch to this panel.
-            bool covered = m_HeadMotionPanel != null && m_HeadMotionPanel.IsExpanded;
-            m_Root.SetActive(!covered);
-            if (covered) return;
+            m_Launcher.SetActive(m_Open);
+            m_Root.SetActive(m_Open && m_Expanded);
             FitToAvailableSpace();
             EyeTrackingValidationManager manager = EyeTrackingValidationManager.Instance;
             bool running = manager != null && manager.IsRunning;
@@ -197,9 +196,10 @@ namespace GameLogic
         private void SetExpanded(bool expanded)
         {
             m_Expanded = expanded;
-            if (expanded) m_HeadMotionPanel?.Collapse();
+            if (expanded) ManagerOperatorPanelLayout.CollapseOthers(this);
             m_Details.SetActive(expanded);
-            m_Root.SetActive(true);
+            m_Root.SetActive(m_Open && expanded);
+            m_Launcher.SetActive(m_Open);
             if (expanded) ManagerOperatorPanelFocus.BringToFront(m_Root);
             m_NextRefresh = 0f;
             FitToAvailableSpace();
@@ -207,8 +207,8 @@ namespace GameLogic
 
         private void FitToAvailableSpace()
         {
-            ManagerOperatorPanelLayout.Fit(m_RootRect,
-                new Vector2(m_Expanded ? 760f : 420f, m_Expanded ? 354f : 48f), 58f);
+            ManagerOperatorPanelLayout.FitLauncher((RectTransform)m_Launcher.transform, 2);
+            ManagerOperatorPanelLayout.FitPopup(m_RootRect, new Vector2(760f, 306f), 2);
         }
 
         private void Build()
@@ -222,14 +222,16 @@ namespace GameLogic
             m_Root.GetComponent<Image>().color = new Color(0.015f, 0.045f, 0.085f, 0.98f);
             Button toggle = MakeButton(m_Root.transform, "Expand", "13点眼动评估 [F10]  +", Vector2.zero,
                 new Vector2(420f, 48f), new Color(0.09f, 0.26f, 0.38f), () => SetExpanded(!m_Expanded));
-            RectTransform toggleRect = (RectTransform)toggle.transform;
-            toggleRect.anchorMin = toggleRect.anchorMax = toggleRect.pivot = new Vector2(1f, 0f);
+            m_Launcher = toggle.gameObject;
+            m_Launcher.name = "EyeTrackingValidationLauncher";
+            m_Launcher.transform.SetParent(transform, false);
+            ManagerOperatorPanelFocus.Bind(m_Launcher);
             m_ToggleLabel = toggle.GetComponentInChildren<TextMeshProUGUI>();
             m_Details = new GameObject("Details", typeof(RectTransform));
             m_Details.layer = gameObject.layer;
             m_Details.transform.SetParent(m_Root.transform, false);
             RectTransform detailsRect = (RectTransform)m_Details.transform;
-            SetRect(detailsRect, new Vector2(0f, 48f), new Vector2(760f, 306f));
+            SetRect(detailsRect, Vector2.zero, new Vector2(760f, 306f));
             MakeText(m_Details.transform, "Title", "13点眼动追踪评估 · 1 m · 3轮 · 205秒",
                 new Vector2(18f, 258f), new Vector2(724f, 34f), 24f);
             m_Status = MakeText(m_Details.transform, "Status", "", new Vector2(18f, 134f), new Vector2(724f, 118f), 20f);

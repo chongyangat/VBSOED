@@ -1,0 +1,297 @@
+﻿#if UNITY_EDITOR
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using Newtonsoft.Json.Linq;
+using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace Codex.Editor
+{
+    /// <summary>Exercises the real low-frequency writer, queue/flush and JSON serialization, without a network session.</summary>
+    public static class CodexShoppingRecordingValidation
+    {
+        private const string FirstLayoutHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        private const string SecondLayoutHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+        [MenuItem("Tools/Codex/Validate Shopping Recording")]
+        public static void Validate()
+        {
+#if MANAGER_SERVER
+            Require(!EditorApplication.isPlaying, "Run the isolated writer fixture outside Play Mode.");
+            Type recorderType = FindType("GameLogic.ProductMovementRecorder");
+            Type listType = FindType("GameLogic.TaskList");
+            Type taskType = FindType("GameLogic.TaskVo");
+            Type rulesType = FindType("GameLogic.ResearchShoppingRoundRules");
+            Type statusType = FindType("GameLogic.ETaskStatus");
+            foreach (Type type in new[] { recorderType, listType, FindType("GameLogic.Product") })
+                Require(Object.FindObjectsOfType(type).Length == 0,
+                    "Refusing to touch an existing experiment: active " + type.Name + " objects found.");
+            Require((bool)FindType("GameLogic.MainLogicSystem").GetProperty("ShoppingRoundInputAllowed").GetValue(null),
+                "The existing experiment is switching layouts; leave it untouched.");
+
+            string output = Path.GetFullPath(Path.Combine("Build", "ShoppingRecordingValidation",
+                DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffZ") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8)));
+            Directory.CreateDirectory(output);
+            File.WriteAllText(Path.Combine(output, "SYNTHETIC-NOT-HUMAN.txt"),
+                "Synthetic recorder regression, not participant data. No products were instantiated. Layout hashes and the first four display labels/icons are synthetic; production catalog scopes and A1/A2 tea selection are used.\n");
+            var report = new StringBuilder();
+            GameObject recorderObject = null, taskObject = null, duplicateObject = null;
+            Component recorder = null;
+            object live = null;
+            Func<bool> originalWritable = null, originalNetworkRecording = null;
+            FieldInfo writableField = FindType("Mirror.SyncObject").GetField("IsWritable");
+            FieldInfo recordingField = FindType("Mirror.SyncObject").GetField("IsRecording");
+            FieldInfo singleton = recorderType.GetField("m_Instance", BindingFlags.Static | BindingFlags.NonPublic);
+            object originalSingleton = singleton.GetValue(null);
+            try
+            {
+                recorderObject = new GameObject("[Validation] Shopping Recorder");
+                recorder = recorderObject.AddComponent(recorderType);
+                singleton.SetValue(null, recorder);
+                taskObject = NewTaskListObject("[Validation] Shopping List", listType);
+                live = listType.GetField("m_TaskList").GetValue(taskObject.GetComponent(listType));
+                // Mirror Weaver installs authority predicates that require an active
+                // network. This fixture owns only this temporary list: make its local
+                // setup writable and disable dirty-delta recording, without starting
+                // a server or changing any global/network authority state.
+                originalWritable = (Func<bool>)writableField.GetValue(live);
+                originalNetworkRecording = (Func<bool>)recordingField.GetValue(live);
+                writableField.SetValue(live, (Func<bool>)(() => true));
+                recordingField.SetValue(live, (Func<bool>)(() => false));
+                Array template = Template(taskType, statusType);
+                Array first = ToArray(taskType, (IEnumerable)CallStatic(rulesType, "CreateForLayout", "A1", template));
+                Array second = ToArray(taskType, (IEnumerable)CallStatic(rulesType, "CreateForLayout", "A2", template));
+                string firstDefinition = Hash(rulesType, "ComputeDefinitionHash", first);
+                string secondDefinition = Hash(rulesType, "ComputeDefinitionHash", second);
+                Require(firstDefinition != secondDefinition, "Layout-bound tea selection must change the definition hash.");
+                SetTasks(live, taskType, first);
+                ApplyLayout(recorder, "A1", 1, FirstLayoutHash, "verified");
+                Require(!(bool)Call(recorder, "RecordShoppingListSnapshot"), "A stopped recorder must not write list snapshots.");
+                string before = Hash(rulesType, "ComputeFullHash", ToArray(taskType, (IEnumerable)live));
+                Start(recorder, Path.Combine(output, "ProductMovement_Shopping.csv"));
+                string firstPath = (string)recorderType.GetProperty("LayoutEventFilePath").GetValue(recorder);
+                Require(Hash(rulesType, "ComputeFullHash", ToArray(taskType, (IEnumerable)live)) == before,
+                    "Starting Recording must not reset live TaskVo progress or definitions.");
+
+                ApplyLayout(recorder, "A2", 2, SecondLayoutHash, "verified");
+                Require(!(bool)Call(recorder, "RecordShoppingListSnapshot"), "A2 metadata must reject the still-active A1 shopping list.");
+                SetTasks(live, taskType, second);
+                ApplyLayout(recorder, "A2", 2, SecondLayoutHash, "failed");
+                Require(!(bool)Call(recorder, "RecordShoppingListSnapshot"), "Failed layout synchronization must not become a list boundary.");
+                ApplyLayout(recorder, "A2", 2, SecondLayoutHash, "verified");
+                duplicateObject = NewTaskListObject("[Validation] Ambiguous Shopping List", listType);
+                Require(!(bool)Call(recorder, "RecordShoppingListSnapshot"), "Multiple active lists must be rejected instead of choosing one.");
+                Object.DestroyImmediate(duplicateObject); duplicateObject = null;
+                Require((bool)Call(recorder, "RecordShoppingListSnapshot"), "The synchronized A2 list must be recorded.");
+                object completed = Complete(live, taskType, statusType, 0, 7);
+                Array partial = ToArray(taskType, (IEnumerable)live);
+                Require(Hash(rulesType, "ComputeDefinitionHash", partial) == secondDefinition,
+                    "Definition hash must not change as a shopping task progresses.");
+                Require((bool)Call(recorder, "RecordShoppingListSnapshot"), "Current partial progress must be snapshot-able.");
+                Require((bool)Call(recorder, "RecordResearchTaskCompleted", completed, 1, 5, false),
+                    "Production task-success writer must accept the completed item.");
+                Call(recorder, "StopRecording");
+                List<JObject> firstRows = ReadAll(firstPath);
+                Require(firstRows.Count == 4, "Rejected list attempts must not append a JSONL record.");
+                CheckSnapshot(firstRows[0], first, "A1", 1, FirstLayoutHash, firstDefinition);
+                CheckSnapshot(firstRows[1], second, "A2", 2, SecondLayoutHash, secondDefinition);
+                CheckSnapshot(firstRows[2], partial, "A2", 2, SecondLayoutHash, secondDefinition);
+                CheckSuccess(firstRows[3], 5, 1, false);
+                Require(firstRows[0]["shoppingTasks"].All(task => (int)task["progress"] == 0),
+                    "Recording must include all five not-yet-completed targets before any success event.");
+                report.AppendLine("PASS initial five-item list; A1/A2 binding; rejected mismatches, failed sync and ambiguous lists; exact task fields/hash and valid task-success JSON.");
+
+                string partialFullHash = Hash(rulesType, "ComputeFullHash", partial);
+                Start(recorder, Path.Combine(output, "ProductMovement_Shopping_Restart.csv"));
+                string secondPath = (string)recorderType.GetProperty("LayoutEventFilePath").GetValue(recorder);
+                Require(Hash(rulesType, "ComputeFullHash", ToArray(taskType, (IEnumerable)live)) == partialFullHash,
+                    "Restart Recording must preserve current A2 progress, status and score.");
+                object last = null;
+                for (int i = 1; i < 5; ++i)
+                {
+                    last = Complete(live, taskType, statusType, i, i + 7);
+                    Require((bool)Call(recorder, "RecordResearchTaskCompleted", last, i + 1, 5, false),
+                        "Each additional completed item must serialize.");
+                }
+                Require((bool)Call(recorder, "RecordResearchTaskCompleted", last, 5, 5, true),
+                    "The production whole-round writer must serialize its boolean and closing object delimiter.");
+                Array complete = ToArray(taskType, (IEnumerable)live);
+                Require((bool)Call(recorder, "RecordShoppingListSnapshot"), "Completed-round state must remain recordable.");
+                Call(recorder, "StopRecording");
+                List<JObject> secondRows = ReadAll(secondPath);
+                Require(secondRows.Count == 7, "Restart output must include one current snapshot, four task successes, one round success and one final snapshot.");
+                CheckSnapshot(secondRows[0], partial, "A2", 2, SecondLayoutHash, secondDefinition);
+                for (int i = 1; i < 5; ++i) CheckSuccess(secondRows[i], i + 5, i + 1, false);
+                CheckSuccess(secondRows[5], 9, 5, true);
+                CheckSnapshot(secondRows[6], complete, "A2", 2, SecondLayoutHash, secondDefinition);
+                Require((string)firstRows[0]["sessionId"] != (string)secondRows[0]["sessionId"],
+                    "Separate Recording sessions require distinct session IDs.");
+                Require(Hash(rulesType, "ComputeDefinitionHash", complete) == secondDefinition,
+                    "Completion and recording restarts must retain the selected list definition hash.");
+                report.AppendLine("PASS Stop flushes every queued record; Restart begins with current A2 state without resetting progress; all success booleans parse; each session has ordered events and its own ID.");
+                // Recording may begin before TaskSystem has received its first synchronized list.
+                SetTasks(live, taskType, Array.CreateInstance(taskType, 0));
+                ApplyLayout(recorder, "A1", 3, FirstLayoutHash, "verified");
+                Start(recorder, Path.Combine(output, "ProductMovement_Shopping_EarlyStart.csv"));
+                string thirdPath = (string)recorderType.GetProperty("LayoutEventFilePath").GetValue(recorder);
+                Require(!(bool)Call(recorder, "RecordShoppingListSnapshot"),
+                    "Early Recording must reject an empty list instead of recording a wrong definition.");
+                Require((long)recorderType.GetField("_layoutEventSequence", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(recorder) == 0L, "No list event may be queued before the task list becomes ready.");
+                SetTasks(live, taskType, first);
+                string readyHash = Hash(rulesType, "ComputeFullHash", ToArray(taskType, (IEnumerable)live));
+                Require((bool)Call(recorder, "RecordShoppingListSnapshot"),
+                    "Task readiness after early Recording must write the first complete list.");
+                Require(Hash(rulesType, "ComputeFullHash", ToArray(taskType, (IEnumerable)live)) == readyHash,
+                    "Recording the ready list must not mutate task progress or definitions.");
+                Call(recorder, "StopRecording");
+                List<JObject> thirdRows = ReadAll(thirdPath);
+                Require(thirdRows.Count == 1, "Early Recording must contain exactly one complete list after readiness, with no empty/stale predecessor.");
+                CheckSnapshot(thirdRows[0], first, "A1", 3, FirstLayoutHash, firstDefinition);
+                Require((string)thirdRows[0]["sessionId"] != (string)firstRows[0]["sessionId"]
+                    && (string)thirdRows[0]["sessionId"] != (string)secondRows[0]["sessionId"],
+                    "The early-start recording must have its own session ID.");
+                report.AppendLine("PASS early Recording queues no empty/stale shopping list; task readiness writes exactly one full A1 definition/state and Stop flushes it. JSONL event counts: 4 / 7 / 1.");
+                File.WriteAllText(Path.Combine(output, "validation.txt"), report.ToString());
+                Debug.Log("[ShoppingRecordingValidation] " + report + "Output: " + output);
+            }
+            catch (Exception error)
+            {
+                File.WriteAllText(Path.Combine(output, "validation.txt"), report + "FAIL: " + error);
+                throw;
+            }
+            finally
+            {
+                if (recorder != null && (bool)recorderType.GetProperty("IsRecording").GetValue(recorder)) Call(recorder, "StopRecording");
+                if (live != null)
+                {
+                    writableField.SetValue(live, originalWritable);
+                    recordingField.SetValue(live, originalNetworkRecording);
+                }
+                if (duplicateObject != null) Object.DestroyImmediate(duplicateObject);
+                if (taskObject != null) Object.DestroyImmediate(taskObject);
+                if (recorderObject != null) Object.DestroyImmediate(recorderObject);
+                singleton.SetValue(null, originalSingleton);
+            }
+#else
+            throw new InvalidOperationException("Shopping recording validation requires the PC MANAGER_SERVER target.");
+#endif
+        }
+
+        private static GameObject NewTaskListObject(string name, Type listType)
+        {
+            var instance = new GameObject(name);
+            instance.AddComponent(FindType("Mirror.NetworkIdentity"));
+            instance.AddComponent(listType);
+            return instance;
+        }
+        private static Array Template(Type taskType, Type statusType)
+        {
+            string[] scopes = { "25,26", "97,98,99,100", "131,132", "145,146", "63,64,65,66" };
+            Array tasks = Array.CreateInstance(taskType, 5);
+            for (int i = 0; i < 5; ++i)
+            {
+                object task = Activator.CreateInstance(taskType);
+                Set(task, "id", i + 5); Set(task, "GroupId", 10002); Set(task, "target", 1);
+                Set(task, "TargetScope", scopes[i]); Set(task, "Status", Enum.ToObject(statusType, 1));
+                Set(task, "name", "验证商品\"" + i + "\"\n仅用于回归");
+                Set(task, "imageUrl", "Assets/Validation/图标_" + i + ".png");
+                tasks.SetValue(task, i);
+            }
+            return tasks;
+        }
+        private static object Complete(object live, Type taskType, Type statusType, int index, int score)
+        {
+            PropertyInfo item = live.GetType().GetProperty("Item");
+            object task = item.GetValue(live, new object[] { index });
+            Set(task, "progress", 1); Set(task, "Score", score); Set(task, "Status", Enum.ToObject(statusType, 2));
+            item.SetValue(live, task, new object[] { index });
+            return task;
+        }
+        private static void SetTasks(object live, Type taskType, Array tasks)
+        {
+            live.GetType().GetMethod("Clear").Invoke(live, null);
+            MethodInfo add = live.GetType().GetMethod("Add", new[] { taskType });
+            foreach (object task in tasks) add.Invoke(live, new[] { task });
+        }
+        private static Array ToArray(Type taskType, IEnumerable source)
+        {
+            object[] items = source.Cast<object>().ToArray();
+            Array result = Array.CreateInstance(taskType, items.Length);
+            for (int i = 0; i < items.Length; ++i) result.SetValue(items[i], i);
+            return result;
+        }
+        private static void ApplyLayout(Component recorder, string id, int revision, string hash, string status)
+        {
+            Type placement = recorder.GetType().GetNestedType("LayoutPlacement");
+            Call(recorder, "RecordLayoutApplied", "LayoutReset", 1, "SYNTHETIC-ShoppingRecorder", revision, 0,
+                Array.CreateInstance(placement, 0), "research", id, 3, hash, status);
+        }
+        private static void Start(Component recorder, string path) =>
+            Require((bool)Call(recorder, "StartRecording", path), "Production recorder failed to open " + path);
+        private static List<JObject> ReadAll(string path)
+        {
+            Require(File.Exists(path), "Production JSONL output was not created.");
+            var rows = new List<JObject>();
+            foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                // Strictly parse every line; malformed booleans/missing '}' cannot hide behind substring assertions.
+                JObject row = JObject.Parse(line);
+                Require((long)row["eventSequence"] == rows.Count + 1, "Event sequence must be continuous after flush.");
+                Require(!string.IsNullOrEmpty((string)row["sessionId"]) && (long)row["timePcMs"] > 0,
+                    "Every event needs its session and PC timestamp.");
+                if (rows.Count > 0) Require((string)row["sessionId"] == (string)rows[0]["sessionId"], "One file cannot mix sessions.");
+                rows.Add(row);
+            }
+            return rows;
+        }
+        private static void CheckSnapshot(JObject row, Array tasks, string layout, int revision, string layoutHash, string definitionHash)
+        {
+            Require((string)row["eventType"] == "ShoppingListSnapshot", "Expected a complete list boundary.");
+            Require((string)row["layoutId"] == layout && (int)row["layoutRevision"] == revision
+                && (string)row["layoutHash"] == layoutHash && (string)row["syncStatus"] == "verified", "Snapshot layout metadata mismatch.");
+            Require((int)row["shoppingCatalogVersion"] == 1 && (int)row["shoppingHashVersion"] == 2
+                && (string)row["shoppingListId"] == layout && (string)row["shoppingListHash"] == definitionHash, "Selected definition/hash identity mismatch.");
+            var recorded = (JArray)row["shoppingTasks"];
+            Require(recorded != null && recorded.Count == 5, "Snapshot must contain every target, including unfinished ones.");
+            for (int i = 0; i < 5; ++i)
+            {
+                object task = tasks.GetValue(i);
+                foreach (string field in new[] { "id", "GroupId", "name", "TargetScope", "imageUrl", "target", "progress", "Status", "Score" })
+                {
+                    string jsonField = field == "id" ? "taskId" : field == "GroupId" ? "groupId"
+                        : field == "TargetScope" ? "targetScope" : field == "Status" ? "status" : field == "Score" ? "score" : field;
+                    object expected = task.GetType().GetField(field).GetValue(task);
+                    if (expected is Enum) expected = Convert.ToInt32(expected);
+                    Require(JToken.DeepEquals(recorded[i][jsonField], JToken.FromObject(expected)), "Task snapshot differs at " + i + "." + jsonField);
+                }
+            }
+        }
+        private static void CheckSuccess(JObject row, int taskId, int completedCount, bool wholeRound)
+        {
+            Require((string)row["eventType"] == (wholeRound ? "ShoppingRoundCompleted" : "ShoppingTaskCompleted"), "Wrong success event kind.");
+            Require(row["success"].Type == JTokenType.Boolean && (bool)row["success"], "Success must be a valid JSON boolean.");
+            Require(row["roundCompleted"].Type == JTokenType.Boolean && (bool)row["roundCompleted"] == wholeRound, "Round completion boolean mismatch.");
+            Require((int)row["taskId"] == taskId && (int)row["completedTaskCount"] == completedCount
+                && (int)row["totalTaskCount"] == 5 && (int)row["progress"] == 1 && (int)row["target"] == 1
+                && (string)row["layoutId"] == "A2" && (int)row["layoutRevision"] == 2, "Task-success metadata/state mismatch.");
+        }
+        private static void Set(object owner, string field, object value) => owner.GetType().GetField(field).SetValue(owner, value);
+        private static object Call(object owner, string method, params object[] args) => owner.GetType().GetMethod(method).Invoke(owner, args);
+        private static object CallStatic(Type type, string method, params object[] args) => type.GetMethod(method).Invoke(null, args);
+        private static string Hash(Type rules, string method, Array tasks) => (string)CallStatic(rules, method, tasks);
+        private static Type FindType(string name) => AppDomain.CurrentDomain.GetAssemblies()
+            .Select(assembly => assembly.GetType(name, false)).FirstOrDefault(type => type != null)
+            ?? throw new InvalidOperationException("Production type not loaded: " + name);
+        private static void Require(bool condition, string message)
+        { if (!condition) throw new InvalidOperationException(message); }
+    }
+}
+#endif

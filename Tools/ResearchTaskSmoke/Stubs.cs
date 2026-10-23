@@ -23,6 +23,8 @@ namespace UnityEngine
     public static class Debug { public static void LogWarning(string message) { } }
     public static class Mathf
     {
+        public const float Epsilon = float.Epsilon;
+        public static int Abs(int value) => Math.Abs(value);
         public static int Clamp(int value, int min, int max) => Math.Clamp(value, min, max);
     }
 }
@@ -63,6 +65,11 @@ namespace GameLogic
     {
         public static bool ResearchProductLayoutActive;
         public static bool ShoppingRoundInputAllowed;
+    }
+    public sealed class TaskSystem
+    {
+        public static readonly TaskSystem Instance = new TaskSystem();
+        public int GetActiveResearchTaskId(int id) => ResearchShoppingRoundRules.GetTargetTaskId(GameEvent.EventMgr.Recorder.Tasks.m_TaskList, id);
     }
     public interface ITaskLogicEvent { void UpdateTaskProgressByProduct(int id, int delta); }
     public sealed class TaskEventRecorder : ITaskLogicEvent

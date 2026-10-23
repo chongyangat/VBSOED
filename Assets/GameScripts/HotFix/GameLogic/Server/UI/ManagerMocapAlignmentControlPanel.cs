@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using GameFramework.Event;
 using GameMain;
 using Mirror;
@@ -494,7 +494,7 @@ namespace GameLogic
             m_PanelRect.anchorMin = Vector2.zero;
             m_PanelRect.anchorMax = Vector2.zero;
             m_PanelRect.pivot = Vector2.zero;
-            m_PanelRect.anchoredPosition = new Vector2(34f, 28f);
+            m_PanelRect.anchoredPosition = new Vector2(34f, 82f);
             m_PanelRect.sizeDelta = CollapsedPanelSize;
 
             var panelImage = m_PanelRoot.GetComponent<Image>();

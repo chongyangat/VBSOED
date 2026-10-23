@@ -203,6 +203,10 @@ namespace GameLogic
                         });
                         // 让任务系统创建任务
                         GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().AddList(tasksList);
+                        // Recording can start before scene initialization. The pose
+                        // baseline precedes InitTasks, so capture the complete list
+                        // only after the synchronous task event has populated it.
+                        ProductMovementRecorder.Instance.RecordShoppingListSnapshot();
                     }
                     break;
 

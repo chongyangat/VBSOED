@@ -291,6 +291,9 @@ namespace GameLogic
                     WriteLayoutEvent(initialSnapshot, initialTime);
                     _hasRecordedInitialLayout = true;
                 }
+                // A recording may start in the middle of a round. Store the actual
+                // complete list, including unfinished tasks and current progress.
+                RecordShoppingListSnapshot();
                 _lastSampleTime = Time.time;
 
                 Log.Info($"[ProductMovementRecorder] 开始录制: {filePath}");
@@ -407,6 +410,7 @@ namespace GameLogic
                 {
                     WriteLayoutEvent(BuildSnapshotForCurrentSession(eventType, initialPlacements), initialTime);
                     _hasRecordedInitialLayout = true;
+                    RecordShoppingListSnapshot();
                 }
                 return;
             }
@@ -488,12 +492,78 @@ namespace GameLogic
                 AppendJsonNumber(json, "completedTaskCount", completedTaskCount);
                 AppendJsonNumber(json, "totalTaskCount", totalTaskCount);
                 AppendJsonBool(json, "roundCompleted", roundCompleted);
+                json.Append('}');
                 EnqueueLayoutEventLine(json.ToString());
             }
 
             Log.Info("[ResearchRound] recorded " + eventType + " task=" + task.id +
                 " progress=" + task.progress + "/" + task.target +
                 " completed=" + completedTaskCount + "/" + totalTaskCount);
+            return true;
+        }
+
+        /// <summary>
+        /// Low-frequency list boundary after layout AND task synchronization succeeds.
+        /// Separate from a pose boundary: a pending/new layout must never inherit the
+        /// previous round's list. Start/Restart Recording also calls this method.
+        /// </summary>
+        public bool RecordShoppingListSnapshot()
+        {
+            LayoutEventSnapshot metadata = _latestLayoutSnapshot;
+            if (!_isRecording || _layoutEventWriter == null || metadata == null
+                || !MainLogicSystem.ShoppingRoundInputAllowed || metadata.SyncStatus == "failed" || metadata.SyncStatus == "pending")
+                return false;
+            TaskList[] lists = UnityEngine.Object.FindObjectsOfType<TaskList>();
+            if (lists.Length != 1) return false;
+            List<TaskVo> tasks = lists[0].m_TaskList.ToList();
+            if (!ResearchShoppingRoundRules.IsValidForLayout(metadata.LayoutId, tasks))
+                return false;
+            DateTimeOffset eventTime = DateTimeOffset.Now;
+            lock (_layoutEventLock)
+            {
+                if (_layoutEventWriter == null) return false;
+                var json = new StringBuilder(2048);
+                json.Append('{');
+                AppendJsonNumber(json, "schemaVersion", 1);
+                AppendJsonNumber(json, "eventSequence", ++_layoutEventSequence);
+                AppendJsonString(json, "sessionId", _layoutEventSessionId);
+                AppendJsonString(json, "eventType", "ShoppingListSnapshot");
+                AppendJsonNumber(json, "sceneId", metadata.SceneId);
+                AppendJsonString(json, "scenePath", metadata.ScenePath);
+                AppendJsonNumber(json, "layoutRevision", metadata.LayoutRevision);
+                AppendJsonString(json, "layoutId", metadata.LayoutId);
+                AppendJsonNumber(json, "layoutVersion", metadata.LayoutVersion);
+                AppendJsonString(json, "layoutHash", metadata.LayoutHash);
+                AppendJsonString(json, "syncStatus", metadata.SyncStatus);
+                AppendJsonNumber(json, "timePcMs", eventTime.ToUnixTimeMilliseconds());
+                AppendJsonString(json, "timestamp", eventTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture));
+                AppendJsonNumber(json, "shoppingCatalogVersion", ResearchShoppingRoundRules.CatalogVersion);
+                AppendJsonString(json, "shoppingListId", metadata.LayoutId);
+                AppendJsonNumber(json, "shoppingHashVersion", ResearchShoppingRoundRules.FullHashVersion);
+                AppendJsonString(json, "shoppingListHash", ResearchShoppingRoundRules.ComputeDefinitionHash(tasks));
+                json.Append(",\"shoppingTasks\":[");
+                tasks.Sort((left, right) => left.id.CompareTo(right.id));
+                for (int i = 0; i < tasks.Count; ++i)
+                {
+                    if (i > 0) json.Append(',');
+                    TaskVo task = tasks[i];
+                    json.Append('{');
+                    AppendJsonNumber(json, "taskId", task.id);
+                    AppendJsonNumber(json, "groupId", task.GroupId);
+                    AppendJsonString(json, "name", task.name);
+                    AppendJsonString(json, "targetScope", task.TargetScope);
+                    AppendJsonString(json, "imageUrl", task.imageUrl);
+                    AppendJsonNumber(json, "target", task.target);
+                    AppendJsonNumber(json, "progress", task.progress);
+                    AppendJsonNumber(json, "status", (byte)task.Status);
+                    AppendJsonNumber(json, "score", task.Score);
+                    json.Append('}');
+                }
+                json.Append("]}");
+                EnqueueLayoutEventLine(json.ToString());
+            }
+            Log.Info("[ResearchRound] recorded full shopping list layout=" + metadata.LayoutId
+                + ", revision=" + metadata.LayoutRevision + ", catalog=" + ResearchShoppingRoundRules.CatalogVersion);
             return true;
         }
 
@@ -828,7 +898,7 @@ namespace GameLogic
         private static void AppendJsonBool(StringBuilder builder, string name, bool value)
         {
             if (builder.Length > 0 && builder[builder.Length - 1] != '{') builder.Append(',');
-            builder.Append('"').Append(name).Append(":").Append(value ? "true" : "false");
+            builder.Append('"').Append(name).Append("\":").Append(value ? "true" : "false");
         }
 
         private static string EscapeJson(string value)

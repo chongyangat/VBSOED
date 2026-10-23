@@ -81,7 +81,7 @@ namespace VBSOED
 #if !MANAGER_SERVER
             // For one-per-SKU research tasks, extra identical copies must not
             // turn a still-satisfied task incomplete when one copy is removed.
-            int taskId = ResearchShoppingRoundRules.GetTargetTaskId(product.Id);
+            int taskId = TaskSystem.Instance.GetActiveResearchTaskId(product.Id);
             if (!MainLogicSystem.ResearchProductLayoutActive || (taskId >= 0 && !ContainsResearchTask(taskId)))
                 GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().UpdateTaskProgressByProduct(product.Id, 1);
 #endif            
@@ -118,7 +118,7 @@ namespace VBSOED
             // 移除
             m_ScannedProdsInBasket.Remove(product.Id);
 #if !MANAGER_SERVER
-            int taskId = ResearchShoppingRoundRules.GetTargetTaskId(product.Id);
+            int taskId = TaskSystem.Instance.GetActiveResearchTaskId(product.Id);
             if (!MainLogicSystem.ResearchProductLayoutActive || (taskId >= 0 && !ContainsResearchTask(taskId)))
                 GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().UpdateTaskProgressByProduct(product.Id, -1);
 #endif
@@ -128,7 +128,7 @@ namespace VBSOED
         private bool ContainsResearchTask(int taskId)
         {
             foreach (int productId in m_ScannedProdsInBasket.Keys)
-                if (ResearchShoppingRoundRules.GetTargetTaskId(productId) == taskId) return true;
+                if (TaskSystem.Instance.GetActiveResearchTaskId(productId) == taskId) return true;
             return false;
         }
 #endif

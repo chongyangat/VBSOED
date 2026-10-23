@@ -1,4 +1,4 @@
-#if MANAGER_SERVER
+﻿#if MANAGER_SERVER
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -43,7 +43,7 @@ namespace Project.Test
             int directories = 0;
             ManagerEyeTrackingValidationPanel panel = Create(() => { directories++; return "not-used"; });
             Assert.IsFalse(Field<GameObject>(panel, "m_Details").activeSelf);
-            Field<GameObject>(panel, "m_Root").transform.Find("Expand").GetComponent<Button>().onClick.Invoke();
+            Field<GameObject>(panel, "m_Launcher").GetComponent<Button>().onClick.Invoke();
             Assert.IsTrue(Field<GameObject>(panel, "m_Details").activeSelf);
             Assert.AreEqual(0, directories);
             Assert.IsNull(EyeTrackingValidationManager.Instance);
@@ -109,11 +109,15 @@ namespace Project.Test
             Assert.IsFalse(old.IsExpanded);
             Assert.IsTrue(Field<GameObject>(panel, "m_Root").activeSelf);
             RectTransform rect = Field<RectTransform>(panel, "m_RootRect");
-            Assert.GreaterOrEqual(rect.anchoredPosition.y, 28f + 48f + 8f,
-                "The old collapsed task entrance must remain below the new panel without overlap.");
+            Assert.GreaterOrEqual(rect.anchoredPosition.y,
+                ManagerOperatorPanelLayout.PopupBottom((RectTransform)form.transform),
+                "Expanded controls must open above the permanent bottom toolbar.");
+            Assert.IsTrue(Field<GameObject>(old, "m_Launcher").activeSelf);
+            Assert.IsTrue(Field<GameObject>(panel, "m_Launcher").activeSelf);
             Assert.LessOrEqual(rect.anchoredPosition.y + rect.rect.height * rect.localScale.y, 1080f * 0.68f,
                 "The Record controls in the upper third stay clear.");
-            Assert.LessOrEqual(rect.anchoredPosition.x, -ManagerOperatorPanelLayout.ShoppingListColumn,
+            Assert.LessOrEqual(rect.anchoredPosition.x + rect.rect.width * rect.localScale.x,
+                1920f - ManagerOperatorPanelLayout.ShoppingListColumn + .1f,
                 "Expanded controls must leave the complete Shopping List column unobstructed.");
         }
 
@@ -134,13 +138,13 @@ namespace Project.Test
             Assert.Greater(launcher.transform.GetSiblingIndex(), validationRoot.transform.GetSiblingIndex(),
                 "Reproduce the production creation order that used to cover the 13-point controls.");
 
-            validationRoot.transform.Find("Expand").GetComponent<Button>().onClick.Invoke();
+            Field<GameObject>(validation, "m_Launcher").GetComponent<Button>().onClick.Invoke();
             Assert.AreEqual(form.transform.childCount - 1, validationRoot.transform.GetSiblingIndex());
             Invoke(vision, "Refresh");
             Assert.AreEqual(form.transform.childCount - 1, validationRoot.transform.GetSiblingIndex(),
                 "A background status refresh must not take focus away from the operator.");
 
-            headRoot.transform.Find("Expand").GetComponent<Button>().onClick.Invoke();
+            Field<GameObject>(head, "m_Launcher").GetComponent<Button>().onClick.Invoke();
             Assert.AreEqual(form.transform.childCount - 1, headRoot.transform.GetSiblingIndex());
             Invoke(validation, "Refresh");
             Assert.IsFalse(validationRoot.activeSelf, "Retain the existing shared-space rule.");
@@ -149,6 +153,39 @@ namespace Project.Test
             Assert.IsFalse(head.IsExpanded);
             Assert.AreEqual(form.transform.childCount - 1, validationRoot.transform.GetSiblingIndex(),
                 "Programmatic expansion (also used by F10) must raise the warning and task controls.");
+        }
+
+        [TestCase(1920, 1080)]
+        [TestCase(1600, 900)]
+        [TestCase(1280, 720)]
+        public void FourOperatorEntrancesStayInOneBottomRow(int width, int height)
+        {
+            GameObject form = Make("ManagerMainForm", true);
+            ((RectTransform)form.transform).sizeDelta = new Vector2(width, height);
+            var head = form.AddComponent<ManagerEyeMotionCalibrationPanel>();
+            head.Open(null, () => null, () => false);
+            var assessment = form.AddComponent<ManagerEyeTrackingValidationPanel>();
+            assessment.Open(null, () => null, () => false, head);
+            var vision = form.AddComponent<ManagerVisionSimulationPanel>();
+            vision.Open(null, () => null);
+            var system = form.AddComponent<ManagerQuestSystemEyeCalibrationPanel>();
+            system.Open(null, () => "Validation only", head, assessment, vision);
+            Component[] panels = { system, vision, assessment, head };
+            float previousRight = 0f;
+            foreach (Component panel in panels)
+            {
+                RectTransform entrance = (RectTransform)Field<GameObject>(panel, "m_Launcher").transform;
+                Assert.That(entrance.anchoredPosition.x, Is.GreaterThanOrEqualTo(previousRight));
+                Assert.That(entrance.anchoredPosition.y, Is.EqualTo(ManagerOperatorPanelLayout.ToolbarBottom));
+                Assert.That(entrance.rect.height * entrance.localScale.y, Is.LessThanOrEqualTo(48f));
+                previousRight = entrance.anchoredPosition.x + entrance.rect.width * entrance.localScale.x;
+                Assert.That(previousRight, Is.LessThanOrEqualTo(width));
+            }
+            Invoke(vision, "Expand", true);
+            foreach (Component panel in panels) Assert.IsTrue(Field<GameObject>(panel, "m_Launcher").activeSelf);
+            Invoke(head, "SetExpanded", true);
+            Assert.IsFalse(vision.IsExpanded, "Switching the presented tool only collapses the previous window.");
+            foreach (Component panel in panels) Assert.IsTrue(Field<GameObject>(panel, "m_Launcher").activeSelf);
         }
 
         [Test]

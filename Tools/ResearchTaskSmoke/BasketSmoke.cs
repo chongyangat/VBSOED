@@ -81,6 +81,27 @@ internal static class BasketSmoke
             check(f.Basket.GetScannedProductCount() == 0 && f.Events.Calls.Count == calls && !first.gameObject.Destroyed, reason + " gate still permits transaction-owned reference cleanup");
         }
 
+        foreach (string layout in new[] { "A1", "A2", "B1", "B2", "C1", "C2" })
+        {
+            var layoutTasks = ResearchShoppingRoundRules.CreateForLayout(layout, definitions);
+            int[] teaIds = layoutTasks.Single(task => task.id == 9).TargetScope.Split(',').Select(int.Parse).ToArray();
+            f = new Fixture(layoutTasks);
+            foreach (int id in Enumerable.Range(63, 12).Except(teaIds))
+            {
+                var distractor = f.Product(id);
+                check(f.Basket.AddGood(distractor), "Distractor tea may physically enter the basket");
+                f.Remove(distractor);
+            }
+            check(f.Events.Calls.Count == 0 && f.Progress(9) == 0, "Other tea flavors do not advance or debit " + layout);
+            var tea1 = f.Product(teaIds[0]); var tea2 = f.Product(teaIds[1]);
+            check(f.Basket.AddGood(tea1) && f.Basket.AddGood(tea2), "Two valid tea copies may physically enter " + layout);
+            check(f.Progress(9) == 1 && f.Events.Calls.Count == 1, "Valid duplicates count once for " + layout);
+            f.Remove(tea1);
+            check(f.Progress(9) == 1 && f.Events.Calls.Count == 1, "Removing one valid copy preserves credit in " + layout);
+            f.Remove(tea2);
+            check(f.Progress(9) == 0 && f.Events.Calls.Count == 2, "Last valid tea exit removes exactly one credit in " + layout);
+        }
+
         f = new Fixture(definitions, false);
         first = f.Product(97); second = f.Product(98); other = f.Product(101);
         check(f.Basket.AddGood(first) && f.Basket.AddGood(second) && f.Basket.AddGood(other), "Legacy mode accepts scanned products");

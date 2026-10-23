@@ -169,6 +169,7 @@ namespace GameLogic.Supermarket
         /// 图片
         /// </summary>
         private Sprite m_Image;
+        private int m_ImageLoadGeneration;
 
         /// <summary>
         /// 图片URL变化时
@@ -183,32 +184,27 @@ namespace GameLogic.Supermarket
             }
         }
 
-        /// <summary>
-        /// 加载任务图片
+        /// <summary>Load the latest round's icon; a previous async completion may never overwrite it.</summary>
         public async Task SetImage(string url)
-        /// </summary>
         {
-            if (m_ImageURL == url)
+            if (m_ImageURL == url) return;
+            int generation = ++m_ImageLoadGeneration;
+            m_ImageURL = url;
+            Sprite previous = m_Image;
+            m_Image = null;
+            if (m_ProductImgShower != null) m_ProductImgShower.sprite = null;
+            if (previous != null) GameModule.Resource.UnloadAsset(previous);
+            if (string.IsNullOrEmpty(url)) return;
+
+            Sprite loaded = await GameModule.Resource.LoadAssetAsync<Sprite>(url);
+            if (this == null || generation != m_ImageLoadGeneration || m_ImageURL != url || m_ProductImgShower == null)
             {
-                Debug.Log("相同URL的图片已加载，无需重复加载");
+                if (loaded != null) GameModule.Resource.UnloadAsset(loaded);
                 return;
             }
-            // 记录URL
-            m_ImageURL = url;
-            // 清理上一次的图片
-            var lastImg = m_ProductImgShower.sprite;
-            if (lastImg != null)
-            {
-                GameModule.Resource.UnloadAsset(lastImg);
-                lastImg = null;
-            }
-            // 加载图片
-            m_Image = await GameModule.Resource.LoadAssetAsync<Sprite>(url);
-            // 有可能任务单个更新频繁，旧的对象已经清理，await后，对象已经不存在。
-            if (m_ProductImgShower != null)
-            {
-                m_ProductImgShower.sprite = m_Image;
-            }
+            m_Image = loaded;
+            m_ProductImgShower.sprite = loaded;
+            m_ProductImgShower.preserveAspect = true;
         }
 
         #endregion
@@ -217,7 +213,9 @@ namespace GameLogic.Supermarket
 
         private void OnDestroy()
         {
-            GameModule.Resource.UnloadAsset(m_Image);
+            ++m_ImageLoadGeneration;
+            if (m_Image != null) GameModule.Resource.UnloadAsset(m_Image);
+            m_Image = null;
         }
 
         #endregion

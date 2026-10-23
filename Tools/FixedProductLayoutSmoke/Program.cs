@@ -218,7 +218,14 @@ internal static class Program
         Dictionary<int, cfg.ObjBase> configs, Geometry[] items, string directory, string[] args)
     {
         var targets = new[] { new[] { 25, 26 }, new[] { 97, 98, 99, 100 }, new[] { 131, 132 },
-            new[] { 145, 146 }, new[] { 63, 64, 65, 66 } };
+            new[] { 145, 146 }, new[] { 63, 64, 65, 66 }, new[] { 67, 68, 69, 70 }, new[] { 71, 72, 73, 74 } };
+        // Independent expectation for shopping catalog v1; task smoke separately
+        // checks the production mapping and active-list scoring rules.
+        int[][] TargetsForLayout(string id)
+        {
+            int tea = id == "A1" || id == "C2" ? 4 : id == "A2" || id == "B1" ? 5 : 6;
+            return targets.Take(4).Concat(new[] { targets[tea] }).ToArray();
+        }
         var byId = items.ToDictionary(item => item.id);
         foreach (string material in new[] { "A", "B", "C" })
         {
@@ -273,7 +280,7 @@ internal static class Program
         report.AppendLine("| Layout | SKU (instance IDs) | Rack | Shelf | Copies | Mean X | Mean Y | Mean Z | X span | Z span |");
         report.AppendLine("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
         foreach (var pair in snapshots)
-        foreach (int[] group in targets)
+        foreach (int[] group in TargetsForLayout(pair.Key))
         {
             var values = group.Select(id => pair.Value.Placements[id]).ToArray();
             string sku = Path.GetFileNameWithoutExtension(byId[group[0]].prefab);
@@ -292,7 +299,7 @@ internal static class Program
         report.AppendLine("| --- | --- | --- | --- | --- | --- |");
         foreach (string material in new[] { "A", "B", "C" })
         {
-            var occurrences = new[] { 1, 2 }.SelectMany(round => targets.Select(group => new
+            var occurrences = new[] { 1, 2 }.SelectMany(round => TargetsForLayout(material + round).Select(group => new
             {
                 Rack = snapshots[material + round].Placements[group[0]].TargetCell / 5,
                 X = group.Average(id => (double)snapshots[material + round].Placements[id].Position.x),
@@ -304,7 +311,7 @@ internal static class Program
                 occurrences.Average(x => x.X), occurrences.Average(x => Math.Abs(x.X)), occurrences.Average(x => x.Y), occurrences.Average(x => x.Z)));
         }
         report.AppendLine();
-        report.AppendLine("Matched by construction: target identities/counts, reviewed baseline per-item Y/rotation, SKU display shape, same-height cell movement, identical internal-swap budget and safety tests. Every target changes rack between rounds 1 and 2. Four racks cannot provide six unique racks per target, so some cross-material positions can recur.");
+        report.AppendLine("Shopping catalog v1: first four targets stay fixed; fifth target is Chenpi white tea in A1/C2, Qinggan Pu'er in A2/B1, black oolong in B2/C1. Each round requires five items, one each. A pair of rounds no longer repeats all five SKU identities. All three tea groups retain their four copies and original shelf height. Layout positions, safety tests and six pose hashes are unchanged. For repeated SKUs, all copies change rack between paired rounds; cross-material positions can recur.");
         report.AppendLine();
         report.AppendLine("Not established by this report: equal perceptual difficulty, path length from the actual participant start, eccentricity from calibrated eyes, visual occlusion/salience, or dynamic headset interaction safety. X/rack differences remain and must be counterbalanced across visual conditions; this report must not be presented as an equivalence test. Record actual start/body position and pretest all six layouts before formal collection. No floor placement, collider disable, physics freezing, scaling, or camera/projection changes are part of the catalog.");
         Directory.CreateDirectory(Path.Combine(directory, "output"));

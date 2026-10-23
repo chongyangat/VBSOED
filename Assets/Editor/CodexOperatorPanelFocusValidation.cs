@@ -16,6 +16,13 @@ namespace Codex.Editor
     /// <summary>Native uGUI draw/raycast check; no scene assets, Quest commands or recording changes.</summary>
     public static class CodexOperatorPanelFocusValidation
     {
+        public static void ValidateLayoutShoppingUpdate()
+        {
+            CodexShoppingTeaIconTools.ExportResearchTeaIcons();
+            CodexShoppingRecordingValidation.Validate();
+            Validate();
+        }
+
         public static void ValidateWithConfirmedTeaIcon()
         {
             CodexShoppingTeaIconTools.ExportConfirmedIcon();
@@ -98,11 +105,15 @@ namespace Codex.Editor
                 GameObject headRoot = Field<GameObject>(head, "m_Root");
                 GameObject launcher = Field<GameObject>(vision, "m_Launcher");
                 GameObject window = Field<GameObject>(vision, "m_Window");
+                GameObject validationLauncher = Field<GameObject>(validation, "m_Launcher");
+                GameObject headLauncher = Field<GameObject>(head, "m_Launcher");
+                GameObject systemLauncher = Field<GameObject>(system, "m_Launcher");
                 Button validationStart = Field<Button>(validation, "m_Start");
                 Button headStart = Field<Button>(head, "m_Start");
 
                 GameObject systemRoot = Field<GameObject>(system, "m_Root");
-                GameObject[] panels = { headRoot, validationRoot, launcher, window, systemRoot };
+                GameObject[] panels = { headRoot, validationRoot, window, systemRoot };
+                GameObject[] launchers = { systemLauncher, launcher, validationLauncher, headLauncher };
                 foreach (Vector2Int size in new[] { new Vector2Int(1920, 1080), new Vector2Int(1600, 900), new Vector2Int(1280, 720) })
                 {
                     ((RectTransform)form.transform).sizeDelta = size;
@@ -117,14 +128,15 @@ namespace Codex.Editor
                     Invoke(head, "Refresh"); Invoke(validation, "Refresh"); Invoke(system, "Refresh");
                     Canvas.ForceUpdateCanvases();
                     RequireClearShoppingColumn(form.transform, shopping, panels, size);
-                    RequireHit(headRoot.transform.Find("Expand").gameObject, raycaster, camera, events);
-                    RequireHit(validationRoot.transform.Find("Expand").gameObject, raycaster, camera, events);
+                    RequireHit(headLauncher, raycaster, camera, events);
+                    RequireHit(validationLauncher, raycaster, camera, events);
                     RequireHit(launcher.transform.Find("Configure").gameObject, raycaster, camera, events);
                     RequireHit(launcher.transform.Find("Stop").gameObject, raycaster, camera, events);
-                    RequireHit(systemRoot.transform.Find("ToggleSystemEyeCalibrationDetails").gameObject, raycaster, camera, events);
+                    RequireHit(systemLauncher.transform.Find("ToggleSystemEyeCalibrationDetails").gameObject, raycaster, camera, events);
+                    RequireToolbarRow(form.transform, launchers, size);
                     SavePreview(camera, target, "operator-collapsed-" + size.x + "x" + size.y + ".png");
 
-                    Click(validationRoot.transform.Find("Expand").gameObject, raycaster, camera, events);
+                    Click(validationLauncher, raycaster, camera, events);
                     Invoke(system, "Refresh"); Invoke(vision, "Refresh");
                     RequireHit(validationStart.gameObject, raycaster, camera, events);
                     Require(validationRoot.transform.GetSiblingIndex() == form.transform.childCount - 1,
@@ -134,14 +146,19 @@ namespace Codex.Editor
 
                     Invoke(vision, "Expand", true);
                     RequireClearShoppingColumn(form.transform, shopping, panels, size);
-                    RequireHit(headRoot.transform.Find("Expand").gameObject, raycaster, camera, events);
-                    RequireHit(validationRoot.transform.Find("Expand").gameObject, raycaster, camera, events);
-                    Click(headRoot.transform.Find("Expand").gameObject, raycaster, camera, events);
+                    RequireHit(headLauncher, raycaster, camera, events);
+                    RequireHit(validationLauncher, raycaster, camera, events);
+                    Click(headLauncher, raycaster, camera, events);
                     Invoke(validation, "Refresh"); Invoke(system, "Refresh");
                     Require(!validationRoot.activeSelf, "Retain the exclusive head/13-point expanded-space rule.");
                     RequireHit(headStart.gameObject, raycaster, camera, events);
                     RequireClearShoppingColumn(form.transform, shopping, panels, size);
 
+                    Invoke(vision, "Expand", true);
+                    Require(!headRoot.activeSelf && !validationRoot.activeSelf,
+                        "Switching tools must collapse previous windows without hiding toolbar entrances.");
+                    RequireToolbarRow(form.transform, launchers, size);
+                    window.transform.SetAsFirstSibling();
                     TMP_InputField input = window.transform.Find("RightValue5").GetComponent<TMP_InputField>();
                     events.SetSelectedGameObject(input.gameObject);
                     RequireHit(input.gameObject, raycaster, camera, events);
@@ -163,10 +180,11 @@ namespace Codex.Editor
                         "F10 must switch away from expanded head-motion controls.");
                     RequireClearShoppingColumn(form.transform, shopping, panels, size);
                     Invoke(system, "ShowBlocked");
-                    RequireHit(systemRoot.transform.Find("ToggleSystemEyeCalibrationDetails").gameObject,
+                    RequireHit(systemLauncher.transform.Find("ToggleSystemEyeCalibrationDetails").gameObject,
                         raycaster, camera, events);
                     RequireClearShoppingColumn(form.transform, shopping, panels, size);
-                    report.AppendLine("PASS " + size + ": all panel states leave actual Shopping List column clear and stay within lower 68%; head/vision input/F10/system controls are reachable.");
+                    RequireToolbarRow(form.transform, launchers, size);
+                    report.AppendLine("PASS " + size + ": horizontal toolbar ordered system/vision/assessment/head-motion; all panel states leave actual Shopping List column clear and stay within lower 68%; head/vision input/F10/system controls are reachable.");
                 }
                 report.AppendLine("PASS production prefabs/font used; no recording or Quest task was started.");
                 File.WriteAllText(output, report.ToString());
@@ -239,6 +257,24 @@ namespace Codex.Editor
                 minimum = Vector2.Min(minimum, local); maximum = Vector2.Max(maximum, local);
             }
             return Rect.MinMaxRect(minimum.x, minimum.y, maximum.x, maximum.y);
+        }
+
+        private static void RequireToolbarRow(Transform parent, GameObject[] launchers, Vector2Int size)
+        {
+            float previousRight = -size.x / 2f;
+            float baseline = float.NaN;
+            foreach (GameObject launcher in launchers)
+            {
+                Require(launcher.activeInHierarchy, "Every toolbar entrance must remain visible while another window is open: " + launcher.name);
+                Rect bounds = BoundsIn(parent, (RectTransform)launcher.transform);
+                Require(bounds.xMin >= previousRight - .1f && bounds.xMax <= size.x / 2f + .1f,
+                    "Bottom toolbar must be nonoverlapping and ordered left-to-right at " + size);
+                Require(bounds.yMin >= -size.y / 2f && bounds.yMax <= -size.y / 2f + 59f,
+                    "Collapsed controls must occupy only the bottom toolbar row at " + size);
+                if (!float.IsNaN(baseline)) Require(Mathf.Abs(bounds.yMin - baseline) < .1f,
+                    "Toolbar entries must share a common baseline.");
+                baseline = bounds.yMin; previousRight = bounds.xMax;
+            }
         }
 
         private static void RequireClearShoppingColumn(Transform parent, GameObject shopping, GameObject[] panels, Vector2Int size)

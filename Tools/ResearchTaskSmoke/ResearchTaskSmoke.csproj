@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="../../Assets/GameScripts/Runtime/TaskSystem/TaskList.cs" Link="Production/TaskList.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/TaskSystem/ResearchShoppingRoundRules.cs" Link="Production/ResearchShoppingRoundRules.cs" />
+    <Compile Include="../../Assets/GameScripts/HotFix/GameLogic/Main/Task/Supermarket/TaskShowerController.cs" Link="Production/TaskShowerController.cs" />
     <Compile Include="../../Assets/GameScripts/HotFix/GameLogic/Main/CashRegister/ShoppingBasket.cs" Link="Production/ShoppingBasket.cs" />
     <Compile Include="../../Assets/GameScripts/HotFix/GameProto/Config/Gen/SupermaketTasks.cs" Link="Production/SupermaketTasks.cs" />
     <Compile Include="../../Assets/GameScripts/HotFix/GameProto/Config/Gen/TbSupermaketTasks.cs" Link="Production/TbSupermaketTasks.cs" />

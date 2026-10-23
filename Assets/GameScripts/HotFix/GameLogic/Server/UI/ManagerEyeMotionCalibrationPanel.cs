@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using GameMain;
 using TMPro;
 using UnityEngine;
@@ -10,7 +10,7 @@ namespace GameLogic
     public sealed class ManagerEyeMotionCalibrationPanel : MonoBehaviour
     {
 #if MANAGER_SERVER
-        private GameObject m_Root;
+        private GameObject m_Root, m_Launcher;
         private GameObject m_Content;
         private RectTransform m_RootRect;
         private ScrollRect m_Scroll;
@@ -56,6 +56,7 @@ namespace GameLogic
             m_ResolveRoot = null;
             m_IsRecording = null;
             if (m_Root != null) m_Root.SetActive(false);
+            if (m_Launcher != null) m_Launcher.SetActive(false);
             if (m_Preview != null) m_Preview.StopPreview();
 #endif
         }
@@ -197,7 +198,10 @@ namespace GameLogic
 
         private void SetExpanded(bool expanded)
         {
+            if (expanded) ManagerOperatorPanelLayout.CollapseOthers(this);
             m_Expanded = expanded;
+            m_Root.SetActive(m_Open && expanded);
+            m_Launcher.SetActive(m_Open);
             m_Scroll.gameObject.SetActive(expanded);
             m_ScrollHint.gameObject.SetActive(expanded);
             FitToAvailableSpace();
@@ -211,10 +215,8 @@ namespace GameLogic
 
         private void FitToAvailableSpace()
         {
-            if (m_Expanded)
-                ManagerOperatorPanelLayout.FitScrollable(m_RootRect, 760f, 690f);
-            else
-                ManagerOperatorPanelLayout.Fit(m_RootRect, new Vector2(420f, 48f));
+            ManagerOperatorPanelLayout.FitLauncher((RectTransform)m_Launcher.transform, 3);
+            ManagerOperatorPanelLayout.FitPopup(m_RootRect, new Vector2(760f, 690f), 3, true);
         }
 
         private void Build()
@@ -228,9 +230,10 @@ namespace GameLogic
             m_Root.GetComponent<Image>().color = new Color(0.015f, 0.045f, 0.085f, 0.98f);
             Button toggle = MakeButton(m_Root.transform, "Expand", "Eye / Motion Calibration  +",
                 new Vector2(0f, 0f), new Vector2(420f, 48f), new Color(0.06f, 0.25f, 0.34f), () => SetExpanded(!m_Expanded));
-            var toggleRect = (RectTransform)toggle.transform;
-            toggleRect.anchorMin = toggleRect.anchorMax = new Vector2(1f, 0f);
-            toggleRect.pivot = new Vector2(1f, 0f);
+            m_Launcher = toggle.gameObject;
+            m_Launcher.name = "EyeMotionCalibrationLauncher";
+            m_Launcher.transform.SetParent(transform, false);
+            ManagerOperatorPanelFocus.Bind(m_Launcher);
             m_Title = toggle.GetComponentInChildren<TextMeshProUGUI>();
             m_Title.fontSize = 20f;
             m_ScrollHint = MakeText(m_Root.transform, "ScrollHint", "Scroll for preview / output",

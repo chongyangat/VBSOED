@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Globalization;
 using System.Collections.Concurrent;
 using System.IO;
@@ -39,7 +39,7 @@ namespace GameLogic
         private RectTransform m_WindowRect, m_LauncherRect;
         private TMP_FontAsset m_Font;
         private TMP_InputField m_Name, m_MaxAge;
-        private TextMeshProUGUI m_Status, m_CompactStatus, m_FollowLabel, m_QualityLabel;
+        private TextMeshProUGUI m_Status, m_FollowLabel, m_QualityLabel;
         private Button m_Apply;
         private Button m_Import, m_Export;
         private EyeFields m_Left, m_Right;
@@ -96,7 +96,7 @@ namespace GameLogic
         private void Update()
         {
             while (m_FileResults.TryDequeue(out var result)) result();
-            // A collapsed configuration must still expose live confirmation and a usable Stop.
+            // The compact bottom launcher keeps Stop available; detailed confirmation stays in the popup.
             if (!m_Open || Time.unscaledTime < m_NextRefresh) return;
             m_NextRefresh = Time.unscaledTime + .25f;
             Refresh();
@@ -104,9 +104,10 @@ namespace GameLogic
 
         private void Expand(bool expanded)
         {
+            if (expanded) ManagerOperatorPanelLayout.CollapseOthers(this);
             m_Expanded = expanded;
             m_Window.SetActive(expanded);
-            m_Launcher.SetActive(!expanded && m_Open);
+            m_Launcher.SetActive(m_Open);
             ManagerOperatorPanelFocus.BringToFront(expanded ? m_Window : m_Launcher);
             Refresh();
         }
@@ -118,13 +119,11 @@ namespace GameLogic
             m_LauncherRect = (RectTransform)m_Launcher.transform;
             m_LauncherRect.anchorMin = m_LauncherRect.anchorMax = m_LauncherRect.pivot = new Vector2(1, 0);
             m_LauncherRect.anchoredPosition = new Vector2(-34, 144);
-            m_LauncherRect.sizeDelta = new Vector2(420, 114);
-            MakeButton(m_Launcher.transform, "Configure", "视觉模拟 · 配置", new Vector2(8, 66),
-                new Vector2(198, 40), () => Expand(true));
-            MakeButton(m_Launcher.transform, "Stop", "立即关闭视觉模拟", new Vector2(214, 66),
-                new Vector2(198, 40), Stop, new Color(.65f, .12f, .08f));
-            m_CompactStatus = Text(m_Launcher.transform, "Status", "", 8, 4, 404, 60, 17);
-            m_CompactStatus.overflowMode = TextOverflowModes.Ellipsis;
+            m_LauncherRect.sizeDelta = new Vector2(420, 48);
+            MakeButton(m_Launcher.transform, "Configure", "视觉模拟 · 配置", new Vector2(0, 0),
+                new Vector2(206, 48), () => Expand(!m_Expanded));
+            MakeButton(m_Launcher.transform, "Stop", "立即关闭视觉模拟", new Vector2(214, 0),
+                new Vector2(206, 48), Stop, new Color(.65f, .12f, .08f));
 
             m_Window = NewObject(transform, "VisionSimulationConfiguration", typeof(Image));
             m_WindowRect = (RectTransform)m_Window.transform;
@@ -342,9 +341,8 @@ namespace GameLogic
         private void Refresh()
         {
             if (m_WindowRect == null) return;
-            // Keep the two lower calibration/assessment launchers available for switching tools.
-            ManagerOperatorPanelLayout.Fit(m_WindowRect, new Vector2(1120f, 850f), 116f);
-            ManagerOperatorPanelLayout.Fit(m_LauncherRect, new Vector2(420f, 114f), 116f);
+            ManagerOperatorPanelLayout.FitPopup(m_WindowRect, new Vector2(1120f, 850f), 1);
+            ManagerOperatorPanelLayout.FitLauncher(m_LauncherRect, 1);
             var manager = VisionSimulationManager.Instance;
             bool blocked = QuestSystemEyeCalibrationGate.IsBusy ||
                 (EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning) ||
@@ -382,8 +380,7 @@ namespace GameLogic
             // Operator input/import errors must remain visible even when a long Quest diagnostic is truncated.
             if (!string.IsNullOrEmpty(m_Message)) text = "操作提示：" + m_Message + "\n" + text;
             SetText(m_Status, text);
-            SetText(m_CompactStatus, compact);
-            m_Status.color = m_CompactStatus.color = statusColor;
+            m_Status.color = statusColor;
         }
 
         private static string Metric(float value, string format)
