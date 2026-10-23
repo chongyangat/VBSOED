@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Assets/GameScripts/Runtime/Recording/QuestSystemEyeCalibrationAdb.cs" Link="Production/QuestSystemEyeCalibrationAdb.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/Recording/DesktopChildProcess.cs" Link="Production/DesktopChildProcess.cs" />
   </ItemGroup>
 </Project>

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -1111,102 +1110,18 @@ namespace GameMain
             return detail.Length == 0 ? "exit code " + result.ExitCode : detail.Substring(0, Math.Min(detail.Length, 1200));
         }
 
-        // ProcessStartInfo.ArgumentList is unavailable in some Unity .NET profiles. These
-        // arguments use Windows CRT quoting and are passed directly to adb, never cmd.exe.
-        internal static string QuoteArgument(string argument)
-        {
-            var quoted = new StringBuilder("\"");
-            int slashes = 0;
-            foreach (char character in argument)
-            {
-                if (character == '\\') { slashes++; continue; }
-                if (character == '"') quoted.Append('\\', slashes * 2 + 1);
-                else quoted.Append('\\', slashes);
-                quoted.Append(character);
-                slashes = 0;
-            }
-            quoted.Append('\\', slashes * 2).Append('"');
-            return quoted.ToString();
-        }
+        // Shared Windows CRT quoting; arguments go directly to the child, never cmd.exe.
+        internal static string QuoteArgument(string argument) => DesktopChildProcess.QuoteArgument(argument);
 
-        internal static Task<AdbProcessResult> RunProcessAsync(string executable, string[] arguments,
+        internal static async Task<AdbProcessResult> RunProcessAsync(string executable, string[] arguments,
             int timeoutMilliseconds, CancellationToken cancellationToken)
         {
-            return Task.Run(() => RunProcess(executable, arguments, timeoutMilliseconds, cancellationToken), cancellationToken);
-        }
-
-        private static AdbProcessResult RunProcess(string executable, string[] arguments,
-            int timeoutMilliseconds, CancellationToken cancellationToken)
-        {
-            var output = new StringBuilder();
-            var error = new StringBuilder();
-            var outputClosed = new TaskCompletionSource<bool>();
-            var errorClosed = new TaskCompletionSource<bool>();
-            using (var process = new Process())
-            {
-                process.StartInfo = new ProcessStartInfo
-                {
-                    FileName = executable,
-                    Arguments = string.Join(" ", arguments.Select(QuoteArgument)),
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                };
-                process.OutputDataReceived += (sender, data) =>
-                {
-                    if (data.Data == null) outputClosed.TrySetResult(true);
-                    else lock (output) output.AppendLine(data.Data);
-                };
-                process.ErrorDataReceived += (sender, data) =>
-                {
-                    if (data.Data == null) errorClosed.TrySetResult(true);
-                    else lock (error) error.AppendLine(data.Data);
-                };
-                bool started = false;
-                try
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    started = process.Start();
-                    if (!started) throw new InvalidOperationException("无法启动 ADB 进程。");
-                    process.BeginOutputReadLine();
-                    process.BeginErrorReadLine();
-                    var elapsed = Stopwatch.StartNew();
-                    bool timedOut = false;
-                    while (!process.WaitForExit(50))
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        if (elapsed.ElapsedMilliseconds < timeoutMilliseconds) continue;
-                        timedOut = true;
-                        KillOwnedProcess(process);
-                        break;
-                    }
-                    cancellationToken.ThrowIfCancellationRequested();
-                    // Bound pipe draining as well: adb may have started its separate server.
-                    Task.WaitAll(new Task[] { outputClosed.Task, errorClosed.Task }, 1000);
-                    string stdout;
-                    string stderr;
-                    lock (output) stdout = output.ToString();
-                    lock (error) stderr = error.ToString();
-                    return new AdbProcessResult
-                    {
-                        ExitCode = process.HasExited ? process.ExitCode : -1,
-                        TimedOut = timedOut, StandardOutput = stdout, StandardError = stderr
-                    };
-                }
-                finally
-                {
-                    // Never stop the global ADB server, other ADB clients or the Android app.
-                    if (started) KillOwnedProcess(process);
-                }
-            }
-        }
-
-        private static void KillOwnedProcess(Process process)
-        {
-            try { if (!process.HasExited) process.Kill(); }
-            catch (InvalidOperationException) { }
-            catch (System.ComponentModel.Win32Exception) { }
+            DesktopProcessResult result = await DesktopChildProcess.RunAsync(executable, arguments,
+                timeoutMilliseconds, cancellationToken).ConfigureAwait(false);
+            return new AdbProcessResult {
+                ExitCode = result.ExitCode, TimedOut = result.TimedOut,
+                StandardOutput = result.StandardOutput, StandardError = result.StandardError
+            };
         }
 
         internal sealed class AdbDevice

@@ -69,6 +69,8 @@ namespace GameLogic
                 try
                 {
                     QuestApplicationLaunchResult result = completed.GetAwaiter().GetResult();
+                    if (result.Success) Debug.Log("[QuestLauncher] " + result.Message + " device=" + result.Serial);
+                    else Debug.LogError("[QuestLauncher] " + result.Message);
                     m_Status.text = result.Success
                         ? result.Message + "（设备：" + result.Serial + "）"
                         : "启动失败：" + result.Message;
@@ -79,6 +81,7 @@ namespace GameLogic
                 }
                 catch (Exception error)
                 {
+                    Debug.LogException(error);
                     m_Status.text = "启动失败：" + error.Message;
                 }
                 m_Launch.interactable = true;

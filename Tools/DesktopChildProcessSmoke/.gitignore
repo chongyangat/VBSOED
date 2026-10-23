@@ -1,0 +1,3 @@
+bin/
+obj/
+!DesktopChildProcessSmoke.csproj

@@ -1,6 +1,6 @@
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
 using System;
-using System.Diagnostics;
+using System.Threading;
 using System.IO;
 using System.Linq;
 using UnityEngine;
@@ -15,7 +15,7 @@ namespace GameMain
     internal static class QuestCompleteViewMirror
     {
         private const string WindowTitle = "VBSOED Quest Complete First-Person (Hands + Menu)";
-        private static Process s_Process;
+        private static DesktopChildProcess s_Process;
         private static string s_LastError;
         private static string s_Backend;
 
@@ -77,7 +77,7 @@ namespace GameMain
             s_LastError = null;
             bool useMetaCasting = !string.IsNullOrEmpty(castingPath);
             s_Backend = useMetaCasting ? "Meta Casting" : "scrcpy";
-            string arguments;
+            string[] arguments;
             if (useMetaCasting)
             {
                 string adbPath = FindMetaAdbExecutable(castingPath);
@@ -98,34 +98,21 @@ namespace GameMain
 
                 // These are the same local-only arguments used by Meta Quest
                 // Developer Hub. No Meta account, cloud casting, or VPN is used.
-                string targetDeviceJson = $"{{\\\"id\\\":\\\"{deviceId}\\\"}}";
-                arguments =
-                    $"--adb \"{adbPath}\" " +
-                    $"--application-caches-dir \"{cacheDirectory}\" " +
-                    "--exit-on-close --launch-surface MQDH " +
-                    $"--target-device \"{targetDeviceJson}\" " +
-                    $"--launch-surface-session-uuid {Guid.NewGuid()}";
+                string targetDeviceJson = "{\"id\":\"" + deviceId + "\"}";
+                arguments = new[] { "--adb", adbPath, "--application-caches-dir", cacheDirectory,
+                    "--exit-on-close", "--launch-surface", "MQDH", "--target-device", targetDeviceJson,
+                    "--launch-surface-session-uuid", Guid.NewGuid().ToString() };
             }
             else
             {
-                arguments =
-                    "--max-size=1920 --video-bit-rate=16M --max-fps=60 " +
-                    "--no-audio --no-control " +
-                    $"--window-title=\"{WindowTitle}\"";
+                arguments = new[] { "--max-size=1920", "--video-bit-rate=16M", "--max-fps=60",
+                    "--no-audio", "--no-control", "--window-title=" + WindowTitle };
             }
-
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = executablePath,
-                WorkingDirectory = Path.GetDirectoryName(executablePath),
-                Arguments = arguments,
-                UseShellExecute = false,
-                CreateNoWindow = !useMetaCasting
-            };
 
             try
             {
-                s_Process = Process.Start(startInfo);
+                s_Process = DesktopChildProcess.Start(executablePath, arguments,
+                    Path.GetDirectoryName(executablePath), createNoWindow: true);
                 if (s_Process == null)
                 {
                     s_LastError = "failed to start";
@@ -219,43 +206,17 @@ namespace GameMain
 
             try
             {
-                var startInfo = new ProcessStartInfo
+                DesktopProcessResult result = DesktopChildProcess.Run(adbPath, new[] { "devices" },
+                    5000, CancellationToken.None);
+                if (result.TimedOut || result.ExitCode != 0)
+                    throw new InvalidOperationException("ADB devices failed: " +
+                        (result.TimedOut ? "timeout" : result.StandardError));
+                string[] lines = result.StandardOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (string line in lines)
                 {
-                    FileName = adbPath,
-                    Arguments = "devices",
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                };
-
-                using (Process adbProcess = Process.Start(startInfo))
-                {
-                    if (adbProcess == null)
-                    {
-                        return null;
-                    }
-
-                    string output = adbProcess.StandardOutput.ReadToEnd();
-                    adbProcess.StandardError.ReadToEnd();
-                    if (!adbProcess.WaitForExit(5000))
-                    {
-                        adbProcess.Kill();
-                        return null;
-                    }
-
-                    string[] lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                    foreach (string line in lines)
-                    {
-                        string[] columns = line.Split(
-                            new[] { ' ', '\t' },
-                            StringSplitOptions.RemoveEmptyEntries);
-                        if (columns.Length >= 2 &&
-                            string.Equals(columns[1], "device", StringComparison.OrdinalIgnoreCase))
-                        {
-                            return columns[0];
-                        }
-                    }
+                    string[] columns = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (columns.Length >= 2 && string.Equals(columns[1], "device", StringComparison.OrdinalIgnoreCase))
+                        return columns[0];
                 }
             }
             catch (Exception exception)
