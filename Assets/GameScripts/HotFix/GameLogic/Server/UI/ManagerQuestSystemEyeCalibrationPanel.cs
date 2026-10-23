@@ -141,13 +141,8 @@ namespace GameLogic
             m_StartCalibrationLabel.text = startingCalibration ? "正在发送 Start…" : "Start 校准";
             m_Check.gameObject.SetActive(manager != null && (manager.IsWaitingForExit || manager.ReturnFailed));
             m_CheckLabel.text = manager != null && manager.ReturnFailed ? "重试返回" : "检查状态";
-            RectTransform parent = transform as RectTransform;
-            float width = parent != null && parent.rect.width > 0f ? parent.rect.width : 1920f;
-            float height = parent != null && parent.rect.height > 0f ? parent.rect.height : 1080f;
-            float scale = Mathf.Min(1f, Mathf.Max(0.1f, (width - 68f) / 420f),
-                Mathf.Max(0.1f, (height * 0.68f - 268f) / 190f));
-            m_Rect.localScale = Vector3.one * scale;
-            m_Rect.sizeDelta = new Vector2(420f, details ? 190f : 48f);
+            ManagerOperatorPanelLayout.Fit(m_Rect,
+                new Vector2(420f, details ? 190f : 48f), 240f);
         }
 
         private void Build()

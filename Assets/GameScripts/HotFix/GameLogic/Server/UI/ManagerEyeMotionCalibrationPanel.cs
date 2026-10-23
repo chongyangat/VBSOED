@@ -211,17 +211,10 @@ namespace GameLogic
 
         private void FitToAvailableSpace()
         {
-            RectTransform parent = transform as RectTransform;
-            float parentWidth = parent != null && parent.rect.width > 0f ? parent.rect.width : 1920f;
-            float parentHeight = parent != null && parent.rect.height > 0f ? parent.rect.height : 1080f;
-            float width = m_Expanded ? 760f : 420f;
-            float scale = Mathf.Min(1f, Mathf.Max(0.1f, (parentWidth - 68f) / width));
-            // Keep the upper third (including the existing Record controls) clear.
-            // On short views, scroll the content rather than shrinking text vertically.
-            float height = m_Expanded
-                ? Mathf.Min(690f, Mathf.Max(160f, parentHeight * 0.68f - 28f) / scale) : 48f;
-            m_RootRect.localScale = Vector3.one * scale;
-            m_RootRect.sizeDelta = new Vector2(width, height);
+            if (m_Expanded)
+                ManagerOperatorPanelLayout.FitScrollable(m_RootRect, 760f, 690f);
+            else
+                ManagerOperatorPanelLayout.Fit(m_RootRect, new Vector2(420f, 48f));
         }
 
         private void Build()

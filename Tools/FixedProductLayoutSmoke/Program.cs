@@ -218,7 +218,7 @@ internal static class Program
         Dictionary<int, cfg.ObjBase> configs, Geometry[] items, string directory, string[] args)
     {
         var targets = new[] { new[] { 25, 26 }, new[] { 97, 98, 99, 100 }, new[] { 131, 132 },
-            new[] { 145, 146 }, new[] { 71, 72, 73, 74 } };
+            new[] { 145, 146 }, new[] { 63, 64, 65, 66 } };
         var byId = items.ToDictionary(item => item.id);
         foreach (string material in new[] { "A", "B", "C" })
         {

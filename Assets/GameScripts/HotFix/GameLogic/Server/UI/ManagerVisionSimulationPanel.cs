@@ -118,12 +118,12 @@ namespace GameLogic
             m_LauncherRect = (RectTransform)m_Launcher.transform;
             m_LauncherRect.anchorMin = m_LauncherRect.anchorMax = m_LauncherRect.pivot = new Vector2(1, 0);
             m_LauncherRect.anchoredPosition = new Vector2(-34, 144);
-            m_LauncherRect.sizeDelta = new Vector2(560, 114);
+            m_LauncherRect.sizeDelta = new Vector2(420, 114);
             MakeButton(m_Launcher.transform, "Configure", "视觉模拟 · 配置", new Vector2(8, 66),
-                new Vector2(266, 40), () => Expand(true));
-            MakeButton(m_Launcher.transform, "Stop", "立即关闭视觉模拟", new Vector2(286, 66),
-                new Vector2(266, 40), Stop, new Color(.65f, .12f, .08f));
-            m_CompactStatus = Text(m_Launcher.transform, "Status", "", 8, 4, 544, 60, 17);
+                new Vector2(198, 40), () => Expand(true));
+            MakeButton(m_Launcher.transform, "Stop", "立即关闭视觉模拟", new Vector2(214, 66),
+                new Vector2(198, 40), Stop, new Color(.65f, .12f, .08f));
+            m_CompactStatus = Text(m_Launcher.transform, "Status", "", 8, 4, 404, 60, 17);
             m_CompactStatus.overflowMode = TextOverflowModes.Ellipsis;
 
             m_Window = NewObject(transform, "VisionSimulationConfiguration", typeof(Image));
@@ -342,11 +342,9 @@ namespace GameLogic
         private void Refresh()
         {
             if (m_WindowRect == null) return;
-            var parent = transform as RectTransform;
-            float width = parent != null && parent.rect.width > 0 ? parent.rect.width : 1920;
-            float height = parent != null && parent.rect.height > 0 ? parent.rect.height : 1080;
-            m_WindowRect.localScale = Vector3.one * Mathf.Min(1, Mathf.Max(.1f, (width - 40) / 1120), Mathf.Max(.1f, (height - 50) / 850));
-            m_LauncherRect.localScale = Vector3.one * Mathf.Min(1, Mathf.Max(.1f, (width - 68) / 560));
+            // Keep the two lower calibration/assessment launchers available for switching tools.
+            ManagerOperatorPanelLayout.Fit(m_WindowRect, new Vector2(1120f, 850f), 116f);
+            ManagerOperatorPanelLayout.Fit(m_LauncherRect, new Vector2(420f, 114f), 116f);
             var manager = VisionSimulationManager.Instance;
             bool blocked = QuestSystemEyeCalibrationGate.IsBusy ||
                 (EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning) ||

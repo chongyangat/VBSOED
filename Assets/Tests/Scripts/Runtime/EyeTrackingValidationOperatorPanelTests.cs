@@ -113,6 +113,8 @@ namespace Project.Test
                 "The old collapsed task entrance must remain below the new panel without overlap.");
             Assert.LessOrEqual(rect.anchoredPosition.y + rect.rect.height * rect.localScale.y, 1080f * 0.68f,
                 "The Record controls in the upper third stay clear.");
+            Assert.LessOrEqual(rect.anchoredPosition.x, -ManagerOperatorPanelLayout.ShoppingListColumn,
+                "Expanded controls must leave the complete Shopping List column unobstructed.");
         }
 
         [Test]

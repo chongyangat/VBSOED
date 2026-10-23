@@ -1,4 +1,4 @@
-#if UNITY_EDITOR
+﻿#if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -16,6 +16,12 @@ namespace Codex.Editor
     /// <summary>Native uGUI draw/raycast check; no scene assets, Quest commands or recording changes.</summary>
     public static class CodexOperatorPanelFocusValidation
     {
+        public static void ValidateWithConfirmedTeaIcon()
+        {
+            CodexShoppingTeaIconTools.ExportConfirmedIcon();
+            Validate();
+        }
+
         [MenuItem("Tools/Codex/Validate Operator Panel Focus")]
         public static void Validate()
         {
@@ -29,6 +35,7 @@ namespace Codex.Editor
             GameObject form = null, cameraObject = null, eventObject = null;
             RenderTexture target = null;
             EventSystem previousEvents = EventSystem.current;
+            bool registeredEditorEvents = false;
             try
             {
                 foreach (string name in new[] { "EyeMotionCalibrationManager", "EyeTrackingValidationManager" })
@@ -54,17 +61,31 @@ namespace Codex.Editor
                 camera.farClipPlane = 20f;
                 camera.cullingMask = 1 << 31;
                 camera.stereoTargetEye = StereoTargetEyeMask.None;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = new Color(.025f, .055f, .09f);
                 target = new RenderTexture(1920, 1080, 24, RenderTextureFormat.ARGB32);
                 target.Create();
                 camera.targetTexture = target;
                 canvas.worldCamera = camera;
                 eventObject = new GameObject("[Validation] Event System", typeof(EventSystem));
                 EventSystem events = eventObject.GetComponent<EventSystem>();
+                // EventSystem has no ExecuteAlways, so edit-mode fixtures do not
+                // receive OnEnable automatically. Its current setter only reorders
+                // registered systems; it cannot register this temporary instance.
+                if (!IsRegistered(events))
+                {
+                    InvokeEventLifecycle(events, "OnEnable");
+                    registeredEditorEvents = true;
+                }
                 EventSystem.current = events;
                 GraphicRaycaster raycaster = form.GetComponent<GraphicRaycaster>();
                 TMP_FontAsset font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/Arts/Fonts/AlibabaPuHuiTi-2-45-Light SDF.asset");
                 Require(font != null, "The production operator font must load.");
 
+                // Never activate prefab business scripts: their teardown expects the live game resource manager.
+                form.SetActive(false);
+                GameObject shopping = CreateShoppingList(form.transform, font);
+                form.SetActive(true);
                 Component head = Add(form, "ManagerEyeMotionCalibrationPanel");
                 Invoke(head, "Open", font, (Func<string>)(() => null), (Func<bool>)(() => false));
                 Component validation = Add(form, "ManagerEyeTrackingValidationPanel");
@@ -80,51 +101,74 @@ namespace Codex.Editor
                 Button validationStart = Field<Button>(validation, "m_Start");
                 Button headStart = Field<Button>(head, "m_Start");
 
-                Click(validationRoot.transform.Find("Expand").gameObject, raycaster, camera, events);
-                Invoke(system, "Refresh");
-                // Reproduce the old ordering at the exact start-button position,
-                // then restore focus through the production expansion path.
-                validationRoot.transform.SetAsFirstSibling();
-                GameObject oldHit = Hit(validationStart.gameObject, raycaster, camera, events);
-                Require(oldHit != null && oldHit.transform.IsChildOf(launcher.transform),
-                    "The test must reproduce the Vision launcher intercepting the 13-point start button.");
-                report.AppendLine("PASS old overlap reproduced: 13-point Start is covered by " + oldHit.name);
-                Invoke(validation, "SetExpanded", true);
-                Invoke(vision, "Refresh");
-                RequireHit(validationStart.gameObject, raycaster, camera, events);
-                report.AppendLine("PASS expanding 13-point assessment exposes its real Start button; refresh does not steal focus.");
-
-                Invoke(vision, "Expand", true);
-                Click(headRoot.transform.Find("Expand").gameObject, raycaster, camera, events);
-                Invoke(validation, "Refresh");
-                Invoke(system, "Refresh");
-                Require(!validationRoot.activeSelf, "Retain the exclusive head/13-point expanded-space rule.");
-                RequireHit(headStart.gameObject, raycaster, camera, events);
-                report.AppendLine("PASS head-motion expansion raises its Start button above the expanded Vision window.");
-
-                TMP_InputField input = window.transform.Find("RightValue5").GetComponent<TMP_InputField>();
-                events.SetSelectedGameObject(input.gameObject);
-                RequireHit(input.gameObject, raycaster, camera, events);
-                Require(events.currentSelectedGameObject == input.gameObject,
-                    "Panel focus must preserve the actual text-field selection.");
-                report.AppendLine("PASS selecting a Vision parameter raises its whole panel and keeps text entry selected.");
-                events.SetSelectedGameObject(null);
-
-                // Update maps F10 to this handler. The null directory callback
-                // guarantees this check cannot start a device task even if a Quest is ready.
-                Invoke(validation, "ToggleTask");
-                Invoke(vision, "Refresh");
-                RequireHit(validationStart.gameObject, raycaster, camera, events);
-                Require(!(bool)head.GetType().GetProperty("IsExpanded").GetValue(head),
-                    "F10 must switch away from the expanded head-motion panel.");
-                report.AppendLine("PASS F10 dispatch handler raises 13-point controls and collapses head-motion controls.");
-
-                Invoke(system, "ShowBlocked");
                 GameObject systemRoot = Field<GameObject>(system, "m_Root");
-                RequireHit(systemRoot.transform.Find("ToggleSystemEyeCalibrationDetails").gameObject,
-                    raycaster, camera, events);
-                report.AppendLine("PASS system-calibration status opens in front; no task was started.");
-                report.AppendLine("PASS native Unity Canvas/GraphicRaycaster validation at 1920x1080.");
+                GameObject[] panels = { headRoot, validationRoot, launcher, window, systemRoot };
+                foreach (Vector2Int size in new[] { new Vector2Int(1920, 1080), new Vector2Int(1600, 900), new Vector2Int(1280, 720) })
+                {
+                    ((RectTransform)form.transform).sizeDelta = size;
+                    camera.orthographicSize = size.y / 2f;
+                    camera.aspect = (float)size.x / size.y;
+                    camera.targetTexture = null;
+                    target.Release(); Object.DestroyImmediate(target);
+                    target = new RenderTexture(size.x, size.y, 24, RenderTextureFormat.ARGB32);
+                    target.Create(); camera.targetTexture = target;
+                    Invoke(head, "Collapse"); Invoke(validation, "Collapse"); Invoke(vision, "Collapse");
+                    if (Field<bool>(system, "m_ShowDetails")) Invoke(system, "ToggleDetails");
+                    Invoke(head, "Refresh"); Invoke(validation, "Refresh"); Invoke(system, "Refresh");
+                    Canvas.ForceUpdateCanvases();
+                    RequireClearShoppingColumn(form.transform, shopping, panels, size);
+                    RequireHit(headRoot.transform.Find("Expand").gameObject, raycaster, camera, events);
+                    RequireHit(validationRoot.transform.Find("Expand").gameObject, raycaster, camera, events);
+                    RequireHit(launcher.transform.Find("Configure").gameObject, raycaster, camera, events);
+                    RequireHit(launcher.transform.Find("Stop").gameObject, raycaster, camera, events);
+                    RequireHit(systemRoot.transform.Find("ToggleSystemEyeCalibrationDetails").gameObject, raycaster, camera, events);
+                    SavePreview(camera, target, "operator-collapsed-" + size.x + "x" + size.y + ".png");
+
+                    Click(validationRoot.transform.Find("Expand").gameObject, raycaster, camera, events);
+                    Invoke(system, "Refresh"); Invoke(vision, "Refresh");
+                    RequireHit(validationStart.gameObject, raycaster, camera, events);
+                    Require(validationRoot.transform.GetSiblingIndex() == form.transform.childCount - 1,
+                        "Background refresh must not steal assessment focus.");
+                    RequireClearShoppingColumn(form.transform, shopping, panels, size);
+                    report.AppendLine("PASS " + size + ": assessment Start receives native raycast; refresh preserves focus.");
+
+                    Invoke(vision, "Expand", true);
+                    RequireClearShoppingColumn(form.transform, shopping, panels, size);
+                    RequireHit(headRoot.transform.Find("Expand").gameObject, raycaster, camera, events);
+                    RequireHit(validationRoot.transform.Find("Expand").gameObject, raycaster, camera, events);
+                    Click(headRoot.transform.Find("Expand").gameObject, raycaster, camera, events);
+                    Invoke(validation, "Refresh"); Invoke(system, "Refresh");
+                    Require(!validationRoot.activeSelf, "Retain the exclusive head/13-point expanded-space rule.");
+                    RequireHit(headStart.gameObject, raycaster, camera, events);
+                    RequireClearShoppingColumn(form.transform, shopping, panels, size);
+
+                    TMP_InputField input = window.transform.Find("RightValue5").GetComponent<TMP_InputField>();
+                    events.SetSelectedGameObject(input.gameObject);
+                    RequireHit(input.gameObject, raycaster, camera, events);
+                    Require(events.currentSelectedGameObject == input.gameObject,
+                        "Panel focus must preserve actual text-field selection.");
+                    events.SetSelectedGameObject(null);
+                    // Preview the selected tool alone after the overlap/focus check.
+                    Invoke(head, "Collapse"); Invoke(validation, "Collapse");
+                    Invoke(vision, "Expand", true); Invoke(system, "Refresh");
+                    RequireClearShoppingColumn(form.transform, shopping, panels, size);
+                    SavePreview(camera, target, "operator-vision-" + size.x + "x" + size.y + ".png");
+
+                    // Restore the competing expanded panel to exercise the F10 switch.
+                    Invoke(head, "SetExpanded", true); Invoke(validation, "Refresh");
+                    // The null directory callback prevents launching any device task.
+                    Invoke(validation, "ToggleTask"); Invoke(vision, "Refresh");
+                    RequireHit(validationStart.gameObject, raycaster, camera, events);
+                    Require(!(bool)head.GetType().GetProperty("IsExpanded").GetValue(head),
+                        "F10 must switch away from expanded head-motion controls.");
+                    RequireClearShoppingColumn(form.transform, shopping, panels, size);
+                    Invoke(system, "ShowBlocked");
+                    RequireHit(systemRoot.transform.Find("ToggleSystemEyeCalibrationDetails").gameObject,
+                        raycaster, camera, events);
+                    RequireClearShoppingColumn(form.transform, shopping, panels, size);
+                    report.AppendLine("PASS " + size + ": all panel states leave actual Shopping List column clear and stay within lower 68%; head/vision input/F10/system controls are reachable.");
+                }
+                report.AppendLine("PASS production prefabs/font used; no recording or Quest task was started.");
                 File.WriteAllText(output, report.ToString());
                 Debug.Log("[OperatorPanelFocusValidation] " + report + "Output: " + output);
             }
@@ -135,8 +179,17 @@ namespace Codex.Editor
             }
             finally
             {
-                if (eventObject != null) Object.DestroyImmediate(eventObject);
-                EventSystem.current = previousEvents;
+                if (eventObject != null)
+                {
+                    EventSystem events = eventObject.GetComponent<EventSystem>();
+                    if (registeredEditorEvents && IsRegistered(events))
+                        InvokeEventLifecycle(events, "OnDisable");
+                    Object.DestroyImmediate(eventObject);
+                }
+                // null is not accepted by the uGUI current setter. Removing the
+                // temporary system already reveals the previous registered system.
+                if (previousEvents != null && IsRegistered(previousEvents) && EventSystem.current != previousEvents)
+                    EventSystem.current = previousEvents;
                 if (form != null) Object.DestroyImmediate(form);
                 if (cameraObject != null) Object.DestroyImmediate(cameraObject);
                 if (target != null) { target.Release(); Object.DestroyImmediate(target); }
@@ -145,6 +198,93 @@ namespace Codex.Editor
             throw new InvalidOperationException("Operator panel validation requires MANAGER_SERVER (PC target).");
 #endif
         }
+
+        private static GameObject CreateShoppingList(Transform parent, TMP_FontAsset font)
+        {
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/AssetRaw/UI/Server/TaskS/SupermarketTasksListForm.prefab");
+            Require(prefab != null, "Production Shopping List prefab must load.");
+            GameObject shopping = Object.Instantiate(prefab, parent, false);
+            Component controller = shopping.GetComponent(FindType("GameLogic.Supermarket.TaskListForm"));
+            Require(controller != null, "Production shopping controller must exist.");
+            Transform content = (Transform)controller.GetType().GetField("content").GetValue(controller);
+            GameObject itemPrefab = (GameObject)controller.GetType().GetField("taskShowerPrefab").GetValue(controller);
+            // Populate only visual prefab fields: never invoke OnOpen, network requests or resource loading.
+            foreach (string icon in new[] { "BaiChun_zhenren", "HongNiu", "LeShi_YuanWei", "Qdi_caomei", "DongFangBaicha" })
+            {
+                GameObject item = Object.Instantiate(itemPrefab, content, false);
+                Component shower = item.GetComponent(FindType("GameLogic.Supermarket.TaskShowerController"));
+                Image product = (Image)shower.GetType().GetField("m_ProductImgShower").GetValue(shower);
+                Sprite sprite = AssetDatabase.LoadAssetAtPath<Sprite>("Assets/AssetRaw/Actor/Products/Icons/" + icon + ".png");
+                Require(sprite != null, "Production shopping icon must load: " + icon);
+                product.sprite = sprite;
+                TextMeshProUGUI progress = (TextMeshProUGUI)shower.GetType().GetField("m_CurrentProgressShower").GetValue(shower);
+                progress.text = "0/ 1";
+                Object.DestroyImmediate(shower);
+            }
+            Object.DestroyImmediate(controller);
+            foreach (Transform child in shopping.GetComponentsInChildren<Transform>(true)) child.gameObject.layer = 31;
+            foreach (TMP_Text label in shopping.GetComponentsInChildren<TMP_Text>(true)) label.font = font;
+            return shopping;
+        }
+
+        private static Rect BoundsIn(Transform parent, RectTransform rect)
+        {
+            var corners = new Vector3[4]; rect.GetWorldCorners(corners);
+            Vector2 minimum = new Vector2(float.PositiveInfinity, float.PositiveInfinity);
+            Vector2 maximum = new Vector2(float.NegativeInfinity, float.NegativeInfinity);
+            foreach (Vector3 corner in corners)
+            {
+                Vector2 local = parent.InverseTransformPoint(corner);
+                minimum = Vector2.Min(minimum, local); maximum = Vector2.Max(maximum, local);
+            }
+            return Rect.MinMaxRect(minimum.x, minimum.y, maximum.x, maximum.y);
+        }
+
+        private static void RequireClearShoppingColumn(Transform parent, GameObject shopping, GameObject[] panels, Vector2Int size)
+        {
+            Canvas.ForceUpdateCanvases();
+            // Include children because the authored shopping Content extends below its root rect.
+            float shoppingLeft = float.PositiveInfinity;
+            foreach (RectTransform child in shopping.GetComponentsInChildren<RectTransform>(false))
+                shoppingLeft = Mathf.Min(shoppingLeft, BoundsIn(parent, child).xMin);
+            foreach (GameObject panel in panels)
+            {
+                if (!panel.activeInHierarchy) continue;
+                Rect bounds = BoundsIn(parent, (RectTransform)panel.transform);
+                Require(bounds.xMax + 1f < shoppingLeft, panel.name + " overlaps the actual Shopping List column at " + size);
+                Require(bounds.xMin >= -size.x / 2f - .5f && bounds.yMin >= -size.y / 2f - .5f,
+                    panel.name + " extends outside the viewport at " + size);
+                Require(bounds.yMax <= -size.y / 2f + size.y * .68f + .5f,
+                    panel.name + " overlaps the upper recording-control region at " + size);
+            }
+        }
+
+        private static void SavePreview(Camera camera, RenderTexture target, string name)
+        {
+            Canvas.ForceUpdateCanvases(); camera.Render();
+            RenderTexture previous = RenderTexture.active;
+            Texture2D image = null;
+            try
+            {
+                RenderTexture.active = target;
+                image = new Texture2D(target.width, target.height, TextureFormat.RGB24, false);
+                image.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0); image.Apply();
+                File.WriteAllBytes(Path.Combine("Build/OperatorPanelFocus", name), image.EncodeToPNG());
+            }
+            finally { RenderTexture.active = previous; if (image != null) Object.DestroyImmediate(image); }
+        }
+
+        private static bool IsRegistered(EventSystem events)
+        {
+            var systems = (List<EventSystem>)typeof(EventSystem).GetField("m_EventSystems",
+                BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            return events != null && systems.Contains(events);
+        }
+
+        private static void InvokeEventLifecycle(EventSystem events, string method) =>
+            typeof(EventSystem).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(events, null);
 
         private static Component Add(GameObject form, string name) => form.AddComponent(FindType("GameLogic." + name));
         private static T Field<T>(object owner, string name) => (T)owner.GetType()

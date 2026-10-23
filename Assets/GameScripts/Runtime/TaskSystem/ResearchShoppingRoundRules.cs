@@ -22,7 +22,7 @@ namespace GameLogic
             new[] { 97, 98, 99, 100 },
             new[] { 131, 132 },
             new[] { 145, 146 },
-            new[] { 71, 72, 73, 74 }
+            new[] { 63, 64, 65, 66 } // DongFangBaicha: the shelf's Chenpi white tea, matching its task icon.
         };
 
         /// <summary>Return the shopping-task ID for any permitted instance of a research SKU.</summary>

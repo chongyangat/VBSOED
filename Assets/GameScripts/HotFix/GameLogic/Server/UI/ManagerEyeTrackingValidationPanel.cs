@@ -207,14 +207,8 @@ namespace GameLogic
 
         private void FitToAvailableSpace()
         {
-            RectTransform parent = transform as RectTransform;
-            float availableWidth = parent != null && parent.rect.width > 0f ? parent.rect.width : 1920f;
-            float availableHeight = parent != null && parent.rect.height > 0f ? parent.rect.height : 1080f;
-            float width = m_Expanded ? 760f : 420f;
-            float scale = Mathf.Min(1f, Mathf.Max(0.1f, (availableWidth - 68f) / width),
-                Mathf.Max(0.1f, (availableHeight * 0.68f - 86f) / (m_Expanded ? 354f : 48f)));
-            m_RootRect.localScale = Vector3.one * scale;
-            m_RootRect.sizeDelta = new Vector2(width, m_Expanded ? 354f : 48f);
+            ManagerOperatorPanelLayout.Fit(m_RootRect,
+                new Vector2(m_Expanded ? 760f : 420f, m_Expanded ? 354f : 48f), 58f);
         }
 
         private void Build()

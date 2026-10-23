@@ -29,15 +29,17 @@ internal static class Program
         Check(targets.Length == 5, "Research scene still has five shopping tasks");
         Check(targets.Select(row => row.Id).SequenceEqual(new[] { 5, 6, 7, 8, 9 }), "Task identity is unchanged");
         Check(targets.All(row => row.RequiredCounts == 1), "All five required counts are one");
-        int[][] expectedIds = { new[] { 25, 26 }, new[] { 97, 98, 99, 100 }, new[] { 131, 132 }, new[] { 145, 146 }, new[] { 71, 72, 73, 74 } };
+        int[][] expectedIds = { new[] { 25, 26 }, new[] { 97, 98, 99, 100 }, new[] { 131, 132 }, new[] { 145, 146 }, new[] { 63, 64, 65, 66 } };
         for (int i = 0; i < targets.Length; i++)
         {
             Check(targets[i].ProductIdsList.OrderBy(id => id).SequenceEqual(expectedIds[i]), "All matching product copies remain allowed");
             foreach (int productId in expectedIds[i])
                 Check(ResearchShoppingRoundRules.GetTargetTaskId(productId) == i + 5, "Each equivalent product instance maps to its research shopping task");
         }
-        foreach (int productId in new[] { int.MinValue, -1, 0, 1, 24, 27, 70, 75, 96, 101, 130, 133, 144, 147, int.MaxValue })
+        foreach (int productId in new[] { int.MinValue, -1, 0, 1, 24, 27, 62, 67, 70, 71, 72, 73, 74, 75, 96, 101, 130, 133, 144, 147, int.MaxValue })
             Check(ResearchShoppingRoundRules.GetTargetTaskId(productId) == -1, "Non-target product never maps to a research task");
+
+        CheckTeaTarget(root, targets[4]);
 
         CheckRoundRules(targets.Select(row => new TaskVo(row.Id, "Product " + row.Id,
             string.Join(",", row.ProductIdsList), row.ProImgPath, row.RequiredCounts, 0, row.GroupId)).ToList());
@@ -75,16 +77,41 @@ internal static class Program
         list.UpdateTaskProgressByTargetObj(101, -1);
         Check(list.m_TaskList[0].progress == 0 && list.m_TaskList[0].Status == ETaskStatus.UnCompleted, "Removing the correct product reverses completion as before");
 
-        var scope = Target("25,26,97,98,99,100,131,132,145,146,71,72,73,74");
-        for (int i = 0; i < 1000; i++) scope.MatchesTarget(74);
+        var scope = Target("25,26,97,98,99,100,131,132,145,146,63,64,65,66");
+        for (int i = 0; i < 1000; i++) scope.MatchesTarget(66);
         long before = GC.GetAllocatedBytesForCurrentThread();
         int matches = 0;
-        for (int i = 0; i < 10000; i++) if (scope.MatchesTarget(74)) matches++;
+        for (int i = 0; i < 10000; i++) if (scope.MatchesTarget(66)) matches++;
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Check(matches == 10000 && allocated == 0, $"Matching has no managed allocation after warmup (observed {allocated} bytes)");
         BasketSmoke.Run(Check, targets.Select(row => new TaskVo(row.Id, "Product " + row.Id,
             string.Join(",", row.ProductIdsList), row.ProImgPath, row.RequiredCounts, 0, row.GroupId)).ToList());
         Console.WriteLine($"PASS: {checks} checks. Production task rules, configuration, exact ID matching, and Quest-side shopping-basket accounting. No Unity physics, networking or headset execution is simulated.");
+    }
+
+    private static void CheckTeaTarget(string root, cfg.SupermaketTasks tea)
+    {
+        var inventoryBytes = File.ReadAllBytes(Path.Combine(root, "Assets/AssetRaw/Configs/bytes/tbproductslist.bytes"));
+        var reader = new Luban.ByteBuf(inventoryBytes);
+        var inventory = new cfg.TbProductsList(reader);
+        Check(reader.ReaderIndex == inventoryBytes.Length, "Production product table consumes the complete inventory");
+        const string prefab = "Assets/AssetRaw/Actor/Products/Products(1)/Prefabs/DongFangBaicha.prefab";
+        const string icon = "Assets/AssetRaw/Actor/Products/Icons/DongFangBaicha.png";
+        Check(tea.ProImgPath == icon, "White-tea task uses the matching new icon rather than the old ordinary-oolong photo");
+        foreach (int id in tea.ProductIdsList)
+        {
+            var product = inventory.Get(id);
+            Check(product.Obj.PrefabPath == prefab && product.Obj.Name.StartsWith("DongFangBaicha", StringComparison.Ordinal),
+                "Each allowed tea ID resolves to the actual shelf white-tea prefab");
+        }
+        Check(File.Exists(Path.Combine(root, prefab)), "Target prefab exists");
+        Check(File.Exists(Path.Combine(root, icon)), "Target icon exists");
+        var tasks = new List<TaskVo> { new TaskVo(tea.Id, "tea", string.Join(",", tea.ProductIdsList), tea.ProImgPath, 1, 0, tea.GroupId) };
+        var list = new TaskList(); list.AddList(tasks);
+        list.UpdateTaskProgressByTargetObj(71, 1);
+        Check(list.m_TaskList[0].progress == 0, "Old black-oolong instances no longer complete the white-tea task");
+        list.UpdateTaskProgressByTargetObj(66, 1);
+        Check(list.m_TaskList[0].progress == 1, "Any allowed white-tea copy completes the replacement task");
     }
 
     private static void CheckRoundRules(List<TaskVo> tasks)

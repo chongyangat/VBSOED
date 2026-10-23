@@ -12,6 +12,10 @@
     <Compile Include="../../Assets/GameScripts/HotFix/GameLogic/Main/CashRegister/ShoppingBasket.cs" Link="Production/ShoppingBasket.cs" />
     <Compile Include="../../Assets/GameScripts/HotFix/GameProto/Config/Gen/SupermaketTasks.cs" Link="Production/SupermaketTasks.cs" />
     <Compile Include="../../Assets/GameScripts/HotFix/GameProto/Config/Gen/TbSupermaketTasks.cs" Link="Production/TbSupermaketTasks.cs" />
+    <Compile Include="../../Assets/GameScripts/HotFix/GameProto/Config/Gen/ProductsList.cs" Link="Production/ProductsList.cs" />
+    <Compile Include="../../Assets/GameScripts/HotFix/GameProto/Config/Gen/TbProductsList.cs" Link="Production/TbProductsList.cs" />
+    <Compile Include="../../Assets/GameScripts/HotFix/GameProto/Config/Gen/ObjBase.cs" Link="Production/ObjBase.cs" />
+    <Compile Include="../../Assets/GameScripts/HotFix/GameProto/Config/Gen/vector3.cs" Link="Production/vector3.cs" />
     <Compile Include="../../Assets/GameScripts/HotFix/GameProto/LubanLib/ByteBuf.cs" Link="Production/ByteBuf.cs" />
     <Compile Include="../../Assets/GameScripts/HotFix/GameProto/LubanLib/BeanBase.cs" Link="Production/BeanBase.cs" />
     <Compile Include="../../Assets/GameScripts/HotFix/GameProto/LubanLib/StringUtil.cs" Link="Production/StringUtil.cs" />

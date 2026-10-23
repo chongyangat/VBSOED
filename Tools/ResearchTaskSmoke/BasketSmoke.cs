@@ -47,7 +47,7 @@ internal static class BasketSmoke
         f.Remove(other);
         check(f.Events.Calls.Count == calls, "Non-target removal does not debit a research task");
 
-        int[][] orders = { new[] { 71, 145, 25, 131, 97 }, new[] { 97, 131, 25, 145, 71 } };
+        int[][] orders = { new[] { 63, 145, 25, 131, 97 }, new[] { 97, 131, 25, 145, 66 } };
         foreach (int[] order in orders)
         {
             f = new Fixture(definitions);
