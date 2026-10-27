@@ -74,6 +74,7 @@ namespace GameLogic
             m_Open = true; m_Expanded = false; m_Message = "";
             m_Launcher.SetActive(true); m_Window.SetActive(false);
             Refresh();
+            Debug.Log("[VisionSimulationUI] Configuration controls initialized.");
 #endif
         }
 
@@ -110,6 +111,7 @@ namespace GameLogic
             m_Launcher.SetActive(m_Open);
             ManagerOperatorPanelFocus.BringToFront(expanded ? m_Window : m_Launcher);
             Refresh();
+            if (expanded) Debug.Log("[VisionSimulationUI] Configuration panel opened.");
         }
 
         private void Build()
@@ -259,7 +261,11 @@ namespace GameLogic
                 m_Message = manager.Apply(profile, directory) ? "" : manager.DisplayMessage;
                 m_Profile = profile;
             }
-            catch (Exception e) { m_Message = "无法应用：" + e.Message; }
+            catch (Exception e)
+            {
+                m_Message = "无法应用：" + e.Message;
+                Debug.LogException(e);
+            }
             Refresh();
         }
 
@@ -359,13 +365,18 @@ namespace GameLogic
                 bool fresh = statusAgeMs >= 0 && statusAgeMs < VisionSimulationProtocol.HeartbeatTimeoutSeconds * 1000;
                 string confirmation = manager.IsPending ? "上次确认（等待新回执）：" : manager.IsActive && fresh ? "Quest确认：" : "最后确认（非实时）：";
                 string state = s.Rendering ? "正在渲染" : s.Suspended ? "已暂停" : s.Enabled ? "已启用，等待有效渲染" : "已关闭";
+                if (manager.IsActive && fresh && !s.Rendering)
+                {
+                    state = s.Suspended ? "已暂停，当前未显示效果" : "未显示效果（仅收到配置）";
+                    statusColor = new Color(1, .65f, .25f);
+                }
                 VisionSimulationPerformanceWarning warning = VisionSimulationBudgetGuard.ClassifyWarning(s.Fps, s.GpuFrameMs);
                 string performance = warning == VisionSimulationPerformanceWarning.Severe ? "严重性能告警：建议立即关闭" :
                     warning == VisionSimulationPerformanceWarning.High ? "性能告警：请评估是否关闭" :
                     s.Fps <= 0 || float.IsNaN(s.Fps) || float.IsInfinity(s.Fps) ? "帧率不可用，请观察受试者状态" : "未达性能告警阈值";
                 if (warning != VisionSimulationPerformanceWarning.None)
                     statusColor = warning == VisionSimulationPerformanceWarning.Severe ? new Color(1, .35f, .25f) : new Color(1, .8f, .3f);
-                text += "\n" + confirmation + state
+                text = confirmation + state + "\n" + text
                     + " · FPS " + Metric(s.Fps, "0.0") + " · GPU " + Metric(s.GpuFrameMs, "0.00") + " ms"
                     + " · 左眼 " + (s.LeftRendering ? "渲染" : "旁路") + " · 右眼 " + (s.RightRendering ? "渲染" : "旁路")
                     + "\n" + performance + "（不自动降档/停用） · " + s.EffectiveQuality

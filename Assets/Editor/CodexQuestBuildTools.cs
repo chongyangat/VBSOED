@@ -124,7 +124,8 @@ namespace Codex.Editor
             {
                 ValidateHybridClrConfiguration();
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-                HybridCLR.Editor.Commands.PrebuildCommand.GenerateAll();
+                using (QuestVisionSimulationBuildGuard.BeginBuildScope())
+                    HybridCLR.Editor.Commands.PrebuildCommand.GenerateAll();
                 Debug.Log("[CodexQuestBuild] HybridCLR Generate/All completed successfully.");
             }
             finally
@@ -382,14 +383,17 @@ namespace Codex.Editor
                     PlayerSettings.productName = temporaryProductName;
                 }
 
-                report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                using (QuestVisionSimulationBuildGuard.BeginBuildScope())
                 {
-                    scenes = scenes,
-                    locationPathName = outputPath,
-                    targetGroup = BuildTargetGroup.Android,
-                    target = BuildTarget.Android,
-                    options = buildOptions
-                });
+                    report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                    {
+                        scenes = scenes,
+                        locationPathName = outputPath,
+                        targetGroup = BuildTargetGroup.Android,
+                        target = BuildTarget.Android,
+                        options = buildOptions
+                    });
+                }
             }
             finally
             {

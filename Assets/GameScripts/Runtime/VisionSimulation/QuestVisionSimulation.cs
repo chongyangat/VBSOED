@@ -3,6 +3,7 @@ using GameLogic;
 using Mirror;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.XR;
 
 namespace GameMain
 {
@@ -150,6 +151,12 @@ namespace GameMain
             if (!VisionSimulationProtocol.TryParse(control.ProfileJson, out var profile, out string reason))
             { Reject(control, reason); return; }
             if (!NetworkClient.ready) { Reject(control, "Quest尚未就绪。"); return; }
+            if (profile.HasEffect && XRSettings.stereoRenderingMode != XRSettings.StereoRenderingMode.MultiPass)
+            {
+                Reject(control, "当前 Quest 程序使用 " + XRSettings.stereoRenderingMode
+                    + "，视觉模拟需要 MultiPass；请安装已修复的 Quest APK。当前未启用效果。");
+                return;
+            }
             GazeDataSender source = null;
             OVRCameraRig rig = null;
             if (profile.HasEffect && !TryFindSource(out source, out rig, out reason))

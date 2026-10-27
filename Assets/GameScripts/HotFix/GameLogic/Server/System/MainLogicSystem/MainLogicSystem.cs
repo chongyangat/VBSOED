@@ -1562,9 +1562,10 @@ namespace GameLogic
             if (scaler != null)
             {
                 scaler.uiScaleMode = UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
-                scaler.referenceResolution = new Vector2(1920f, 1080f);
+                scaler.referenceResolution = PCManagerCanvasLayout.ReferenceSize;
                 scaler.screenMatchMode = UnityEngine.UI.CanvasScaler.ScreenMatchMode.Expand;
-                Log.Info("PC UI: fit 1920x1080 reference area with CanvasScaler Expand.");
+                PCManagerCanvasLayout.Install(uiRoot);
+                Log.Info("PC UI: fit centered 1920x1080 forms and toolbar; letterbox surplus window area.");
             }
             else
             {

@@ -122,6 +122,8 @@ namespace GameMain
                 Append("ApplyRequested", DisplayMessage);
                 quest.Send(new VisionSimulationControl { Version = VisionSimulationProtocol.Version,
                     Session = m_Session, Revision = m_Revision, Command = VisionSimulationCommand.Apply, ProfileJson = json });
+                Debug.Log("[VisionSimulation] Apply sent: session=" + m_Session + ", revision=" + m_Revision
+                    + ", profile=" + frozen.Name + ", hash=" + m_ExpectedHash + ", log=" + OutputPath);
                 return true;
             }
             catch (Exception e) { Fail("应用视觉配置失败：" + e.Message, true); return false; }
@@ -149,7 +151,12 @@ namespace GameMain
 #endif
         }
 
-        private bool Refuse(string reason) { DisplayMessage = reason; return false; }
+        private bool Refuse(string reason)
+        {
+            DisplayMessage = reason;
+            Debug.LogWarning("[VisionSimulation] Apply refused: " + reason);
+            return false;
+        }
 
 #if MANAGER_SERVER
         private void Update()
@@ -197,11 +204,21 @@ namespace GameMain
             { Fail("Quest确认的配置摘要与发送内容不一致，已停止。", true); return; }
             if (m_Stopping && (status.Enabled || status.Rendering))
             { Fail("Quest未确认效果关闭，继续由失联保护停用。", true); return; }
+            // Log acknowledgements and rendering transitions, not the periodic FPS telemetry.
+            // The UI may be hidden when troubleshooting a packaged manager on another computer.
+            bool stateChanged = IsPending || !HasStatus || Status.Enabled != status.Enabled ||
+                Status.Rendering != status.Rendering || Status.Suspended != status.Suspended ||
+                Status.LeftRendering != status.LeftRendering || Status.RightRendering != status.RightRendering;
             m_LastContact = Time.realtimeSinceStartupAsDouble;
             LastStatusPcUnixMs = UDPClockSync.GetLocalUnixTimeMsD();
             Status = status; HasStatus = true; IsPending = false;
             IsActive = !m_Stopping && m_RequestedEnabled && status.Enabled;
-            DisplayMessage = m_Stopping ? "Quest已确认视觉模拟关闭。" : status.Reason;
+            DisplayMessage = m_Stopping ? "Quest已确认视觉模拟关闭。" :
+                status.Enabled && !status.Rendering ? "Quest已接收配置，但尚未显示视觉效果。" + status.Reason : status.Reason;
+            if (stateChanged)
+                Debug.Log("[VisionSimulation] Quest status: session=" + m_Session + ", revision=" + m_Revision
+                    + ", enabled=" + status.Enabled + ", rendering=" + status.Rendering + ", suspended=" + status.Suspended
+                    + ", left=" + status.LeftRendering + ", right=" + status.RightRendering + ", reason=" + DisplayMessage);
             try { Append("QuestStatus", DisplayMessage); }
             catch (Exception e) { Fail("视觉模拟状态无法写盘：" + e.Message, true); return; }
             // Disabled or rejected by a safety gate never silently re-arms when conditions recover.
@@ -230,6 +247,7 @@ namespace GameMain
 #endif
             IsActive = IsPending = false; m_Stopping = true;
             DisplayMessage = reason;
+            Debug.LogWarning("[VisionSimulation] Control ended: " + reason);
             try { Append("ControlEnded", reason); } catch (Exception e) { Debug.LogWarning("Vision log: " + e.Message); }
             CloseLog();
         }

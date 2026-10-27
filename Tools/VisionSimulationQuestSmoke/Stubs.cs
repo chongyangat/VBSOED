@@ -46,6 +46,14 @@ namespace UnityEngine
         public static T FromJson<T>(string value) => System.Text.Json.JsonSerializer.Deserialize<T>(value, Options);
     }
 }
+namespace UnityEngine.XR
+{
+    public static class XRSettings
+    {
+        public enum StereoRenderingMode { MultiPass, SinglePass, SinglePassInstanced, SinglePassMultiview }
+        public static StereoRenderingMode stereoRenderingMode = StereoRenderingMode.MultiPass;
+    }
+}
 namespace UnityEngine.SceneManagement
 {
     public struct Scene { }

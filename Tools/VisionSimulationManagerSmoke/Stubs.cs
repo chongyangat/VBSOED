@@ -43,7 +43,11 @@ namespace UnityEngine
         public T AddComponent<T>() where T : MonoBehaviour, new() => new T { gameObject = this };
     }
     public static class Time { public static double realtimeSinceStartupAsDouble; }
-    public static class Debug { public static void LogWarning(object value) { } }
+    public static class Debug
+    {
+        public static void Log(object value) { }
+        public static void LogWarning(object value) { }
+    }
     // Host substitutes only; actual Unity JsonUtility and Mirror Weaver are verified separately.
     public static class JsonUtility
     {

@@ -60,6 +60,14 @@ namespace Codex.Editor
             foreach (TeaCue cue in AdditionalProducts) ExportIcon(cue, 0);
         }
 
+        [MenuItem("Tools/Codex/Export Color Correct Shopping Icons")]
+        public static void ExportColorCorrectShoppingIcons()
+        {
+            ValidatePreviewColorRoundTrip();
+            ExportResearchTeaIcons();
+            ExportResearchProductIcons();
+        }
+
         [MenuItem("Tools/Codex/Export Layout Shopping Tea Icons")]
         public static void ExportResearchTeaIcons()
         {
@@ -149,7 +157,8 @@ namespace Codex.Editor
                 preview.camera.farClipPlane = 10f;
                 preview.camera.clearFlags = CameraClearFlags.SolidColor;
                 preview.camera.backgroundColor = Color.clear;
-                preview.camera.allowHDR = false;
+                // Keep linear precision until the one explicit sRGB conversion for PNG output.
+                preview.camera.allowHDR = true;
                 preview.camera.allowMSAA = false;
                 preview.camera.transform.position = bounds.center + direction * 1f;
                 preview.camera.transform.LookAt(bounds.center, Vector3.up);
@@ -184,18 +193,7 @@ namespace Codex.Editor
                 var rendered = preview.EndPreview() as RenderTexture;
                 previewOpen = false;
                 if (rendered == null) throw new InvalidOperationException("Unity preview render returned no texture; run with graphics enabled.");
-                RenderTexture previous = RenderTexture.active;
-                try
-                {
-                    RenderTexture.active = rendered;
-                    // EndStaticPreview discards transparency. BeginPreview can allocate a
-                    // larger target on high-DPI Windows displays: read the entire target,
-                    // rather than cropping its lower-left Size x Size logical pixels.
-                    result = new Texture2D(rendered.width, rendered.height, TextureFormat.RGBA32, false);
-                    result.ReadPixels(new Rect(0, 0, rendered.width, rendered.height), 0, 0);
-                    result.Apply();
-                }
-                finally { RenderTexture.active = previous; }
+                result = ReadPreviewAsSrgb(rendered);
                 ValidateRenderedImage(result);
                 Texture2D cropped = CropTransparentPadding(result);
                 UnityEngine.Object.DestroyImmediate(result);
@@ -209,6 +207,116 @@ namespace Codex.Editor
                 if (previewOpen) preview.EndPreview();
                 preview.Cleanup();
                 foreach (var material in previewMaterials.Values) UnityEngine.Object.DestroyImmediate(material);
+            }
+        }
+
+        private static Texture2D ReadPreviewAsSrgb(RenderTexture rendered)
+        {
+            RenderTexture previous = RenderTexture.active;
+            Texture2D raw = null;
+            try
+            {
+                RenderTexture.active = rendered;
+                // Unity 2022.3 PreviewRenderUtility returns a linear UNorm/float target.
+                // ReadPixels does not perform the display conversion used by EndStaticPreview.
+                // Preserve the entire high-DPI target and alpha, and encode RGB exactly once.
+                raw = new Texture2D(rendered.width, rendered.height, TextureFormat.RGBAFloat, false, true);
+                raw.ReadPixels(new Rect(0, 0, rendered.width, rendered.height), 0, 0);
+                raw.Apply();
+                Color[] colors = raw.GetPixels();
+                bool encodeSrgb = QualitySettings.activeColorSpace == ColorSpace.Linear && !rendered.sRGB;
+                var bytes = new Color32[colors.Length];
+                for (int i = 0; i < colors.Length; ++i)
+                {
+                    Color color = colors[i];
+                    if (encodeSrgb)
+                    {
+                        color.r = Mathf.LinearToGammaSpace(color.r);
+                        color.g = Mathf.LinearToGammaSpace(color.g);
+                        color.b = Mathf.LinearToGammaSpace(color.b);
+                    }
+                    bytes[i] = color;
+                }
+                var result = new Texture2D(rendered.width, rendered.height, TextureFormat.RGBA32, false, false);
+                result.SetPixels32(bytes);
+                result.Apply();
+                Debug.Log("[ShoppingTeaIcon] PNG RGB encoding: " + (encodeSrgb ? "linear to sRGB" : "already sRGB/gamma")
+                    + "; alpha preserved; source format=" + rendered.graphicsFormat);
+                return result;
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                if (raw != null) UnityEngine.Object.DestroyImmediate(raw);
+            }
+        }
+
+        public static void ValidatePreviewColorRoundTrip()
+        {
+            var expected = new[] { new Color32(128, 128, 128, 255), new Color32(34, 101, 207, 255),
+                new Color32(223, 55, 89, 255), new Color32(41, 182, 67, 255) };
+            var texture = new Texture2D(4, 1, TextureFormat.RGBA32, false, false) { filterMode = FilterMode.Point };
+            texture.SetPixels32(expected);
+            texture.Apply();
+            var material = new Material(Shader.Find("Unlit/Texture")) { mainTexture = texture };
+            var mesh = new Mesh();
+            mesh.vertices = new[] { new Vector3(-1, -0.5f, 0), new Vector3(-1, 0.5f, 0),
+                new Vector3(1, 0.5f, 0), new Vector3(1, -0.5f, 0) };
+            mesh.uv = new[] { new Vector2(0, 0), new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0) };
+            mesh.triangles = new[] { 0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0 };
+            mesh.RecalculateBounds();
+            var preview = new PreviewRenderUtility();
+            Texture2D image = null, decoded = null;
+            bool open = false;
+            try
+            {
+                preview.camera.orthographic = true;
+                preview.camera.orthographicSize = 0.75f;
+                preview.camera.nearClipPlane = 0.01f;
+                preview.camera.farClipPlane = 10f;
+                preview.camera.allowHDR = true;
+                preview.camera.allowMSAA = false;
+                preview.camera.backgroundColor = Color.clear;
+                preview.camera.clearFlags = CameraClearFlags.SolidColor;
+                preview.camera.transform.position = new Vector3(0, 0, 2);
+                preview.camera.transform.LookAt(Vector3.zero);
+                preview.BeginPreview(new Rect(0, 0, 512, 256), GUIStyle.none); open = true;
+                preview.DrawMesh(mesh, Matrix4x4.identity, material, 0);
+                preview.Render();
+                var rendered = preview.EndPreview() as RenderTexture; open = false;
+                if (rendered == null) throw new InvalidOperationException("Color validation needs a graphics device.");
+                image = ReadPreviewAsSrgb(rendered);
+                byte[] png = image.EncodeToPNG();
+                decoded = new Texture2D(2, 2);
+                if (!decoded.LoadImage(png)) throw new InvalidOperationException("PNG color validation decode failed.");
+                for (int i = 0; i < expected.Length; ++i)
+                {
+                    Vector3 screen = preview.camera.WorldToViewportPoint(new Vector3(-0.75f + i * 0.5f, 0, 0));
+                    Color32 actual = decoded.GetPixel(Mathf.RoundToInt(screen.x * (decoded.width - 1)),
+                        Mathf.RoundToInt(screen.y * (decoded.height - 1)));
+                    Color32 wanted = expected[i];
+                    if (Math.Abs(actual.r - wanted.r) > 3 || Math.Abs(actual.g - wanted.g) > 3
+                        || Math.Abs(actual.b - wanted.b) > 3 || actual.a != 255)
+                        throw new InvalidOperationException("Shopping PNG color round trip failed: swatch " + i
+                            + " expected=" + wanted + " actual=" + actual);
+                }
+                if (((Color32)decoded.GetPixel(0, 0)).a != 0)
+                    throw new InvalidOperationException("Shopping PNG transparency was lost.");
+                Directory.CreateDirectory(OutputDirectory);
+                File.WriteAllBytes(Path.Combine(OutputDirectory, "color-roundtrip.png"), png);
+                File.WriteAllText(Path.Combine(OutputDirectory, "color-roundtrip.txt"),
+                    "PASS: four sRGB source swatches survive preview -> PNG -> decode within 3/255 per channel; alpha preserved.\n");
+                Debug.Log("[ShoppingTeaIcon] PASS source texture / preview / PNG sRGB color round trip, alpha preserved.");
+            }
+            finally
+            {
+                if (open) preview.EndPreview();
+                preview.Cleanup();
+                if (image != null) UnityEngine.Object.DestroyImmediate(image);
+                if (decoded != null) UnityEngine.Object.DestroyImmediate(decoded);
+                UnityEngine.Object.DestroyImmediate(mesh);
+                UnityEngine.Object.DestroyImmediate(material);
+                UnityEngine.Object.DestroyImmediate(texture);
             }
         }
 

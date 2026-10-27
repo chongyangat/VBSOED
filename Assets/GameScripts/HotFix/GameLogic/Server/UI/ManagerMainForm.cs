@@ -177,6 +177,11 @@ namespace GameLogic
 
         private bool m_PerformanceRecordingPending;
         private string m_PendingPerformanceFolderPath = string.Empty;
+        private bool m_PerformanceRecordingRequested;
+        private float m_NextPerformanceRecordingRetry;
+        private TextMeshProUGUI m_RecordingStatus;
+        private string m_PerformanceRecordingWarning;
+        private bool m_FormalRecordingActive;
 
         /// <summary>
         /// 当前实验结束时是否需要归档 Unity 日志。
@@ -234,6 +239,67 @@ namespace GameLogic
 
         private void OnStartStopRecord(bool isOn)
         {
+            Log.Info($"[ExperimentRecording] Record clicked: {isOn}; Performance={m_PerformanceMonitorToggle != null && m_PerformanceMonitorToggle.isOn}.");
+            try
+            {
+                OnStartStopRecordCore(isOn);
+            }
+            catch (Exception exception)
+            {
+                // Optional diagnostics or a failing writer must not leave a live
+                // toggle/timer claiming that a session was successfully opened.
+                Log.Error("[ExperimentRecording] " + (isOn ? "Start" : "Stop") + " failed: " + exception);
+                RunRecordingCleanup("performance", StopPerformanceMonitorAndExport);
+                RunRecordingCleanup("products", StopProductMovementRecorderAndExport);
+                RunRecordingCleanup("Quest pose", StopQuestPoseRecorderAndExport);
+                RunRecordingCleanup("hand pose", RequestStopHandRigidPoseRecording);
+                if (!string.IsNullOrEmpty(m_CurrentSchemeFolderPath))
+                    RunRecordingCleanup("scheme/eyes", () => GameEvent.EventMgr.GetInterface<IActorLogicEvent_Scheme>()
+                        .SaveComplete(m_SavedPathText.text));
+                RunRecordingCleanup("log archive", ArchiveUnityLog);
+                m_FormalRecordingActive = false;
+                m_RecordToggle.SetIsOnWithoutNotify(false);
+                m_StartRecordText.SetActive(true);
+                m_StopRecordText.SetActive(false);
+                if (m_PerformanceMonitorToggle != null) m_PerformanceMonitorToggle.interactable = true;
+                ShowRecordingStatus("Recording failed: " + exception.Message, true);
+            }
+        }
+
+        private static void RunRecordingCleanup(string name, Action cleanup)
+        {
+            try { cleanup(); }
+            catch (Exception exception) { Log.Error("[ExperimentRecording] Cleanup " + name + " failed: " + exception); }
+        }
+
+        private void ShowRecordingStatus(string message, bool problem = false)
+        {
+            if (m_RecordingStatus == null && m_RecordTime != null)
+            {
+                var go = new GameObject("RecordingStatus", typeof(RectTransform), typeof(CanvasRenderer), typeof(TextMeshProUGUI));
+                go.transform.SetParent(m_RecordTime.transform.parent, false);
+                go.layer = m_RecordTime.gameObject.layer;
+                m_RecordingStatus = go.GetComponent<TextMeshProUGUI>();
+                m_RecordingStatus.font = m_RecordTime.font;
+                m_RecordingStatus.fontSize = 14;
+                m_RecordingStatus.raycastTarget = false;
+                m_RecordingStatus.enableWordWrapping = true;
+                m_RecordingStatus.overflowMode = TextOverflowModes.Ellipsis;
+                m_RecordingStatus.alignment = TextAlignmentOptions.TopLeft;
+                var rect = (RectTransform)go.transform;
+                rect.anchorMin = new Vector2(0, 0);
+                rect.anchorMax = new Vector2(1, 0);
+                rect.pivot = new Vector2(0.5f, 1);
+                rect.anchoredPosition = new Vector2(-80, -3);
+                rect.sizeDelta = new Vector2(160, 38);
+            }
+            if (m_RecordingStatus == null) return;
+            m_RecordingStatus.text = message ?? string.Empty;
+            m_RecordingStatus.color = problem ? new Color(1f, 0.78f, 0.35f) : new Color(0.65f, 0.9f, 0.92f);
+        }
+
+        private void OnStartStopRecordCore(bool isOn)
+        {
             string savePath = string.Empty;
             EyeMotionCalibrationManager calibration = EyeMotionCalibrationManager.Instance;
             EyeTrackingValidationManager validation = EyeTrackingValidationManager.Instance;
@@ -248,12 +314,14 @@ namespace GameLogic
                 if (!MainLogicSystem.ProductLayoutRecordingAllowed)
                 {
                     Log.Warning("Recording blocked: " + MainLogicSystem.ProductLayoutStatus);
+                    ShowRecordingStatus("Recording blocked: " + MainLogicSystem.ProductLayoutStatus, true);
                     m_RecordToggle.SetIsOnWithoutNotify(false);
                     return;
                 }
                 if (QuestSystemEyeCalibrationGate.IsBusy)
                 {
                     Log.Warning("Finish and exit Quest system eye calibration before starting Recording.");
+                    ShowRecordingStatus("Finish and exit Quest system eye calibration before Recording.", true);
                     m_RecordToggle.SetIsOnWithoutNotify(false);
                     m_QuestSystemEyeCalibrationPanel?.ShowBlocked();
                     return;
@@ -262,6 +330,7 @@ namespace GameLogic
                 {
                     const string reason = "Previous Palm/Wrist recording is still closing. Wait before starting the next Recording.";
                     Log.Warning(reason);
+                    ShowRecordingStatus(reason, true);
                     m_RecordToggle.SetIsOnWithoutNotify(false);
                     m_EyeMotionCalibrationPanel?.ShowRecordingBlocked(reason);
                     m_EyeTrackingValidationPanel?.ShowRecordingBlocked(reason);
@@ -286,6 +355,7 @@ namespace GameLogic
                             validationRunning ? validation.RecordingDirectory : null, out string directoryProblem))
                 {
                     Log.Warning(directoryProblem);
+                    ShowRecordingStatus(directoryProblem, true);
                     m_RecordToggle.SetIsOnWithoutNotify(false);
                     m_EyeMotionCalibrationPanel?.ShowRecordingBlocked(directoryProblem);
                     m_EyeTrackingValidationPanel?.ShowRecordingBlocked(directoryProblem);
@@ -296,6 +366,7 @@ namespace GameLogic
                 m_CurrentSchemeFolderPath = string.Empty;
                 m_PerformanceRecordingPending = false;
                 m_PendingPerformanceFolderPath = string.Empty;
+                m_PerformanceRecordingWarning = null;
                 // 重置时间
                 ResetRecordData();
 
@@ -304,14 +375,24 @@ namespace GameLogic
                 PrepareUnityLogArchive();
 
                 // 如果性能监控Toggle勾选，则启动性能监控
-                bool shouldRecordPerformance =
+                m_PerformanceRecordingRequested =
                     m_PerformanceMonitorToggle != null && m_PerformanceMonitorToggle.isOn;
-                if (shouldRecordPerformance && !StartPerformanceMonitor())
+                if (m_PerformanceRecordingRequested)
                 {
-                    Log.Error("Performance recording could not start because the network monitor is unavailable.");
-                    CancelUnityLogArchive();
-                    m_RecordToggle.SetIsOnWithoutNotify(false);
-                    return;
+                    try
+                    {
+                        if (!StartPerformanceMonitor())
+                            throw new InvalidOperationException("Network performance monitor is unavailable.");
+                    }
+                    catch (Exception exception)
+                    {
+                        // Performance is an optional diagnostic stream, not a
+                        // prerequisite for eye, product, layout and pose capture.
+                        RunRecordingCleanup("partial performance initialization", StopPerformanceMonitorAndExport);
+                        m_PerformanceRecordingRequested = false;
+                        m_PerformanceRecordingWarning = "Performance unavailable; experiment data still recording.";
+                        Log.Error("[ExperimentRecording] Optional performance initialization failed; continuing core recording: " + exception);
+                    }
                 }
 
                 // Quest HMD, eyes and Palm/Wrist all use this same time mapping,
@@ -330,6 +411,7 @@ namespace GameLogic
             }
             else
             {
+                m_FormalRecordingActive = false;
                 calibration?.AnnotateFormalRecording("RecordStopped", m_CurrentSchemeFolderPath);
                 validation?.AnnotateFormalRecording("RecordStopped", m_CurrentSchemeFolderPath);
                 // 停止性能监控并导出数据
@@ -346,32 +428,47 @@ namespace GameLogic
             //
             m_StartRecordText.SetActive(!isOn);
             m_StopRecordText.SetActive(isOn);
+            if (m_PerformanceMonitorToggle != null) m_PerformanceMonitorToggle.interactable = !isOn;
 
             // 发送事件
             var schemeEvent = GameEvent.EventMgr.GetInterface<IActorLogicEvent_Scheme>();
             if (isOn)
             {
                 schemeEvent.SaveStart(m_SavedPathText.text);
+                if (string.IsNullOrEmpty(m_CurrentSchemeFolderPath) || !Directory.Exists(m_CurrentSchemeFolderPath))
+                    throw new IOException("The experiment session folder was not opened. See Player.log for details.");
+                if (m_ProductMovementRecorder == null || !m_ProductMovementRecorder.IsRecording ||
+                    m_QuestPoseRecorder == null || !m_QuestPoseRecorder.IsRecording ||
+                    m_HandRigidPoseWriter == null || !m_HandRigidPoseWriter.IsRecording ||
+                    !File.Exists(m_ProductMovementRecorder.LayoutEventFilePath) ||
+                    Directory.GetFiles(m_CurrentSchemeFolderPath, "*.vbsoedtd").Length != 1)
+                    throw new IOException("Required experiment files were not opened. See Player.log for details.");
+                var gazeWriters = UnityEngine.Object.FindObjectsOfType(typeof(GazeDataSaver));
+                if (gazeWriters.Length != 1 || !((GazeDataSaver)gazeWriters[0]).IsRecording ||
+                    Directory.GetFiles(m_CurrentSchemeFolderPath, "EyesTracking_*.csv").Length != 1)
+                    throw new IOException("The eye-data writer did not start. See Player.log for details.");
                 calibration?.AnnotateFormalRecording("RecordStarted", m_CurrentSchemeFolderPath);
                 validation?.AnnotateFormalRecording("RecordStarted", m_CurrentSchemeFolderPath);
 
-                // SchemeSys normally creates a timestamped session folder and
-                // synchronously invokes OnSchemeFolderCreated. Keep a direct
-                // fallback path, but defer opening the performance CSV until clock
-                // synchronization is measurement-ready.
-                if (m_PerformanceMonitorToggle != null &&
-                    m_PerformanceMonitorToggle.isOn &&
+                // Open the diagnostic stream with this session, including the
+                // pre-sync interval. Each row already carries clock validity.
+                if (m_PerformanceRecordingRequested &&
                     m_PerformanceMonitor != null &&
                     !m_PerformanceMonitor.IsRecording &&
                     string.IsNullOrEmpty(m_PendingPerformanceFolderPath))
                 {
-                    SchedulePerformanceRecording(savePath, "scheme-folder event was not received");
+                    SchedulePerformanceRecording(m_CurrentSchemeFolderPath, "scheme-folder performance start fallback");
                 }
+                ShowRecordingStatus(m_PerformanceRecordingWarning ?? "Recording to: " + m_CurrentSchemeFolderPath,
+                    !string.IsNullOrEmpty(m_PerformanceRecordingWarning));
+                m_FormalRecordingActive = true;
+                Log.Info("[ExperimentRecording] Recording active: " + m_CurrentSchemeFolderPath);
             }
             else
             {
                 schemeEvent.SaveComplete(m_SavedPathText.text);
                 ArchiveUnityLog();
+                ShowRecordingStatus("Saved: " + m_CurrentSchemeFolderPath);
             }
         }
 
@@ -637,11 +734,12 @@ namespace GameLogic
         /// </summary>
         private void StopPerformanceMonitorAndExport()
         {
-            if (m_PerformanceMonitor == null) return;
-
             bool wasPending = m_PerformanceRecordingPending;
             m_PerformanceRecordingPending = false;
             m_PendingPerformanceFolderPath = string.Empty;
+            bool requested = m_PerformanceRecordingRequested;
+            m_PerformanceRecordingRequested = false;
+            if (m_PerformanceMonitor == null || (!requested && !m_PerformanceMonitor.IsRecording)) return;
 
             // 禁用性能监控
             m_PerformanceMonitor.IsEnabled = false;
@@ -652,22 +750,10 @@ namespace GameLogic
                 string filePath = m_PerformanceMonitor.StopRecording();
                 Log.Info($"Performance monitor stopped, recording saved to: {filePath}");
             }
-            else if (!wasPending)
+            else if (wasPending)
             {
-                // 如果没有正在录制，回退到普通导出
-                string exportFolderPath = string.IsNullOrEmpty(m_CurrentSchemeFolderPath) 
-                    ? m_SavedPathText.text 
-                    : m_CurrentSchemeFolderPath;
-
-                string csvPath = System.IO.Path.Combine(exportFolderPath,
-                    $"NetworkPerformance_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
-                m_PerformanceMonitor.ExportToCsv(csvPath);
-
-                Log.Info($"Performance monitor stopped, data exported to: {csvPath}");
-            }
-            else
-            {
-                Log.Warning("Performance recording stopped before clock synchronization became ready; no directional latency CSV was created.");
+                // Do not substitute a history dump containing pre-session rows.
+                Log.Warning("Performance recording could not open its session CSV. Other experiment files were recorded separately.");
             }
         }
         
@@ -1037,8 +1123,7 @@ namespace GameLogic
             Log.Info($"ManagerMainForm: 方案文件夹已创建: {folderPath}");
             
             // 实时录制开始录制到方案文件夹
-            if (m_PerformanceMonitorToggle != null &&
-                m_PerformanceMonitorToggle.isOn &&
+            if (m_PerformanceRecordingRequested &&
                 m_PerformanceMonitor != null &&
                 m_PerformanceMonitor.IsEnabled)
             {
@@ -1141,6 +1226,7 @@ namespace GameLogic
             catch (Exception exception)
             {
                 Log.Error($"Unable to use recording folder '{savePath}': {exception.Message}");
+                ShowRecordingStatus("Cannot use recording folder: " + exception.Message, true);
                 savePath = string.Empty;
                 return false;
             }
@@ -1213,32 +1299,30 @@ namespace GameLogic
         {
             m_PendingPerformanceFolderPath = folderPath;
             m_PerformanceRecordingPending = true;
-
-            if (UDPClockSync.IsMeasurementReady)
-            {
-                TryStartPendingPerformanceRecording(source);
-            }
-            else
-            {
-                Log.Info($"Performance recording is waiting for clock synchronization ({source}).");
-            }
+            m_NextPerformanceRecordingRetry = 0;
+            TryStartPendingPerformanceRecording(source);
         }
 
         private void TryStartPendingPerformanceRecording(string source)
         {
             if (!m_PerformanceRecordingPending ||
                 string.IsNullOrEmpty(m_PendingPerformanceFolderPath) ||
-                !UDPClockSync.IsMeasurementReady)
+                Time.unscaledTime < m_NextPerformanceRecordingRetry)
             {
                 return;
             }
-
+            m_NextPerformanceRecordingRetry = Time.unscaledTime + 2f;
             if (TryStartPerformanceRecording(m_PendingPerformanceFolderPath, source))
             {
                 m_PerformanceRecordingPending = false;
-                Log.Info($"Clock synchronization ready; performance recording started. " +
-                         $"RTT={UDPClockSync.LastRTT:F2}ms, offset={UDPClockSync.ClockDiff:F2}ms, " +
-                         $"uncertainty<={UDPClockSync.OffsetUncertaintyMs:F2}ms.");
+                m_PerformanceRecordingWarning = null;
+                Log.Info("Performance CSV opened immediately; cross-device delay rows remain invalid until clock synchronization is Ready.");
+                if (m_FormalRecordingActive) ShowRecordingStatus("Recording to: " + m_CurrentSchemeFolderPath);
+            }
+            else
+            {
+                m_PerformanceRecordingWarning = "Experiment recording; Performance file unavailable (retrying).";
+                ShowRecordingStatus(m_PerformanceRecordingWarning, true);
             }
         }
 
@@ -1251,6 +1335,9 @@ namespace GameLogic
             m_RecordFunRoot.SetActive(true);
             m_RecordToggle.interactable = true;
             m_RecordToggle.SetIsOnWithoutNotify(false);
+            m_FormalRecordingActive = false;
+            if (m_PerformanceMonitorToggle != null) m_PerformanceMonitorToggle.interactable = true;
+            ShowRecordingStatus(string.Empty);
         }
 
         /// <summary>
@@ -1261,10 +1348,10 @@ namespace GameLogic
         /// <summary>
         /// 录制时间开始计时
         /// </summary>
-        private void OnRecordTimingUpdate()
+        private void OnRecordTimingUpdate(float realElapseSeconds)
         {
-            // 每帧更新1秒
-            m_RecordedTimeSec += Time.deltaTime;
+            // Formal recording follows real elapsed time, including paused/slowed simulation.
+            m_RecordedTimeSec += Mathf.Max(0f, realElapseSeconds);
             // 格式化时间
             m_RecordTime.text = TimeSpan.FromSeconds(m_RecordedTimeSec).ToString(@"hh\:mm\:ss");
         }
@@ -1296,63 +1383,8 @@ namespace GameLogic
         protected override void OnOpen(object userData)
         {
             base.OnOpen(userData);
-#if MANAGER_SERVER
-            // 设置用户名
-            m_UserName.text = AppData.UserName;
-            if (m_MocapAlignmentControlPanel == null)
-            {
-                m_MocapAlignmentControlPanel =
-                    GetComponent<ManagerMocapAlignmentControlPanel>();
-                if (m_MocapAlignmentControlPanel == null)
-                {
-                    m_MocapAlignmentControlPanel = gameObject.AddComponent<
-                        ManagerMocapAlignmentControlPanel>();
-                }
-            }
-            m_MocapAlignmentControlPanel.Open(
-                m_RecordTime != null ? m_RecordTime.font : m_UserName.font);
-            if (m_EyeMotionCalibrationPanel == null)
-            {
-                m_EyeMotionCalibrationPanel = GetComponent<ManagerEyeMotionCalibrationPanel>();
-                if (m_EyeMotionCalibrationPanel == null)
-                    m_EyeMotionCalibrationPanel = gameObject.AddComponent<ManagerEyeMotionCalibrationPanel>();
-            }
-            m_EyeMotionCalibrationPanel.Open(
-                m_RecordTime != null ? m_RecordTime.font : m_UserName.font,
-                ResolveCalibrationRecordingDirectory,
-                () => m_RecordToggle != null && m_RecordToggle.isOn);
-            if (m_EyeTrackingValidationPanel == null)
-            {
-                m_EyeTrackingValidationPanel = GetComponent<ManagerEyeTrackingValidationPanel>();
-                if (m_EyeTrackingValidationPanel == null)
-                    m_EyeTrackingValidationPanel = gameObject.AddComponent<ManagerEyeTrackingValidationPanel>();
-            }
-            m_EyeTrackingValidationPanel.Open(
-                m_RecordTime != null ? m_RecordTime.font : m_UserName.font,
-                ResolveCalibrationRecordingDirectory,
-                () => m_RecordToggle != null && m_RecordToggle.isOn,
-                m_EyeMotionCalibrationPanel);
-            if (m_VisionSimulationPanel == null)
-            {
-                m_VisionSimulationPanel = GetComponent<ManagerVisionSimulationPanel>();
-                if (m_VisionSimulationPanel == null)
-                    m_VisionSimulationPanel = gameObject.AddComponent<ManagerVisionSimulationPanel>();
-            }
-            m_VisionSimulationPanel.Open(
-                m_RecordTime != null ? m_RecordTime.font : m_UserName.font,
-                ResolveCalibrationRecordingDirectory);
-            if (m_QuestSystemEyeCalibrationPanel == null)
-            {
-                m_QuestSystemEyeCalibrationPanel = GetComponent<ManagerQuestSystemEyeCalibrationPanel>();
-                if (m_QuestSystemEyeCalibrationPanel == null)
-                    m_QuestSystemEyeCalibrationPanel = gameObject.AddComponent<ManagerQuestSystemEyeCalibrationPanel>();
-            }
-            m_QuestSystemEyeCalibrationPanel.Open(
-                m_RecordTime != null ? m_RecordTime.font : m_UserName.font,
-                GetSystemEyeCalibrationBlockingReason, m_EyeMotionCalibrationPanel,
-                m_EyeTrackingValidationPanel, m_VisionSimulationPanel);
-#endif
-            // 添加监听
+            // Recording must remain wired even if an optional operator panel
+            // cannot initialize on a different PC/runtime.
             m_CollectButton.onClick.AddListener(OnEnterCollectMode);
             m_ReturnLastButton.onClick.AddListener(OnReturnLastInSS);
             m_RecordToggle.onValueChanged.AddListener(OnStartStopRecord);
@@ -1360,15 +1392,99 @@ namespace GameLogic
             GameEvent.AddEventListener(IActorLogicEvent_Event.OnStopTrial, OnStopTrial);
             GameEvent.AddEventListener<string>(IActorLogicEvent_Scheme_Event.OnSchemeFolderCreated, OnSchemeFolderCreated);
             GameModule.Event.Subscribe(UpdateHMDInfoEventArgs.EventId, OnUpdateQuestPose);
-
-            // 加载上一次保存的路径
             LoadLastSavedPath();
-            // 重置录制UI状态
             ResetRecordUI();
+            Log.Info("[ExperimentRecording] Manager recording controls are initialized.");
+#if MANAGER_SERVER
+            // 设置用户名
+            m_UserName.text = AppData.UserName;
+            InitializeOperatorPanel("motion capture", () =>
+            {
+                if (m_MocapAlignmentControlPanel == null)
+                {
+                    m_MocapAlignmentControlPanel =
+                        GetComponent<ManagerMocapAlignmentControlPanel>();
+                    if (m_MocapAlignmentControlPanel == null)
+                    {
+                        m_MocapAlignmentControlPanel = gameObject.AddComponent<
+                            ManagerMocapAlignmentControlPanel>();
+                    }
+                }
+                m_MocapAlignmentControlPanel.Open(
+                    m_RecordTime != null ? m_RecordTime.font : m_UserName.font);
+            });
+            InitializeOperatorPanel("eye / motion calibration", () =>
+            {
+                if (m_EyeMotionCalibrationPanel == null)
+                {
+                    m_EyeMotionCalibrationPanel = GetComponent<ManagerEyeMotionCalibrationPanel>();
+                    if (m_EyeMotionCalibrationPanel == null)
+                        m_EyeMotionCalibrationPanel = gameObject.AddComponent<ManagerEyeMotionCalibrationPanel>();
+                }
+                m_EyeMotionCalibrationPanel.Open(
+                    m_RecordTime != null ? m_RecordTime.font : m_UserName.font,
+                    ResolveCalibrationRecordingDirectory,
+                    () => m_RecordToggle != null && m_RecordToggle.isOn);
+            });
+            InitializeOperatorPanel("13-point eye validation", () =>
+            {
+                if (m_EyeTrackingValidationPanel == null)
+                {
+                    m_EyeTrackingValidationPanel = GetComponent<ManagerEyeTrackingValidationPanel>();
+                    if (m_EyeTrackingValidationPanel == null)
+                        m_EyeTrackingValidationPanel = gameObject.AddComponent<ManagerEyeTrackingValidationPanel>();
+                }
+                m_EyeTrackingValidationPanel.Open(
+                    m_RecordTime != null ? m_RecordTime.font : m_UserName.font,
+                    ResolveCalibrationRecordingDirectory,
+                    () => m_RecordToggle != null && m_RecordToggle.isOn,
+                    m_EyeMotionCalibrationPanel);
+            });
+            InitializeOperatorPanel("visual simulation", () =>
+            {
+                if (m_VisionSimulationPanel == null)
+                {
+                    m_VisionSimulationPanel = GetComponent<ManagerVisionSimulationPanel>();
+                    if (m_VisionSimulationPanel == null)
+                        m_VisionSimulationPanel = gameObject.AddComponent<ManagerVisionSimulationPanel>();
+                }
+                m_VisionSimulationPanel.Open(
+                    m_RecordTime != null ? m_RecordTime.font : m_UserName.font,
+                    ResolveCalibrationRecordingDirectory);
+            });
+            InitializeOperatorPanel("Quest system eye calibration", () =>
+            {
+                if (m_QuestSystemEyeCalibrationPanel == null)
+                {
+                    m_QuestSystemEyeCalibrationPanel = GetComponent<ManagerQuestSystemEyeCalibrationPanel>();
+                    if (m_QuestSystemEyeCalibrationPanel == null)
+                        m_QuestSystemEyeCalibrationPanel = gameObject.AddComponent<ManagerQuestSystemEyeCalibrationPanel>();
+                }
+                m_QuestSystemEyeCalibrationPanel.Open(
+                    m_RecordTime != null ? m_RecordTime.font : m_UserName.font,
+                    GetSystemEyeCalibrationBlockingReason, m_EyeMotionCalibrationPanel,
+                    m_EyeTrackingValidationPanel, m_VisionSimulationPanel);
+            });
+#endif
+        }
+
+        private void InitializeOperatorPanel(string name, Action initialize)
+        {
+            try { initialize(); }
+            catch (Exception exception)
+            {
+                Log.Error("[ManagerUI] " + name + " panel could not initialize: " + exception);
+                ShowRecordingStatus(name + " panel unavailable; recording controls remain available. See Player.log.", true);
+            }
         }
 
         public override void OnClose(bool isShutdown, object userData)
         {
+            if (m_FormalRecordingActive)
+            {
+                m_RecordToggle.SetIsOnWithoutNotify(false);
+                OnStartStopRecord(false);
+            }
             base.OnClose(isShutdown, userData);
 #if MANAGER_SERVER
             m_MocapAlignmentControlPanel?.Close();
@@ -1413,12 +1529,12 @@ namespace GameLogic
 
             if (m_PerformanceRecordingPending && m_RecordToggle.isOn)
             {
-                TryStartPendingPerformanceRecording("clock synchronization became ready");
+                TryStartPendingPerformanceRecording("retry opening session CSV");
             }
 
-            if (m_RecordToggle.isOn)
+            if (m_FormalRecordingActive)
             {
-                OnRecordTimingUpdate();
+                OnRecordTimingUpdate(realElapseSeconds);
             }
         }
 

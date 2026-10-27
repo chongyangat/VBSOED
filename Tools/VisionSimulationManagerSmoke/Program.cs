@@ -72,6 +72,7 @@ internal static class Program
         Check(frozen.Version == 2 && frozen.PerformancePolicy == "ManualContinuous", "Frozen profile retains audited performance policy");
         NetworkServer.Deliver(quest, Ack(apply));
         Check(manager.IsActive && !manager.IsPending && !manager.Status.Rendering, "No-render acknowledgement remains distinct from actual rendering");
+        Check(manager.DisplayMessage.Contains("尚未显示视觉效果"), "Accepted configuration without rendered frames is explicitly reported as not displayed");
         Tick(manager, 1.05);
         Check(Last(quest).Command == VisionSimulationCommand.Heartbeat && Last(quest).Revision == apply.Revision, "Only heartbeat while active");
         Check(quest.Sent.Count(x => ((VisionSimulationControl)x).Command == VisionSimulationCommand.Apply) == 1, "Never resend old enable configuration");

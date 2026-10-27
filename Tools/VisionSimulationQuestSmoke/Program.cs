@@ -25,6 +25,7 @@ internal static class Program
         public Fixture(bool firstUpdate = true)
         {
             NetworkClient.Reset(); UnityEngine.Object.Instances.Clear();
+            UnityEngine.XR.XRSettings.stereoRenderingMode = UnityEngine.XR.XRSettings.StereoRenderingMode.MultiPass;
             Time.realtimeSinceStartupAsDouble = 0; Time.frameCount = 100;
             FrameTimingManager.Available = true; FrameTimingManager.CpuMs = 8; FrameTimingManager.GpuMs = 6;
             QuestEyeTrackingValidation.IsRunning = QuestEyeMotionCalibration.IsRunning = false;
@@ -182,6 +183,20 @@ internal static class Program
             Require(!VisionSimulationRenderState.Suspended, "Apply waits for a performance baseline");
             Require(VisionSimulationRenderState.ApplyCount == 1 && VisionSimulationRenderState.Rig == f.Source.ScientificRig, "render bridge missing");
             Require(f.Display.SubscriberCount == 2, "recenter not attached once");
+        });
+        Case("unsupported stereo mode rejects effects explicitly while still allowing Normal", f =>
+        {
+            UnityEngine.XR.XRSettings.stereoRenderingMode = UnityEngine.XR.XRSettings.StereoRenderingMode.SinglePassInstanced;
+            f.Apply();
+            Require(!f.Last.Accepted && !f.Last.Enabled && !f.Status.Enabled, "unsupported stereo mode was reported applied");
+            Require(f.Last.Reason.Contains("MultiPass") && f.Last.Reason.Contains("APK"), "rejection lacks an actionable build reason");
+            Require(VisionSimulationRenderState.ApplyCount == 0 && VisionSimulationRenderState.Profile == null,
+                "unsupported stereo mode changed render state");
+            f.Send(VisionSimulationCommand.Apply, json: JsonUtility.ToJson(VisionSimulationProtocol.CreatePreset(VisionSimulationPreset.Normal)));
+            Require(f.Last.Accepted && !f.Last.Enabled, "incompatible rendering blocked the safe Normal profile");
+            UnityEngine.XR.XRSettings.stereoRenderingMode = UnityEngine.XR.XRSettings.StereoRenderingMode.MultiPass;
+            f.Apply(revision: 4);
+            Require(f.Last.Accepted && f.Status.Enabled, "stereo rejection prevented a later valid Apply");
         });
         Case("duplicate Apply is idempotent even with a changed payload", f =>
         {

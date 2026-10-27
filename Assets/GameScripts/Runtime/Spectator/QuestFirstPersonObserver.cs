@@ -48,6 +48,7 @@ namespace GameMain
         private RectTransform m_DisplayFrame;
         private RectTransform m_OutputSurfaceTransform;
         private RawImage m_OutputSurface;
+        private Canvas m_OutputCanvas;
         private VirtualPlayerControllor m_TargetPlayer;
         private GameLogic.GazeDataReceiver m_GazeReceiver;
         private float m_NextTargetSearchTime;
@@ -559,9 +560,11 @@ namespace GameMain
                     OutputSurfaceName,
                     typeof(RectTransform),
                     typeof(CanvasRenderer),
+                    typeof(Canvas),
                     typeof(RawImage));
                 m_OutputSurfaceTransform = surfaceObject.GetComponent<RectTransform>();
                 m_OutputSurface = surfaceObject.GetComponent<RawImage>();
+                m_OutputCanvas = surfaceObject.GetComponent<Canvas>();
                 surfaceObject.layer = m_DisplayFrame.gameObject.layer;
                 m_OutputSurface.raycastTarget = false;
                 m_OutputSurface.maskable = true;
@@ -571,6 +574,7 @@ namespace GameMain
             }
 
             SyncOutputSurfaceLayout();
+            SyncOutputSurfaceSorting();
             m_OutputSurface.texture = m_OutputTexture;
             m_OutputSurface.uvRect = CalculateOutputUvRect();
             SetOutputSurfaceVisible(m_IsObserving && m_HasReceivedPose && m_OutputTexture != null);
@@ -590,6 +594,26 @@ namespace GameMain
             m_OutputSurfaceTransform.pivot = m_DisplayFrame.pivot;
             m_OutputSurfaceTransform.localRotation = m_DisplayFrame.localRotation;
             m_OutputSurfaceTransform.localScale = m_DisplayFrame.localScale;
+        }
+
+        private void SyncOutputSurfaceSorting()
+        {
+            if (m_OutputCanvas == null || m_DisplayFrame == null) return;
+            Canvas operatorCanvas = m_DisplayFrame.GetComponentInParent<Canvas>();
+            while (operatorCanvas != null && !operatorCanvas.isRootCanvas && !operatorCanvas.overrideSorting)
+            {
+                Transform parent = operatorCanvas.transform.parent;
+                operatorCanvas = parent != null ? parent.GetComponentInParent<Canvas>() : null;
+            }
+            if (operatorCanvas == null) return;
+
+            // Shopping List and Config are separate forms loaded asynchronously.
+            // A sibling index inside ManagerMainForm cannot keep this opaque image
+            // behind them. Render it below the whole operator canvas, through the
+            // transparent opening in its authored background, regardless of form order.
+            m_OutputCanvas.overrideSorting = true;
+            m_OutputCanvas.sortingLayerID = operatorCanvas.sortingLayerID;
+            m_OutputCanvas.sortingOrder = Mathf.Max(short.MinValue, operatorCanvas.sortingOrder - 1);
         }
 
         private Rect CalculateOutputUvRect()
@@ -628,6 +652,7 @@ namespace GameMain
             }
 
             m_OutputSurface = null;
+            m_OutputCanvas = null;
             m_OutputSurfaceTransform = null;
         }
 
@@ -695,17 +720,12 @@ namespace GameMain
             // IMGUI draws above UGUI. Do not paint the ordinary observer's old
             // UDP hit/trail (or fallback image) onto the paired calibration view.
             // Keep its on/off preference intact so it resumes after the task.
-            if (!calibrating && m_IsObserving && m_HasReceivedPose && m_OutputTexture != null && Event.current.type == EventType.Repaint)
+            if (!calibrating && m_IsObserving && m_HasReceivedPose && m_OutputTexture != null
+                && m_OutputSurface != null && m_OutputSurface.isActiveAndEnabled
+                && Event.current.type == EventType.Repaint)
             {
-                if (m_OutputSurface == null)
-                {
-                    GUI.DrawTexture(
-                        GetObservationDisplayRect(),
-                        m_OutputTexture,
-                        ScaleMode.ScaleAndCrop,
-                        false);
-                }
-
+                // During scene/UI loading wait for the uGUI surface. An IMGUI
+                // image fallback would draw above every menu and cover its controls.
                 if (m_ShowGazeOverlay)
                 {
                     DrawGazeOverlay();

@@ -127,7 +127,10 @@ namespace Codex.Editor
                 GameObject systemRoot = Field<GameObject>(system, "m_Root");
                 GameObject[] panels = { headRoot, validationRoot, window, systemRoot };
                 GameObject[] launchers = { systemLauncher, launcher, validationLauncher, headLauncher };
-                foreach (Vector2Int size in new[] { new Vector2Int(1920, 1080), new Vector2Int(1600, 900), new Vector2Int(1280, 720) })
+                // Include the reference-space sizes produced by CanvasScaler Expand
+                // at 1600x800 and 1280x1024, not only 16:9 fixture canvases.
+                foreach (Vector2Int size in new[] { new Vector2Int(1920, 1080), new Vector2Int(1600, 900),
+                    new Vector2Int(1280, 720), new Vector2Int(2160, 1080), new Vector2Int(1920, 1536) })
                 {
                     ((RectTransform)form.transform).sizeDelta = size;
                     camera.orthographicSize = size.y / 2f;
