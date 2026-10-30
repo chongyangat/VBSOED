@@ -443,11 +443,13 @@ namespace GameLogic
                 current.ScenePath, current.LayoutRevision, current.Seed, new List<LayoutPlacement>(),
                 current.Difficulty, current.LayoutId, current.LayoutVersion, current.LayoutHash, status),
                 DateTimeOffset.Now);
+            RecordStudyEvent(status == "verified" ? "ResetVerified" : "LayoutSyncFailed",
+                success: status == "verified", reason: status);
         }
 
         /// <summary>
-        /// Records one successful research shopping task and, when the fifth
-        /// task is reached, the completed batch. These are low-frequency
+        /// Records one successful research shopping task and, when the final
+        /// task in the active protocol is reached, the completed batch. These are low-frequency
         /// annotations in the existing JSONL sidecar; they do not add Quest
         /// traffic or per-frame sampling. The authoritative task update is
         /// emitted only by the PC/server TaskSystem, so PC and Quest cannot
@@ -503,6 +505,109 @@ namespace GameLogic
         }
 
         /// <summary>
+        /// Writes a low-frequency study marker to the layout-event sidecar.  The
+        /// marker stream is deliberately separate from the product-motion CSV:
+        /// eye, head and hand streams can continue uninterrupted while the
+        /// markers define round/trial boundaries for offline joining.
+        /// </summary>
+        public bool RecordStudyEvent(
+            string eventType,
+            int roundIndex = 0,
+            int taskId = -1,
+            int productId = -1,
+            string targetScope = "",
+            bool success = true,
+            string reason = "",
+            string studyId = "",
+            string participantCode = "",
+            string group = "",
+            int startConfig = 0,
+            string shoppingListId = "",
+            string shoppingListHash = "",
+            string cueQueueHash = "",
+            long timePcMs = 0,
+            long tCueMs = 0,
+            long tReadyMs = 0,
+            long t0Ms = 0,
+            long tFMs = 0,
+            long tOrientMs = 0,
+            long tAMs = 0,
+            long tHMs = 0,
+            long tGMs = 0,
+            long tBMs = 0)
+        {
+            if (string.IsNullOrEmpty(eventType) || !_isRecording || _layoutEventWriter == null)
+                return false;
+
+            LayoutEventSnapshot metadata = _latestLayoutSnapshot;
+            DateTimeOffset now = DateTimeOffset.Now;
+            if (timePcMs <= 0)
+                timePcMs = now.ToUnixTimeMilliseconds();
+            // Give the semantic marker its canonical boundary timestamp even
+            // when the caller only supplies eventType. More precise Quest eye/
+            // hand source times can still be supplied through the optional
+            // fields when those channels provide a validated marker.
+            if (eventType == "ShoppingListShown" && tCueMs <= 0) tCueMs = timePcMs;
+            if (eventType == "RoundPrepared" && tReadyMs <= 0) tReadyMs = timePcMs;
+            if (eventType == "SceneRevealed" && t0Ms <= 0) t0Ms = timePcMs;
+            if (eventType == "TargetAcquired" && tGMs <= 0) tGMs = timePcMs;
+            if (eventType == "BasketPlaced" && tBMs <= 0) tBMs = timePcMs;
+
+            lock (_layoutEventLock)
+            {
+                if (_layoutEventWriter == null)
+                    return false;
+
+                var json = new StringBuilder(768);
+                json.Append('{');
+                AppendJsonNumber(json, "schemaVersion", 2);
+                AppendJsonNumber(json, "eventSequence", ++_layoutEventSequence);
+                AppendJsonString(json, "sessionId", _layoutEventSessionId);
+                AppendJsonString(json, "eventType", eventType);
+                AppendJsonString(json, "studyId", studyId);
+                AppendJsonString(json, "participantCode", participantCode);
+                AppendJsonString(json, "group", group);
+                AppendJsonNumber(json, "startConfig", startConfig);
+                AppendJsonNumber(json, "roundIndex", roundIndex);
+                AppendJsonString(json, "layoutId", metadata != null ? metadata.LayoutId : string.Empty);
+                AppendJsonNumber(json, "layoutVersion", metadata != null ? metadata.LayoutVersion : 0);
+                AppendJsonString(json, "layoutHash", metadata != null ? metadata.LayoutHash : string.Empty);
+                AppendJsonNumber(json, "layoutRevision", metadata != null ? metadata.LayoutRevision : 0);
+                AppendJsonString(json, "shoppingListId", shoppingListId);
+                AppendJsonString(json, "shoppingListHash", shoppingListHash);
+                AppendJsonString(json, "cueQueueHash", cueQueueHash);
+                AppendJsonNumber(json, "sceneId", metadata != null ? metadata.SceneId : 0);
+                AppendJsonString(json, "scenePath", metadata != null ? metadata.ScenePath : string.Empty);
+                AppendJsonNumber(json, "timePcMs", timePcMs);
+                AppendJsonString(json, "timestamp", now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture));
+                if (taskId >= 0) AppendJsonNumber(json, "taskId", taskId);
+                if (productId >= 0) AppendJsonNumber(json, "productId", productId);
+                AppendJsonString(json, "targetScope", targetScope);
+                AppendJsonBool(json, "success", success);
+                AppendJsonString(json, "reason", reason);
+                AppendOptionalTime(json, "tCueMs", tCueMs);
+                AppendOptionalTime(json, "tReadyMs", tReadyMs);
+                AppendOptionalTime(json, "t0Ms", t0Ms);
+                AppendOptionalTime(json, "tFMs", tFMs);
+                AppendOptionalTime(json, "tOrientMs", tOrientMs);
+                AppendOptionalTime(json, "tAMs", tAMs);
+                AppendOptionalTime(json, "tHMs", tHMs);
+                AppendOptionalTime(json, "tGMs", tGMs);
+                AppendOptionalTime(json, "tBMs", tBMs);
+                json.Append('}');
+                EnqueueLayoutEventLine(json.ToString());
+            }
+
+            return true;
+        }
+
+        private static void AppendOptionalTime(StringBuilder builder, string name, long value)
+        {
+            if (value > 0)
+                AppendJsonNumber(builder, name, value);
+        }
+
+        /// <summary>
         /// Low-frequency list boundary after layout AND task synchronization succeeds.
         /// Separate from a pose boundary: a pending/new layout must never inherit the
         /// previous round's list. Start/Restart Recording also calls this method.
@@ -516,8 +621,16 @@ namespace GameLogic
             TaskList[] lists = UnityEngine.Object.FindObjectsOfType<TaskList>();
             if (lists.Length != 1) return false;
             List<TaskVo> tasks = lists[0].m_TaskList.ToList();
-            if (!ResearchShoppingRoundRules.IsValidForLayout(metadata.LayoutId, tasks))
+            bool isV4 = ResearchStudyV4Rules.IsValid(tasks);
+            bool isLegacy = !isV4 && ResearchShoppingRoundRules.IsValidForLayout(metadata.LayoutId, tasks);
+            if (!isV4 && !isLegacy)
                 return false;
+            int catalogVersion = isV4 ? ResearchStudyV4Rules.CatalogVersion : ResearchShoppingRoundRules.CatalogVersion;
+            int hashVersion = isV4 ? ResearchStudyV4Rules.ProtocolVersion : ResearchShoppingRoundRules.FullHashVersion;
+            string shoppingListId = isV4 ? "V4-E01-E08" : metadata.LayoutId;
+            string shoppingListHash = isV4
+                ? ResearchStudyV4Rules.ComputeDefinitionHash(tasks)
+                : ResearchShoppingRoundRules.ComputeDefinitionHash(tasks);
             DateTimeOffset eventTime = DateTimeOffset.Now;
             lock (_layoutEventLock)
             {
@@ -537,10 +650,11 @@ namespace GameLogic
                 AppendJsonString(json, "syncStatus", metadata.SyncStatus);
                 AppendJsonNumber(json, "timePcMs", eventTime.ToUnixTimeMilliseconds());
                 AppendJsonString(json, "timestamp", eventTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture));
-                AppendJsonNumber(json, "shoppingCatalogVersion", ResearchShoppingRoundRules.CatalogVersion);
-                AppendJsonString(json, "shoppingListId", metadata.LayoutId);
-                AppendJsonNumber(json, "shoppingHashVersion", ResearchShoppingRoundRules.FullHashVersion);
-                AppendJsonString(json, "shoppingListHash", ResearchShoppingRoundRules.ComputeDefinitionHash(tasks));
+                AppendJsonNumber(json, "shoppingCatalogVersion", catalogVersion);
+                AppendJsonString(json, "shoppingListId", shoppingListId);
+                AppendJsonNumber(json, "shoppingHashVersion", hashVersion);
+                AppendJsonString(json, "shoppingListHash", shoppingListHash);
+                AppendJsonBool(json, "v4Study", isV4);
                 json.Append(",\"shoppingTasks\":[");
                 tasks.Sort((left, right) => left.id.CompareTo(right.id));
                 for (int i = 0; i < tasks.Count; ++i)
@@ -563,7 +677,8 @@ namespace GameLogic
                 EnqueueLayoutEventLine(json.ToString());
             }
             Log.Info("[ResearchRound] recorded full shopping list layout=" + metadata.LayoutId
-                + ", revision=" + metadata.LayoutRevision + ", catalog=" + ResearchShoppingRoundRules.CatalogVersion);
+                + ", revision=" + metadata.LayoutRevision + ", catalog=" + catalogVersion
+                + ", protocol=" + (isV4 ? ResearchStudyV4Rules.ProtocolVersion : ResearchShoppingRoundRules.ProtocolVersion));
             return true;
         }
 

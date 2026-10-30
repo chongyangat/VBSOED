@@ -51,6 +51,15 @@ namespace GameLogic.Supermarket
             m_TaskStatistics.Clear();
             m_IsOperatorUpdate = false;
             ClearOldTasks();
+#if MANAGER_SERVER
+            // Keep a semantic round boundary beside the continuous gaze/head/
+            // hand streams. The PC/server is the single writer; Quest receives
+            // the synchronized list but must not emit a duplicate marker.
+            ProductMovementRecorder.ExistingInstance?.RecordStudyEvent(
+                "RoundTransition", success: true);
+            ProductMovementRecorder.ExistingInstance?.RecordStudyEvent(
+                "ShoppingListShown", success: true, reason: "complete_list_free_order");
+#endif
 #if !MANAGER_SERVER
             SwitchButton(false, false);
 #endif

@@ -22,7 +22,7 @@ namespace GameLogic
         // Research task completion is recorded from the authoritative SyncList
         // callback. A completed task can produce more than one OP_SET callback
         // during Mirror/UI refresh, so keep an idempotent set for the active
-        // five-item round.
+        // research round (legacy five-item or V4 eight-item).
         private readonly HashSet<int> m_RecordedResearchTasks = new HashSet<int>();
         private bool m_RecordedResearchRound;
 #endif
@@ -30,8 +30,10 @@ namespace GameLogic
         /// <summary>Resolve basket credit against the current Mirror list, including its selected tea flavor.</summary>
         public int GetActiveResearchTaskId(int productId)
         {
-            return TryBindSyncTaskList()
-                ? ResearchShoppingRoundRules.GetTargetTaskId(m_SyncTaskList.m_TaskList, productId) : -1;
+            if (!TryBindSyncTaskList()) return -1;
+            if (ResearchStudyV4Rules.IsValid(m_SyncTaskList.m_TaskList))
+                return ResearchStudyV4Rules.GetTargetTaskId(m_SyncTaskList.m_TaskList, productId);
+            return ResearchShoppingRoundRules.GetTargetTaskId(m_SyncTaskList.m_TaskList, productId);
         }
 
         /// <summary>
@@ -94,11 +96,19 @@ namespace GameLogic
 #if MANAGER_SERVER
         private void RecordResearchCompletion(TaskVo task)
         {
-            if (!MainLogicSystem.ResearchProductLayoutActive || m_SyncTaskList == null ||
-                !ResearchShoppingRoundRules.IsValid(m_SyncTaskList.m_TaskList))
+            if (!MainLogicSystem.ResearchProductLayoutActive || m_SyncTaskList == null)
                 return;
 
-            if (task.id < 5 || task.id >= 5 + ResearchShoppingRoundRules.TaskCount)
+            bool isV4 = ResearchStudyV4Rules.IsValid(m_SyncTaskList.m_TaskList);
+            bool isLegacy = !isV4 && ResearchShoppingRoundRules.IsValid(m_SyncTaskList.m_TaskList);
+            if (!isV4 && !isLegacy)
+                return;
+
+            if (isV4)
+            {
+                if (ResearchStudyV4Rules.GetTargetDefinitionIndex(task.id) < 0) return;
+            }
+            else if (task.id < 5 || task.id >= 5 + ResearchShoppingRoundRules.TaskCount)
                 return;
 
             if (task.progress < task.target || task.target <= 0)
@@ -128,10 +138,33 @@ namespace GameLogic
                     allCompleted = false;
             }
 
+            int expectedCount = isV4 ? ResearchStudyV4Rules.TaskCount : ResearchShoppingRoundRules.TaskCount;
             bool roundCompleted = allCompleted && !m_RecordedResearchRound;
-            if (recorder.RecordResearchTaskCompleted(task, completed,
-                ResearchShoppingRoundRules.TaskCount, roundCompleted) && roundCompleted)
-                m_RecordedResearchRound = true;
+            if (recorder.RecordResearchTaskCompleted(task, completed, expectedCount, roundCompleted))
+            {
+                // Semantic marker used to join the continuous gaze/head/hand
+                // streams. The existing ShoppingTaskCompleted event is retained
+                // for legacy readers; this marker is additive and idempotent.
+                recorder.RecordStudyEvent(
+                    "TargetAcquired",
+                    taskId: task.id,
+                    productId: TryGetFirstProductId(task.TargetScope),
+                    targetScope: task.TargetScope,
+                    success: true);
+                if (roundCompleted)
+                {
+                    recorder.RecordStudyEvent("TrialEnded", success: true, reason: "all_targets_acquired");
+                    m_RecordedResearchRound = true;
+                }
+            }
+        }
+
+        private static int TryGetFirstProductId(string scope)
+        {
+            if (string.IsNullOrEmpty(scope)) return -1;
+            int comma = scope.IndexOf(',');
+            string token = comma < 0 ? scope : scope.Substring(0, comma);
+            return int.TryParse(token, out int id) ? id : -1;
         }
 #endif
 

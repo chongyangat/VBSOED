@@ -12,8 +12,8 @@ namespace GameLogic
 #if MANAGER_SERVER
         private const float Width = 382f;
         private const float HeaderHeight = 42f;
-        private const float ExpandedHeight = 312f;
-        private static readonly string[] Materials = { "A", "B", "C" };
+        private const float ExpandedHeight = 334f;
+        private static readonly string[] Groups = { "F", "G" };
         private static readonly Color NormalColor = new Color(.10f, .25f, .34f, 1f);
         private static readonly Color SelectedColor = new Color(.04f, .53f, .62f, 1f);
 
@@ -28,12 +28,14 @@ namespace GameLogic
         private Button m_Load;
         private Button m_Restart;
         private Button m_Restore;
-        private readonly Button[] m_MaterialButtons = new Button[3];
-        private readonly Button[] m_RoundButtons = new Button[FixedProductLayoutCatalog.ResearchRoundsPerMaterial];
+        private readonly Button[] m_GroupButtons = new Button[2];
+        private readonly Button[] m_StartConfigButtons = new Button[ResearchStudyV4Rules.StartConfigCount];
+        private readonly Button[] m_RoundButtons = new Button[ResearchStudyV4Rules.RoundCount];
         private Font m_Font;
         private bool m_Open;
         private bool m_Expanded;
-        private int m_Material;
+        private int m_Group;
+        private int m_StartConfig = 1;
         private int m_Round = 1;
         private float m_NextRefresh;
         private System.Action<float> m_HeightChanged;
@@ -102,9 +104,15 @@ namespace GameLogic
             m_HeightChanged?.Invoke(m_Rect.sizeDelta.y);
         }
 
-        private void SelectMaterial(int material)
+        private void SelectGroup(int group)
         {
-            m_Material = material;
+            m_Group = group;
+            Refresh();
+        }
+
+        private void SelectStartConfig(int startConfig)
+        {
+            m_StartConfig = startConfig;
             Refresh();
         }
 
@@ -116,7 +124,7 @@ namespace GameLogic
 
         private void Load()
         {
-            MainLogicSystem.RequestResearchProductLayout(Materials[m_Material], m_Round);
+            MainLogicSystem.RequestStudyV4ProductLayout(Groups[m_Group], m_StartConfig, m_Round);
             Refresh();
         }
 
@@ -140,18 +148,24 @@ namespace GameLogic
             bool busy = MainLogicSystem.ProductLayoutBusy;
             bool available = MainLogicSystem.ProductLayoutAvailable;
             bool researchActive = MainLogicSystem.ResearchProductLayoutActive;
-            string selection = Materials[m_Material] + m_Round;
-            m_Title.text = "Fixed Layout  |  " + selection +
+            string layoutId = ResearchStudyV4Rules.GetLayoutId(Groups[m_Group], m_StartConfig, m_Round);
+            string selection = Groups[m_Group] + " / S" + m_StartConfig + " / R" + m_Round + " / " + layoutId;
+            m_Title.text = "Study V4  |  " + selection +
                 (busy ? "  [waiting]" : "") + (m_Expanded ? "     [-]" : "     [+]");
-            m_LoadLabel.text = "Load " + selection + " / New Round";
+            m_LoadLabel.text = "Load " + layoutId + " / New Round";
             m_RestartLabel.text = researchActive ? "Restart Current Round" : "Restore Current Layout";
             m_Load.interactable = available && !busy;
             m_Restart.interactable = available && !busy;
             m_Restore.interactable = available && !busy;
-            for (int i = 0; i < m_MaterialButtons.Length; ++i)
+            for (int i = 0; i < m_GroupButtons.Length; ++i)
             {
-                m_MaterialButtons[i].interactable = !busy;
-                m_MaterialButtons[i].image.color = i == m_Material ? SelectedColor : NormalColor;
+                m_GroupButtons[i].interactable = !busy;
+                m_GroupButtons[i].image.color = i == m_Group ? SelectedColor : NormalColor;
+            }
+            for (int i = 0; i < m_StartConfigButtons.Length; ++i)
+            {
+                m_StartConfigButtons[i].interactable = !busy;
+                m_StartConfigButtons[i].image.color = i + 1 == m_StartConfig ? SelectedColor : NormalColor;
             }
             for (int i = 0; i < m_RoundButtons.Length; ++i)
             {
@@ -160,8 +174,8 @@ namespace GameLogic
             }
 
             m_Help.text = researchActive
-                ? "Load / Restart clears five task counts and basket. Set the vision condition separately."
-                : "Load starts a research round. Restore Current uses the active layout. Set vision separately.";
+                ? "Load / Restart clears eight target counts and basket. The participant chooses the picking order."
+                : "V4: F keeps one spatial mapping; G changes mapping by round. Restore Original uses the authored scene.";
 
             string status = MainLogicSystem.ProductLayoutStatus;
             if (string.IsNullOrWhiteSpace(status))
@@ -181,7 +195,7 @@ namespace GameLogic
             m_Rect = (RectTransform)m_Root.transform;
             m_Root.GetComponent<Image>().color = new Color(.025f, .07f, .10f, .97f);
 
-            Button header = MakeButton(m_Root.transform, "Header", "Fixed Layout", 0f, 0f,
+            Button header = MakeButton(m_Root.transform, "Header", "Study V4 Layout", 0f, 0f,
                 Width, HeaderHeight, () => SetExpanded(!m_Expanded));
             m_Title = header.GetComponentInChildren<Text>();
             m_Title.fontSize = 19;
@@ -192,38 +206,46 @@ namespace GameLogic
             RectTransform contentRect = (RectTransform)m_Content.transform;
             SetRect(contentRect, 0f, HeaderHeight, Width, ExpandedHeight - HeaderHeight);
 
-            MakeText(m_Content.transform, "MaterialLabel", "Material", 12f, 8f, 100f, 30f, 17);
-            MakeText(m_Content.transform, "RoundLabel", "Round", 12f, 46f, 100f, 30f, 17);
-            for (int i = 0; i < m_MaterialButtons.Length; ++i)
+            MakeText(m_Content.transform, "GroupLabel", "Group", 12f, 8f, 100f, 30f, 17);
+            MakeText(m_Content.transform, "StartConfigLabel", "Start", 12f, 46f, 100f, 30f, 17);
+            MakeText(m_Content.transform, "RoundLabel", "Round", 12f, 84f, 100f, 30f, 17);
+            for (int i = 0; i < m_GroupButtons.Length; ++i)
             {
                 int index = i;
-                m_MaterialButtons[i] = MakeButton(m_Content.transform,
-                    "Material" + i, Materials[i],
-                    116f + i * 86f, 8f, 78f, 30f, () => SelectMaterial(index));
+                m_GroupButtons[i] = MakeButton(m_Content.transform,
+                    "Group" + i, Groups[i],
+                    116f + i * 86f, 8f, 78f, 30f, () => SelectGroup(index));
+            }
+            for (int i = 0; i < m_StartConfigButtons.Length; ++i)
+            {
+                int startConfig = i + 1;
+                m_StartConfigButtons[i] = MakeButton(m_Content.transform,
+                    "StartConfig" + startConfig, startConfig.ToString(),
+                    116f + i * 64f, 46f, 56f, 30f, () => SelectStartConfig(startConfig));
             }
             for (int i = 0; i < m_RoundButtons.Length; ++i)
             {
                 int round = i + 1;
                 m_RoundButtons[i] = MakeButton(m_Content.transform,
                     "Round" + round, round.ToString(),
-                    116f + i * 86f, 46f, 78f, 30f, () => SelectRound(round));
+                    116f + i * 64f, 84f, 56f, 30f, () => SelectRound(round));
             }
 
-            m_Load = MakeButton(m_Content.transform, "Load", "Load A1 / New Round", 12f, 86f,
+            m_Load = MakeButton(m_Content.transform, "Load", "Load L1 / New Round", 12f, 124f,
                 173f, 34f, Load);
             m_LoadLabel = m_Load.GetComponentInChildren<Text>();
             m_LoadLabel.fontSize = 14;
-            m_Restart = MakeButton(m_Content.transform, "RestartCurrent", "Restart Current Round", 197f, 86f,
+            m_Restart = MakeButton(m_Content.transform, "RestartCurrent", "Restart Current Round", 197f, 124f,
                 173f, 34f, Restart);
             m_RestartLabel = m_Restart.GetComponentInChildren<Text>();
             m_RestartLabel.fontSize = 14;
-            m_Restore = MakeButton(m_Content.transform, "Restore", "Restore Original Scene", 12f, 128f,
+            m_Restore = MakeButton(m_Content.transform, "Restore", "Restore Original Scene", 12f, 166f,
                 358f, 30f, Restore);
-            m_Help = MakeText(m_Content.transform, "Help", "", 12f, 164f, 358f, 38f, 14);
+            m_Help = MakeText(m_Content.transform, "Help", "", 12f, 202f, 358f, 38f, 14);
             m_Help.alignment = TextAnchor.UpperLeft;
             m_Help.horizontalOverflow = HorizontalWrapMode.Wrap;
             m_Help.verticalOverflow = VerticalWrapMode.Truncate;
-            m_Status = MakeText(m_Content.transform, "Status", "", 12f, 208f, 358f, 58f, 16);
+            m_Status = MakeText(m_Content.transform, "Status", "", 12f, 246f, 358f, 68f, 16);
             m_Status.alignment = TextAnchor.UpperLeft;
             m_Status.horizontalOverflow = HorizontalWrapMode.Wrap;
             m_Status.verticalOverflow = VerticalWrapMode.Truncate;

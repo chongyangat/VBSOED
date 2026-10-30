@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityGameFramework.Runtime;
@@ -6,7 +7,8 @@ namespace GameLogic
 {
     public sealed partial class MainLogicSystem
     {
-        // A round is the complete five-item list, in the participant's own order.
+        // A research round is the complete target list, in the participant's
+        // own order. Legacy rounds contain five targets; V4 contains eight.
         // Only an explicit PC layout load/restart starts another round.
         private static void ClearShoppingRoundReferences()
         {
@@ -29,8 +31,19 @@ namespace GameLogic
         private string ValidateResearchShoppingTasks()
         {
             var list = m_TasksListObj != null ? m_TasksListObj.GetComponent<TaskList>() : null;
-            if (list == null || !ResearchShoppingRoundRules.IsValid(list.m_TaskList))
-                return "Research rounds require the five supermarket tasks with quantities 1/1/1/1/1. Wait for tasks to load or update the task configuration.";
+            if (list == null)
+                return "Research round tasks are not ready. Wait for the task list to load.";
+            if (m_PendingStudyV4)
+            {
+                // The V4 list is committed after Quest acknowledges the layout
+                // prepare phase. The old five-item list is therefore valid at
+                // this point; the tasks phase performs the strict V4 check.
+                if (ResearchStudyV4Rules.IsValid(list.m_TaskList)
+                    || ResearchShoppingRoundRules.IsValid(list.m_TaskList)) return null;
+                return "Research V4 tasks are not ready. Wait for the task list to load.";
+            }
+            if (!ResearchShoppingRoundRules.IsValid(list.m_TaskList))
+                return "Legacy research rounds require five supermarket tasks with quantities 1/1/1/1/1.";
             return null;
         }
 
@@ -39,15 +52,30 @@ namespace GameLogic
             var list = m_TasksListObj.GetComponent<TaskList>();
             string previousProgress = string.Join(",", list.m_TaskList.Select(task =>
                 task.id + ":" + task.progress + "/" + task.target + ":" + task.Status));
-            // Set on the authoritative SyncList, so Mirror sends the exact same
-            // statuses to Quest. Keep all five entries, including completed ones.
-            var fresh = ResearchShoppingRoundRules.CreateForLayout(m_LayoutId, list.m_TaskList);
-            for (int i = 0; i < fresh.Count; ++i)
-                list.m_TaskList[i] = fresh[i];
+            List<TaskVo> fresh;
+            if (m_PendingStudyV4)
+            {
+                // Replace the list atomically from the server's SyncList so
+                // Quest receives exactly the same eight definitions and hashes.
+                fresh = ResearchStudyV4Rules.CreateForRound();
+                list.m_TaskList.Clear();
+                list.m_TaskList.AddRange(fresh);
+            }
+            else
+            {
+                // Set on the authoritative SyncList, so Mirror sends the exact
+                // same statuses to Quest. Keep all legacy entries, including
+                // completed ones.
+                fresh = ResearchShoppingRoundRules.CreateForLayout(m_LayoutId, list.m_TaskList);
+                for (int i = 0; i < fresh.Count; ++i)
+                    list.m_TaskList[i] = fresh[i];
+            }
+            int catalogVersion = m_PendingStudyV4 ? ResearchStudyV4Rules.CatalogVersion : ResearchShoppingRoundRules.CatalogVersion;
+            int protocolVersion = m_PendingStudyV4 ? ResearchStudyV4Rules.ProtocolVersion : ResearchShoppingRoundRules.ProtocolVersion;
             Log.Info("[ResearchRound] Started layout=" + m_LayoutId + ", revision=" + m_ProductLayoutRevision
-                + ", shopping catalog=" + ResearchShoppingRoundRules.CatalogVersion
+                + ", shopping catalog=" + catalogVersion + ", protocol=" + protocolVersion
                 + ", targets=[" + string.Join("; ", fresh.Select(task => task.id + ":" + task.name + "(" + task.TargetScope + ")")) + "]"
-                + ", previous task progress=[" + previousProgress + "]; five requirements reset to 0/1."
+                + ", previous task progress=[" + previousProgress + "]; requirements reset to 0/1."
                 + " Full shopping list; participant chooses order; next round requires PC Load.");
         }
 #endif
