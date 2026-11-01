@@ -146,6 +146,11 @@ namespace GameLogic
         private int m_PendingStudyStartConfig;
         private int m_PendingStudyRound;
         public static string ProductLayoutStatus => Instance?.m_LayoutStatus ?? "No active experiment.";
+        // This is the layout that has actually completed the PC/Quest apply
+        // handshake.  The Config panel keeps its selection separately, so a
+        // user can tell whether changing F/G, Start, or Round has only changed
+        // the pending selection or has already been loaded into the scene.
+        public static string ProductLayoutId => Instance?.m_LayoutId ?? "ORIGINAL";
         public static bool ProductLayoutBusy => Instance != null && Instance.m_ProductLayoutResetInProgress;
         public static bool ProductLayoutRecordingAllowed => !ProductLayoutBusy
             && (Instance == null || Instance.m_LayoutSyncStatus != "failed");
@@ -571,6 +576,7 @@ namespace GameLogic
         private float m_QuestLayoutDeadline;
         private readonly Dictionary<uint, SpawnProof> m_LayoutSpawnProofs = new Dictionary<uint, SpawnProof>();
         public static string ProductLayoutStatus => "Layouts are controlled by the PC.";
+        public static string ProductLayoutId => "REMOTE";
         public static bool ProductLayoutBusy => Instance != null && Instance.m_QuestLayoutRequest != null;
         public static bool ProductLayoutRecordingAllowed => true;
         public static bool ProductLayoutAvailable => false;

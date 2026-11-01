@@ -174,17 +174,26 @@ namespace GameLogic
             }
 
             m_Help.text = researchActive
-                ? "Load / Restart clears eight target counts and basket. The participant chooses the picking order."
-                : "V4: F keeps one spatial mapping; G changes mapping by round. Restore Original uses the authored scene.";
+                ? "Load / Restart clears eight counts and basket. F keeps one layout; G changes layout by round."
+                : "Select a layout, then Load. F keeps one mapping; G changes it by round. Restore Original uses the authored scene.";
 
             string status = MainLogicSystem.ProductLayoutStatus;
             if (string.IsNullOrWhiteSpace(status))
                 status = busy ? "Waiting for Quest confirmation..." :
                     available ? "Choose a layout, then Load. Restore Original uses the authored scene." :
                     "Waiting for scene and Quest readiness...";
+            // Button selection is deliberately separate from application.  A
+            // round button only changes the pending protocol parameters; the
+            // scene and the Quest list change after Load completes the
+            // handshake.  Show both values so a title such as R2 cannot be
+            // mistaken for a scene that is already active.
+            string appliedId = MainLogicSystem.ProductLayoutId;
+            string applyState = appliedId == layoutId
+                ? "Selected/applied: " + layoutId
+                : "Selected: " + layoutId + " | applied: " + appliedId + ". Click Load.";
             // Backend status is authoritative: a click must never claim that
             // both endpoints applied a layout before the Quest acknowledgement.
-            m_Status.text = status;
+            m_Status.text = applyState + "\n" + status;
             m_Status.color = busy ? new Color(1f, .80f, .35f) : Color.white;
         }
 

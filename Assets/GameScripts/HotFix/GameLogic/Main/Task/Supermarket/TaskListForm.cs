@@ -117,6 +117,15 @@ namespace GameLogic.Supermarket
             int generation = ++m_ListGeneration;
             // SyncList updates may rebuild while an earlier image is still loading.
             var tasks = taskVoList == null ? new List<TaskVo>() : new List<TaskVo>(taskVoList);
+            ConfigureResearchShoppingGrid(tasks.Count);
+            if (MainLogicSystem.ResearchProductLayoutActive
+                && tasks.Count != ResearchStudyV4Rules.TaskCount
+                && tasks.Count != ResearchShoppingRoundRules.TaskCount)
+            {
+                Log.Warning($"[ResearchRound] Shopping List has {tasks.Count} items while the active research protocol expects "
+                    + $"{ResearchStudyV4Rules.TaskCount} (V4) or {ResearchShoppingRoundRules.TaskCount} (legacy). "
+                    + "The list will remain empty until the layout/task handshake completes.");
+            }
             // 清空旧任务
             ClearOldTasks();
             //
@@ -147,6 +156,61 @@ namespace GameLogic.Supermarket
             // 检查任务是否全部完成
             SwitchButton(isHasTask, isAllTasksCompleted);
 #endif
+        }
+
+        /// <summary>
+        /// Keep the study list at two columns even when a legacy prefab or a
+        /// rebuilt UI form is used.  The authored prefab already contains a
+        /// GridLayoutGroup; setting the contract at runtime makes the V4 eight
+        /// target list deterministic on both PC and Quest without changing the
+        /// legacy five-item flow.
+        /// </summary>
+        private void ConfigureResearchShoppingGrid(int taskCount)
+        {
+            if (!MainLogicSystem.ResearchProductLayoutActive || content == null)
+                return;
+
+            var grid = content.GetComponent<GridLayoutGroup>();
+            if (grid == null)
+                return;
+
+            grid.startCorner = GridLayoutGroup.Corner.UpperLeft;
+            grid.startAxis = GridLayoutGroup.Axis.Horizontal;
+            grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+            grid.constraintCount = 2;
+
+            // The authored cards are intentionally large enough for the old
+            // five-item list.  V4 has four rows, so keep all eight targets in
+            // the visible Shopping List panel instead of pushing the last
+            // row below the manager/Quest viewport.  Width remains close to
+            // the authored card width, while the image/progress regions keep
+            // their existing aspect-preserving behavior.
+            if (taskCount == ResearchStudyV4Rules.TaskCount)
+            {
+#if MANAGER_SERVER
+                grid.cellSize = new Vector2(145f, 106f);
+                grid.spacing = new Vector2(9f, 6f);
+#else
+                grid.cellSize = new Vector2(175f, 160f);
+                grid.spacing = new Vector2(10f, 8f);
+#endif
+            }
+
+            // Preserve the authored card size.  Only increase the content
+            // height when a V4 list adds the fourth row; the parent viewport
+            // remains responsible for clipping/scrolling on smaller panels.
+            var contentRect = content as RectTransform;
+            if (contentRect == null)
+                return;
+            int rows = Mathf.Max(1, Mathf.CeilToInt(Mathf.Max(1, taskCount) / 2f));
+            float requiredHeight = grid.padding.top + grid.padding.bottom
+                + rows * grid.cellSize.y + Mathf.Max(0, rows - 1) * grid.spacing.y;
+            if (contentRect.sizeDelta.y < requiredHeight)
+            {
+                Vector2 size = contentRect.sizeDelta;
+                size.y = requiredHeight;
+                contentRect.sizeDelta = size;
+            }
         }
 
         private void RequestTasksList()

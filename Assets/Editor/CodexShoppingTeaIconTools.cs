@@ -35,6 +35,15 @@ namespace Codex.Editor
         // materials are read from the prefab; no runtime material is modified.
         private static readonly TeaCue[] AdditionalProducts =
         {
+            // V4 eight-target protocol uses these five shelf products in
+            // addition to the legacy five-item catalog.  Keep the cues in the
+            // same preview/export path so both PC and Quest can load a real
+            // Sprite instead of an empty artwork placeholder.
+            new TeaCue("Aoliao_yuanwei", "Aoliao_yuanwei", "Aoliao_yuanwei_base color.png"),
+            new TeaCue("AdGai", "AdGai", "AD_MTL_base color.png"),
+            new TeaCue("haoliyou_yuanwei", "haoliyou_yuanwei", "Haoliyou_yuanwei_base color.png"),
+            new TeaCue("Tangdaren_rishi", "Tangdaren_rishi", "TangDa_rishi_base color.png"),
+            new TeaCue("TaiPing_congxiang", "TaiPing_congxiang", "taiping_xiangcong_base color.png"),
             new TeaCue("BaiChun_caomei", "BaiChun_caomei", "baichun_caomei_base color.png"),
             new TeaCue("BaiChun_qiaokeli", "BaiChun_qiaokeli", "baichun_qiaokeli_base color.png"),
             new TeaCue("Baishi", "Baishi", "baishi_base color.png"),
