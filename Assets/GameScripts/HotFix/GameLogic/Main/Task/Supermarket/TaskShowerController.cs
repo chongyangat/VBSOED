@@ -62,6 +62,7 @@ namespace GameLogic.Supermarket
         /// </summary>
         public void SetProgress(int currentValue, int totalValue)
         {
+            ConfigureCueRegions();
             // 记录进度
             m_CurProgressValue = currentValue;
             m_TotalProgressValue = totalValue;
@@ -91,6 +92,33 @@ namespace GameLogic.Supermarket
             // 客户端不显示进度文本
             m_CurrentProgressShower.text = "";
 #endif
+        }
+
+        // The compact eight-card manager grid used percentage-based image
+        // anchors that overlapped 0/1. Reserve a fixed progress band on both
+        // endpoints, leaving the remaining region for the complete silhouette.
+        private void ConfigureCueRegions()
+        {
+            if (m_CurrentProgressShower == null || m_ProductImgShower == null) return;
+#if MANAGER_SERVER
+            const float progressHeight = 22f;
+            m_CurrentProgressShower.fontSize = 18f;
+#else
+            const float progressHeight = 33f;
+            m_CurrentProgressShower.fontSize = 25f;
+#endif
+            RectTransform progress = m_CurrentProgressShower.rectTransform;
+            progress.anchorMin = new Vector2(0f, 0f);
+            progress.anchorMax = new Vector2(1f, 0f);
+            progress.pivot = new Vector2(.5f, 0f);
+            progress.anchoredPosition = Vector2.zero;
+            progress.sizeDelta = new Vector2(0f, progressHeight);
+            RectTransform picture = m_ProductImgShower.rectTransform;
+            picture.anchorMin = new Vector2(picture.anchorMin.x, 0f);
+            picture.anchorMax = new Vector2(picture.anchorMax.x, 1f);
+            picture.offsetMin = new Vector2(picture.offsetMin.x, progressHeight + 4f);
+            picture.offsetMax = new Vector2(picture.offsetMax.x, -8f);
+            m_ProductImgShower.preserveAspect = true;
         }
 
         #endregion

@@ -35,6 +35,10 @@ namespace Codex.Editor
         // materials are read from the prefab; no runtime material is modified.
         private static readonly TeaCue[] AdditionalProducts =
         {
+            new TeaCue("BaiChun_zhenren", "BaiChun_zhenren", "baichun_zhenren_base color.png"),
+            new TeaCue("HongNiu", "HongNiu", "HongNiu_MTL_base color.png"),
+            new TeaCue("LeShiD_yuanwei", "LeShi_YuanWei", "LeshiD_yuanwei_base color.png"),
+            new TeaCue("Qdi_caomei", "Qdi_caomei", "Qdi_caomei_base color.png"),
             // V4 eight-target protocol uses these five shelf products in
             // addition to the legacy five-item catalog.  Keep the cues in the
             // same preview/export path so both PC and Quest can load a real
@@ -62,11 +66,30 @@ namespace Codex.Editor
                     Render(cue, Path.Combine(OutputDirectory, cue.Icon + "-yaw" + yaw + ".png"), yaw);
         }
 
+        // Review every target used by V4 R1-R4 and the legacy A1-C3 catalog.
+        // This renders the actual mesh/UVs, never the unfolded package atlas.
+        public static void ExportAllShoppingCandidates()
+        {
+            ValidatePreviewColorRoundTrip();
+            Directory.CreateDirectory(OutputDirectory);
+            foreach (TeaCue cue in Teas)
+                foreach (int yaw in new[] { 0, 90, 180, 270 })
+                    Render(cue, Path.Combine(OutputDirectory, cue.Icon + "-yaw" + yaw + ".png"), yaw);
+            ExportResearchProductCandidates();
+        }
+
+        public static void ExportCupFineAngleCandidates()
+        {
+            TeaCue cup = Array.Find(AdditionalProducts, cue => cue.Icon == "Tangdaren_rishi");
+            for (int yaw = 0; yaw < 360; yaw += 15)
+                Render(cup, Path.Combine(OutputDirectory, "cup-fine-" + yaw + ".png"), yaw);
+        }
+
         public static void ExportResearchProductIcons()
         {
-            // All eight yaw-0 fronts were checked against the four-view contact
-            // sheet; retain actual package artwork rather than synthesizing it.
-            foreach (TeaCue cue in AdditionalProducts) ExportIcon(cue, 0);
+            // Reviewed 2026-11-04 against 80 cardinal views plus 24 cup views.
+            // The cup's 45-degree view centers its brand and flavor illustration.
+            foreach (TeaCue cue in AdditionalProducts) ExportIcon(cue, cue.Icon == "Tangdaren_rishi" ? 45 : 0);
         }
 
         [MenuItem("Tools/Codex/Export Color Correct Shopping Icons")]
@@ -75,6 +98,12 @@ namespace Codex.Editor
             ValidatePreviewColorRoundTrip();
             ExportResearchTeaIcons();
             ExportResearchProductIcons();
+        }
+
+        public static void ExportAndValidateStudyCues()
+        {
+            ExportColorCorrectShoppingIcons();
+            CodexShoppingCueValidation.RunAndCompile();
         }
 
         [MenuItem("Tools/Codex/Export Layout Shopping Tea Icons")]
@@ -118,7 +147,9 @@ namespace Codex.Editor
             importer.sRGBTexture = true;
             importer.wrapMode = TextureWrapMode.Clamp;
             importer.filterMode = FilterMode.Bilinear;
-            importer.maxTextureSize = 1024;
+            // Existing card regions are much smaller than this. Cap runtime
+            // memory while retaining a high-resolution PNG for offline review.
+            importer.maxTextureSize = 512;
             importer.textureCompression = TextureImporterCompression.Uncompressed;
             importer.SaveAndReimport();
             if (AssetDatabase.LoadAssetAtPath<Sprite>(iconPath) == null)

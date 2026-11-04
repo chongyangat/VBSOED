@@ -70,3 +70,22 @@ E01 奥利奥原味；E02 娃哈哈 AD 钙奶；E03 百事可乐罐装；E04 好
 - 验证脚本：`Assets/Editor/CodexStudyQueueValidation.cs`；报告与日志：`Build/StudyQueueValidation/`。源码修订不包含 APK/EXE 重打包与设备安装。
 
 头显实际触碰结算、左手菜单可见性和真实网络延迟须另做联机实测，编译/状态机验证不等同于头显测试。
+
+
+## 2026-11-04：所有实验轮次使用完整商品提示图
+
+- 当前 V4 R1–R4 的 8 种商品、旧 A1–C3 的 15 种商品，去重共 20 种，全部从实际货架 prefab 的 MeshFilter、原包装纹理和 UV 离线渲染。PC 与 Quest 继续共用同一图片资源路径；轮次切换仅按原队列选择图片。
+- 新增的奥利奥、AD 钙奶、好丽友派、汤达人、太平梳打原先是 512×512 不透明包装展开图。现改为具有完整外轮廓的透明 PNG。对全部 20 种检查了四方向候选；汤达人另检查 24 个角度并选用 45°，使品牌和口味插画位于正面；其余采用已核对的 0° 正面。
+- 使用与原白茶提示图相同的离线 Unlit 包装色彩路径，保持源纹理颜色，做一次线性到 sRGB 编码。禁止把包装材质 atlas 直接缩放成提示卡片；导出检查会拒绝空图、错误着色器、边界裁切和不透明背景。
+- 图标在运行时导入为 Single Sprite、保留 Alpha、关闭 mipmap，最长边上限 512，保持原商品长宽比例。渲染相机只用于编辑器导出，运行时加载静态图片。
+- 修正 TaskItem 图片与计数重叠：PC 预留 22 像素计数区、Quest 预留 33 像素状态区，图片底边再留 4 像素间隔，顶部留 8 像素；原完成勾选和单项结算逻辑保留。
+- 可复现入口：`CodexShoppingTeaIconTools.ExportAllShoppingCandidates`（四方向候选）、`ExportCupFineAngleCandidates`（杯面角度细查）、`ExportAndValidateStudyCues`（导出、验证与编译）。验证脚本为 `CodexShoppingCueValidation`，报告和四轮实际 TaskItem 预览位于 `Build/ShoppingCueValidation/`。预览是独立卡片渲染，不冒充头显实测画面。
+
+本轮最终验证：
+
+- Unity 2022.3.62f3：Windows 与 Android 原生 Player 脚本编译均通过，包含 GameMain.Runtime、GameLogic、GameProto 及 Mirror Weaver；两次批处理最终退出码均为 0。
+- 两平台分别通过 20 个实际 PNG/Sprite 的透明边界、尺寸、导入设置和引用覆盖检查，20 个原有资源 GUID 全部保留。
+- 实际 TaskItem 在 145×106、175×220、175×160 三种尺寸下通过图片与状态区 4 像素间隔、保持比例和完成勾选检查。Windows 导出 R1–R4 四张 4×2 卡片图版，已逐张目视核对完整商品轮廓与顺序。
+- S1 队列回归验证通过：四轮 32 项队列、结算推进、错误/旧 token 与重复结算拒绝、重启首项、末项不循环。
+- 报告：`Build/ShoppingCueValidation/validation-StandaloneWindows64.txt`、`validation-Android.txt`；编译报告：`Build/StudyQueueValidation/Player-StandaloneWindows64/validation.txt`、`Player-Android/validation.txt`。
+- 本轮未生成、安装 APK/EXE，未做真实头显或网络联机测试。现有安装包需在后续重新构建资源与程序后才会包含新版提示图。

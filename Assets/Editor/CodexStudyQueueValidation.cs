@@ -36,7 +36,8 @@ namespace Codex.Editor
             {
                 string path = (string)definition.GetType().GetField("Icon").GetValue(definition);
                 Sprite sprite = AssetDatabase.LoadAssetAtPath<Sprite>(path);
-                Require(sprite != null && sprite.rect.width >= 128 && sprite.rect.height >= 128,
+                Require(sprite != null && Mathf.Max(sprite.rect.width, sprite.rect.height) >= 256
+                    && Mathf.Min(sprite.rect.width, sprite.rect.height) >= 32,
                     "Target artwork must import as a usable Sprite: " + path);
             }
             Type taskType = FindType("GameLogic.TaskVo");
