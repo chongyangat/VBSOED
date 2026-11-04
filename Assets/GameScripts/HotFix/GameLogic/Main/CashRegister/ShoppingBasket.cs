@@ -63,6 +63,9 @@ namespace VBSOED
         public bool AddGood(Product product)
         {
             if (product == null || !MainLogicSystem.ShoppingRoundInputAllowed) return false;
+            if (MainLogicSystem.ResearchProductLayoutActive && TaskSystem.Instance.IsOrderedStudy
+                && (!TaskSystem.Instance.TryGetCurrentStudyTarget(out TaskVo current) || !current.MatchesTarget(product.Id)))
+                return false; // A future target cannot pre-complete a later card.
             // 判断是否已经添加过该商品
             if (m_ScannedProdsInBasket.ContainsKey(product.Id))
             {

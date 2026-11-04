@@ -37,9 +37,15 @@ namespace GameLogic
 
         private void OnSettlementClicked()
         {
-            if (!MainLogicSystem.ShoppingRoundInputAllowed || MainLogicSystem.ResearchProductLayoutActive)
+            if (!MainLogicSystem.ShoppingRoundInputAllowed) return;
+            if (MainLogicSystem.ResearchProductLayoutActive)
             {
-                Log.Info("[ResearchRound] The complete shopping list stays open; the experimenter loads the next round on PC.");
+#if !MANAGER_SERVER
+                if (TaskSystem.Instance.IsOrderedStudy && !TaskSystem.Instance.RequestStudySettlement())
+                    Log.Warning("[StudyQueue] Complete the current target: scan it and place it in the basket before checkout.");
+#endif
+                // PC never duplicates a Quest checkout, and legacy five-item
+                // research rounds retain their original no-settlement flow.
                 return;
             }
             var productCount = m_ShoppingBasket.GetScannedProductCount();

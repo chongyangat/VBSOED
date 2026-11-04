@@ -17,6 +17,33 @@ namespace GameLogic
         /// </summary>
         public readonly SyncList<TaskVo> m_TaskList = new();
 
+        // Unique per Load/Restart, including restarting the same layout/round.
+        // A delayed checkout must never apply to a newly reset task list.
+        [SyncVar] public string ResearchRoundToken = "";
+
+        public void SetResearchRoundToken(string token) => ResearchRoundToken = token;
+
+        [Command(requiresAuthority = false)]
+        public void SettleResearchTarget(string roundToken, int expectedTaskId)
+        {
+            if (!TrySettleResearchTarget(roundToken, expectedTaskId))
+                Log.Warning("[StudyQueue] Checkout rejected: stale round, wrong target or target not yet in basket.");
+        }
+
+        public bool TrySettleResearchTarget(string roundToken, int expectedTaskId)
+        {
+            if (string.IsNullOrEmpty(roundToken) || roundToken != ResearchRoundToken
+                || !ResearchStudyV4Rules.TryGetCurrentTarget(m_TaskList, out TaskVo current)
+                || current.id != expectedTaskId || current.progress < current.target
+                || (current.Status & ETaskStatus.Completed) == 0)
+                return false;
+            current.Status = ETaskStatus.Completed | ETaskStatus.Archived;
+            int index = m_TaskList.FindIndex(task => task.id == expectedTaskId);
+            m_TaskList[index] = current;
+            Log.Info("[StudyQueue] Checkout confirmed: task=" + expectedTaskId + ", sequence=" + (index + 1));
+            return true;
+        }
+
         #region 添加任务
 
         [Command(requiresAuthority = false)]
@@ -72,6 +99,12 @@ namespace GameLogic
         [Command(requiresAuthority = false)]
         public void UpdateProgress(int id, int progressDelta)
         {
+            if (ResearchStudyV4Rules.IsValid(m_TaskList)) return; // Token-protected API below owns V4 progress.
+            ApplyProgress(id, progressDelta);
+        }
+
+        private void ApplyProgress(int id, int progressDelta)
+        {
             // 输出日志
             Log.Info($"更新任务进度,id={id},进度变化量={progressDelta}");
             // 根据id获取任务，要求任务状态不能是放弃或归档
@@ -94,6 +127,7 @@ namespace GameLogic
         [Command(requiresAuthority = false)]
         public void UpdateTaskProgressByTargetObj(int targetId, int progressDelta)
         {
+            if (ResearchStudyV4Rules.IsValid(m_TaskList)) return; // V4 requires a round token.
             // 输出日志
             Log.Info($"更新任务进度,商品id={targetId},追加进度={progressDelta}");
             // 根据proId获取任务，要求任务状态不能是放弃或归档
@@ -102,13 +136,22 @@ namespace GameLogic
                 if ((task.Status & ETaskStatus.Abandoned) == 0 && (task.Status & ETaskStatus.Archived) == 0
                     && task.MatchesTarget(targetId))
                 {
-                    UpdateProgress(task.id, progressDelta);
+                    ApplyProgress(task.id, progressDelta);
                     return;
                 }
             }
 
             Log.Warning($"未找到任务数据，商品id={targetId}");
             return;
+        }
+
+        [Command(requiresAuthority = false)]
+        public void UpdateStudyProgressByTarget(string roundToken, int targetId, int progressDelta)
+        {
+            if (string.IsNullOrEmpty(roundToken) || roundToken != ResearchRoundToken
+                || !ResearchStudyV4Rules.TryGetCurrentTarget(m_TaskList, out TaskVo current)
+                || !current.MatchesTarget(targetId) || (progressDelta != 1 && progressDelta != -1)) return;
+            ApplyProgress(current.id, progressDelta);
         }
 
         /// <summary>
@@ -136,6 +179,7 @@ namespace GameLogic
         [Command(requiresAuthority = false)]
         public void OnGiveUp(int id)
         {
+            if (ResearchStudyV4Rules.IsValid(m_TaskList)) return;
             // 输出日志
             Log.Info($"放弃任务,id={id}");
             // 根据id获取任务，要求任务状态不能是放弃或归档
@@ -158,6 +202,7 @@ namespace GameLogic
         [Command(requiresAuthority = false)]
         public void OnArchive(int id)
         {
+            if (ResearchStudyV4Rules.IsValid(m_TaskList)) return; // Use validated per-item checkout instead.
             // 输出日志
             Log.Info($"归档任务,id={id}");
             // 根据id获取任务，要求任务状态不能是放弃或归档

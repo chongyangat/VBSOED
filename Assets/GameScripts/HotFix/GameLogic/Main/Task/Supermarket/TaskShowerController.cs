@@ -137,10 +137,11 @@ namespace GameLogic.Supermarket
         {
             m_IsCompleted = isCompleted;
 
-#if MANAGER_SERVER
             // 设置显示
-            m_CompletedStatus.isOn = isCompleted;
+#if !MANAGER_SERVER
+            if (ResearchStudyV4Rules.GetTargetDefinitionIndex(m_TaskID) >= 0)
 #endif
+            m_CompletedStatus.isOn = isCompleted;
         }
 
         /// <summary>

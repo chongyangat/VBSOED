@@ -12,14 +12,14 @@ namespace GameLogic
     ///
     /// This contract is intentionally separate from ResearchShoppingRoundRules (the
     /// released five-item/A1-C3 protocol).  A V4 round contains the same eight target
-    /// families, one item per family, and the participant may acquire them in any order.
+    /// families, one item per family, presented sequentially in the S1 round order.
     /// Layout and list hashes are independent so a layout transition cannot silently
     /// change the shopping definition.
     /// </summary>
     public static class ResearchStudyV4Rules
     {
         public const int ProtocolVersion = 4;
-        public const int CatalogVersion = 4;
+        public const int CatalogVersion = 5;
         public const int GroupId = 10004;
         public const int LegacyGroupId = ResearchShoppingRoundRules.GroupId;
         public const int TaskIdBase = 500;
@@ -45,8 +45,9 @@ namespace GameLogic
             public string Scope => string.Join(",", ProductIds);
         }
 
-        // Keep this order append-only. It is also the order used in the analysis
-        // manifest and therefore participates in the shopping-list definition hash.
+        // Keep this definition order append-only. Round-specific queue order is
+        // declared separately below so the stable E-code/TaskId mapping remains
+        // independent from the order shown to the participant.
         private static readonly TargetDefinition[] Definitions =
         {
             new TargetDefinition("E01", "奥利奥原味", "Aoliao_yuanwei", 13, 14, 15, 16),
@@ -57,6 +58,17 @@ namespace GameLogic
             new TargetDefinition("E06", "东方树叶白茶", "DongFangBaicha", 63, 64, 65, 66),
             new TargetDefinition("E07", "汤达人日式豚骨", "Tangdaren_rishi", 183, 184),
             new TargetDefinition("E08", "太平葱香味", "TaiPing_congxiang", 169, 170)
+        };
+
+        // The queue is the order shown one card at a time on Quest. PC keeps
+        // the complete list, but both endpoints receive this same ordered
+        // SyncList so the analysis side can reconstruct the presented queue.
+        private static readonly int[][] RoundDefinitionQueues =
+        {
+            new[] { 0, 1, 7, 2, 6, 3, 5, 4 },
+            new[] { 1, 2, 0, 3, 7, 4, 6, 5 },
+            new[] { 2, 3, 1, 4, 0, 5, 7, 6 },
+            new[] { 3, 4, 2, 5, 1, 6, 0, 7 }
         };
 
         public static IReadOnlyList<TargetDefinition> TargetDefinitions => Definitions;
@@ -103,11 +115,15 @@ namespace GameLogic
             return -1;
         }
 
-        public static List<TaskVo> CreateForRound()
+        public static List<TaskVo> CreateForRound(int roundIndex = 1)
         {
+            if (roundIndex < 1 || roundIndex > RoundCount)
+                roundIndex = 1;
             var result = new List<TaskVo>(TaskCount);
-            for (int i = 0; i < Definitions.Length; i++)
+            int[] queue = RoundDefinitionQueues[roundIndex - 1];
+            for (int queueIndex = 0; queueIndex < queue.Length; queueIndex++)
             {
+                int i = queue[queueIndex];
                 TargetDefinition definition = Definitions[i];
                 result.Add(new TaskVo(GetTargetTaskId(i), definition.Name, definition.Scope,
                     definition.Icon, 1, 0, GroupId, ETaskStatus.UnCompleted));
@@ -131,6 +147,20 @@ namespace GameLogic
             return count == TaskCount && mask == (1 << TaskCount) - 1;
         }
 
+        /// <summary>Completed means in basket; Archived additionally means checkout confirmed.</summary>
+        public static bool TryGetCurrentTarget(IEnumerable<TaskVo> tasks, out TaskVo current)
+        {
+            current = default;
+            if (!IsValid(tasks)) return false;
+            foreach (TaskVo task in tasks)
+                if ((task.Status & ETaskStatus.Archived) == 0)
+                {
+                    current = task;
+                    return true;
+                }
+            return false;
+        }
+
         public static List<TaskVo> ResetProgress(IEnumerable<TaskVo> tasks)
         {
             if (!IsValid(tasks)) throw new ArgumentException("Expected the eight V4 one-item research tasks.", nameof(tasks));
@@ -143,15 +173,15 @@ namespace GameLogic
                 task.Status = ETaskStatus.UnCompleted;
                 result.Add(task);
             }
-            result.Sort((left, right) => left.id.CompareTo(right.id));
             return result;
         }
 
         public static string ComputeDefinitionHash(IEnumerable<TaskVo> tasks)
         {
             if (!IsValid(tasks)) return string.Empty;
+            // Preserve SyncList order: it is the participant-facing queue and
+            // must be covered by the PC/Quest handshake hash.
             var ordered = new List<TaskVo>(tasks);
-            ordered.Sort((left, right) => left.id.CompareTo(right.id));
             using (var stream = new MemoryStream())
             {
                 using (var writer = new BinaryWriter(stream, Encoding.UTF8, true))
@@ -184,7 +214,6 @@ namespace GameLogic
         {
             if (!IsValid(tasks)) return string.Empty;
             var ordered = new List<TaskVo>(tasks);
-            ordered.Sort((left, right) => left.id.CompareTo(right.id));
             using (var stream = new MemoryStream())
             {
                 using (var writer = new BinaryWriter(stream, Encoding.UTF8, true))

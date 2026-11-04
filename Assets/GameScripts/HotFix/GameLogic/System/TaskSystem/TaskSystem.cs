@@ -36,6 +36,23 @@ namespace GameLogic
             return ResearchShoppingRoundRules.GetTargetTaskId(m_SyncTaskList.m_TaskList, productId);
         }
 
+        public bool IsOrderedStudy => TryBindSyncTaskList() && ResearchStudyV4Rules.IsValid(m_SyncTaskList.m_TaskList);
+
+        public bool TryGetCurrentStudyTarget(out TaskVo task)
+        {
+            task = default;
+            return TryBindSyncTaskList() && ResearchStudyV4Rules.TryGetCurrentTarget(m_SyncTaskList.m_TaskList, out task);
+        }
+
+        public bool RequestStudySettlement()
+        {
+            if (!MainLogicSystem.ShoppingRoundInputAllowed || !TryGetCurrentStudyTarget(out TaskVo task)
+                || task.progress < task.target || (task.Status & ETaskStatus.Completed) == 0
+                || string.IsNullOrEmpty(m_SyncTaskList.ResearchRoundToken)) return false;
+            m_SyncTaskList.SettleResearchTarget(m_SyncTaskList.ResearchRoundToken, task.id);
+            return true;
+        }
+
         /// <summary>
         /// 尝试绑定 Mirror 生成的同步任务列表。
         /// TaskList 可能晚于 OnTrialReady 到达客户端，绑定成功后
@@ -82,18 +99,49 @@ namespace GameLogic
                     // Mirror invokes CLEAR before removing the items. Defer the
                     // notification so UI queries also observe the empty list.
                     m_TaskListUpdatePending = true;
+#if MANAGER_SERVER
+                    m_RecordedResearchTasks.Clear();
+                    m_RecordedResearchRound = false;
+#endif
                     break;
                 case SyncList<TaskVo>.Operation.OP_SET:
+                    bool settled = newTask.GroupId == ResearchStudyV4Rules.GroupId
+                        && (oldTask.Status & ETaskStatus.Archived) == 0
+                        && (newTask.Status & ETaskStatus.Archived) != 0;
+                    if (settled)
+                    {
+                        // Keep physical products, but detach settled accounting from
+                        // trigger exits. Both endpoints clear their local register/basket.
+                        foreach (var basket in Object.FindObjectsOfType<VBSOED.ShoppingBasket>(true))
+                            basket.ClearRoundReferences();
+                        foreach (var register in Object.FindObjectsOfType<CashRegister>(true))
+                            register.ResetData();
+                    }
                     // 发送任务更新事件
                     GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().OnTaskUpdate(newTask);
 #if MANAGER_SERVER
                     RecordResearchCompletion(newTask);
+                    if (settled) RecordStudySettlement(newTask, index);
 #endif
+                    if (settled) GameEvent.EventMgr.GetInterface<IActorLogicEvent>().OnSettlementCompleted();
                     break;
             }
         }
 
 #if MANAGER_SERVER
+        private void RecordStudySettlement(TaskVo task, int index)
+        {
+            ProductMovementRecorder recorder = ProductMovementRecorder.ExistingInstance;
+            recorder?.RecordStudyEvent("TargetSettled", taskId: task.id, targetScope: task.TargetScope,
+                success: true, reason: "sequence=" + (index + 1));
+            if (ResearchStudyV4Rules.TryGetCurrentTarget(m_SyncTaskList.m_TaskList, out TaskVo next))
+                recorder?.RecordStudyEvent("TargetCueAvailable", taskId: next.id, targetScope: next.TargetScope,
+                    success: true, reason: "authoritative_queue_advanced;not_actual_menu_visibility");
+            else
+                recorder?.RecordStudyEvent("TrialEnded", success: true, reason: "all_eight_targets_settled");
+            recorder?.RecordShoppingListSnapshot();
+        }
+
         private void RecordResearchCompletion(TaskVo task)
         {
             if (!MainLogicSystem.ResearchProductLayoutActive || m_SyncTaskList == null)
@@ -153,7 +201,7 @@ namespace GameLogic
                     success: true);
                 if (roundCompleted)
                 {
-                    recorder.RecordStudyEvent("TrialEnded", success: true, reason: "all_targets_acquired");
+                    if (!isV4) recorder.RecordStudyEvent("TrialEnded", success: true, reason: "all_targets_acquired");
                     m_RecordedResearchRound = true;
                 }
             }
@@ -249,7 +297,11 @@ namespace GameLogic
         {
             // 输出日志
             Log.Info("更新任务进度，商品ID：{0}，追加进度：{1}", proId, add_progress);
-            m_SyncTaskList.UpdateTaskProgressByTargetObj(proId, add_progress);
+            if (!TryBindSyncTaskList() || !MainLogicSystem.ShoppingRoundInputAllowed) return;
+            if (IsOrderedStudy)
+                m_SyncTaskList.UpdateStudyProgressByTarget(m_SyncTaskList.ResearchRoundToken, proId, add_progress);
+            else
+                m_SyncTaskList.UpdateTaskProgressByTargetObj(proId, add_progress);
         }
 
         /// <summary>

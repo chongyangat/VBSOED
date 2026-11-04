@@ -306,7 +306,7 @@ namespace GameLogic
                         m_Prefab = source.m_Prefab, m_IsLoadAsAssetOnly = true, m_Instance = clone });
                 }
                 bool studyV4 = resetShoppingRound && m_PendingStudyV4;
-                List<TaskVo> studyTasks = studyV4 ? ResearchStudyV4Rules.CreateForRound() : null;
+                List<TaskVo> studyTasks = studyV4 ? ResearchStudyV4Rules.CreateForRound(m_PendingStudyRound) : null;
                 string definitionHash = resetShoppingRound
                     ? (studyV4 ? ResearchStudyV4Rules.ComputeDefinitionHash(studyTasks)
                         : ResearchShoppingRoundRules.ComputeDefinitionHash(
@@ -342,6 +342,7 @@ namespace GameLogic
                 if (resetShoppingRound)
                 {
                     m_ShoppingRoundReady = false;
+                    m_TasksListObj.GetComponent<TaskList>().SetResearchRoundToken("");
                     m_LayoutRequest.roundInvalidated = true;
                 }
                 if (!TryCommitProductLayout(snapshot, replacements, original)) return;
@@ -717,6 +718,7 @@ namespace GameLogic
                         ? ResearchStudyV4Rules.ComputeFullHash(lists[0].m_TaskList)
                         : ResearchShoppingRoundRules.ComputeFullHash(lists[0].m_TaskList)) : string.Empty;
                 if (validList && definitionHash == request.shoppingDefinitionHash
+                    && (request.version != ResearchStudyV4Rules.ProtocolVersion || lists[0].ResearchRoundToken == request.token)
                     && fullHash == request.hash)
                     ReplyLayout(request, "tasksReady", true, "");
             }
@@ -759,9 +761,8 @@ namespace GameLogic
             // The PC commits the new V4 list after the spawn verify phase. During
             // prepare Quest may still expose the previous list; the tasks phase
             // performs the strict eight-target/hash check before release.
-            if (ResearchStudyV4Rules.IsValid(lists[0].m_TaskList))
             {
-                string definitionHash = ResearchStudyV4Rules.ComputeDefinitionHash(lists[0].m_TaskList);
+                string definitionHash = ResearchStudyV4Rules.ComputeDefinitionHash(ResearchStudyV4Rules.CreateForRound(request.roundIndex));
                 if (definitionHash != request.shoppingDefinitionHash || definitionHash != request.shoppingListHash)
                     return "PC/Quest V4 target definitions or artwork differ. Current layout retained.";
             }

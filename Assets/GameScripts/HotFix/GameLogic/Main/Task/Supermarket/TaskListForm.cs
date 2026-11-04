@@ -58,7 +58,7 @@ namespace GameLogic.Supermarket
             ProductMovementRecorder.ExistingInstance?.RecordStudyEvent(
                 "RoundTransition", success: true);
             ProductMovementRecorder.ExistingInstance?.RecordStudyEvent(
-                "ShoppingListShown", success: true, reason: "complete_list_free_order");
+                "ShoppingListShown", success: true, reason: "pc_complete_list;quest_ordered_target_cards");
 #endif
 #if !MANAGER_SERVER
             SwitchButton(false, false);
@@ -117,7 +117,6 @@ namespace GameLogic.Supermarket
             int generation = ++m_ListGeneration;
             // SyncList updates may rebuild while an earlier image is still loading.
             var tasks = taskVoList == null ? new List<TaskVo>() : new List<TaskVo>(taskVoList);
-            ConfigureResearchShoppingGrid(tasks.Count);
             if (MainLogicSystem.ResearchProductLayoutActive
                 && tasks.Count != ResearchStudyV4Rules.TaskCount
                 && tasks.Count != ResearchShoppingRoundRules.TaskCount)
@@ -126,6 +125,18 @@ namespace GameLogic.Supermarket
                     + $"{ResearchStudyV4Rules.TaskCount} (V4) or {ResearchShoppingRoundRules.TaskCount} (legacy). "
                     + "The list will remain empty until the layout/task handshake completes.");
             }
+#if !MANAGER_SERVER
+            if (MainLogicSystem.ResearchProductLayoutActive && ResearchStudyV4Rules.IsValid(tasks))
+            {
+                // Do not advance at basket entry. Completed stays visible until
+                // the authoritative checkout adds Archived to this target.
+                TaskVo current;
+                if (!ResearchStudyV4Rules.TryGetCurrentTarget(tasks, out current))
+                    current = tasks[tasks.Count - 1]; // final completed card stays until the next round
+                tasks = new List<TaskVo> { current };
+            }
+#endif
+            ConfigureResearchShoppingGrid(tasks.Count);
             // 清空旧任务
             ClearOldTasks();
             //
@@ -178,6 +189,9 @@ namespace GameLogic.Supermarket
             grid.startAxis = GridLayoutGroup.Axis.Horizontal;
             grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
             grid.constraintCount = 2;
+#if !MANAGER_SERVER
+            if (taskCount == 1) grid.constraintCount = 1;
+#endif
 
             // The authored cards are intentionally large enough for the old
             // five-item list.  V4 has four rows, so keep all eight targets in
@@ -602,6 +616,16 @@ namespace GameLogic.Supermarket
             {
                 m_TaskStatistics.Add(task.id, taskShower.IsCompleted);
             }
+#if !MANAGER_SERVER
+            if (IsCurrentList(generation) && taskShower != null && task.GroupId == ResearchStudyV4Rules.GroupId)
+            {
+                // The final card remains an explicit waiting state, not an
+                // empty list that could look like another loading failure.
+                taskShower.m_CurrentProgressShower.text = (task.Status & ETaskStatus.Archived) != 0
+                    ? "本轮完成"
+                    : (task.Status & ETaskStatus.Completed) != 0 ? "请结算" : "待完成";
+            }
+#endif
             await taskShower.SetImage(task.imageUrl);
         }
 
@@ -683,6 +707,11 @@ namespace GameLogic.Supermarket
         /// </summary>
         private void OnSettlementCompleted()
         {
+            if (MainLogicSystem.ResearchProductLayoutActive)
+            {
+                RequestTasksList(); // Fired only after the authoritative SyncList confirms checkout.
+                return;
+            }
             _ = GoToResult();
         }
 

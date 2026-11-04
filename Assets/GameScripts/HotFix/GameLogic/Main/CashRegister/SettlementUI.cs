@@ -22,11 +22,13 @@ namespace GameLogic
 
         private void OnTriggerEnter(Collider other)
         {
-            // Research rounds are completed from the authoritative five-item
-            // task list. Do not let the legacy checkout trigger open a result
-            // page or end the experiment when a participant passes the hand
-            // through the cashier area.
-            if (MainLogicSystem.ResearchProductLayoutActive)
+            if (MainLogicSystem.ResearchProductLayoutActive
+                && (other.GetComponentInParent<Product>() != null || other.GetComponentInChildren<Product>() != null))
+                return; // Passing merchandise over the checkout button is not a participant click.
+            // V4 checkout advances one card without opening the results page.
+            // Legacy five-item research retains its no-checkout behavior.
+            if (!MainLogicSystem.ShoppingRoundInputAllowed
+                || (MainLogicSystem.ResearchProductLayoutActive && !TaskSystem.Instance.IsOrderedStudy))
             {
                 return;
             }

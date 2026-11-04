@@ -7,8 +7,7 @@ namespace GameLogic
 {
     public sealed partial class MainLogicSystem
     {
-        // A research round is the complete target list, in the participant's
-        // own order. Legacy rounds contain five targets; V4 contains eight.
+        // Legacy rounds use a free-order list; V4 uses eight ordered targets.
         // Only an explicit PC layout load/restart starts another round.
         private static void ClearShoppingRoundReferences()
         {
@@ -53,11 +52,12 @@ namespace GameLogic
             string previousProgress = string.Join(",", list.m_TaskList.Select(task =>
                 task.id + ":" + task.progress + "/" + task.target + ":" + task.Status));
             List<TaskVo> fresh;
+            list.SetResearchRoundToken(m_PendingStudyV4 ? m_LayoutRequest.token : "");
             if (m_PendingStudyV4)
             {
                 // Replace the list atomically from the server's SyncList so
                 // Quest receives exactly the same eight definitions and hashes.
-                fresh = ResearchStudyV4Rules.CreateForRound();
+                fresh = ResearchStudyV4Rules.CreateForRound(m_PendingStudyRound);
                 list.m_TaskList.Clear();
                 list.m_TaskList.AddRange(fresh);
             }
@@ -76,7 +76,8 @@ namespace GameLogic
                 + ", shopping catalog=" + catalogVersion + ", protocol=" + protocolVersion
                 + ", targets=[" + string.Join("; ", fresh.Select(task => task.id + ":" + task.name + "(" + task.TargetScope + ")")) + "]"
                 + ", previous task progress=[" + previousProgress + "]; requirements reset to 0/1."
-                + " Full shopping list; participant chooses order; next round requires PC Load.");
+                + (m_PendingStudyV4 ? " PC full list; Quest sequential cards with per-item checkout." : " Full shopping list; participant chooses order.")
+                + " Next round requires PC Load.");
         }
 #endif
     }

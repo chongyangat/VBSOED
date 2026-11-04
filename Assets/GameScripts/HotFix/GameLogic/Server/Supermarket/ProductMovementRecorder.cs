@@ -656,12 +656,12 @@ namespace GameLogic
                 AppendJsonString(json, "shoppingListHash", shoppingListHash);
                 AppendJsonBool(json, "v4Study", isV4);
                 json.Append(",\"shoppingTasks\":[");
-                tasks.Sort((left, right) => left.id.CompareTo(right.id));
                 for (int i = 0; i < tasks.Count; ++i)
                 {
                     if (i > 0) json.Append(',');
                     TaskVo task = tasks[i];
                     json.Append('{');
+                    AppendJsonNumber(json, "sequence", i + 1);
                     AppendJsonNumber(json, "taskId", task.id);
                     AppendJsonNumber(json, "groupId", task.GroupId);
                     AppendJsonString(json, "name", task.name);
