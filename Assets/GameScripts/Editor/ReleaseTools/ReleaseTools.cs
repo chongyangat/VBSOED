@@ -140,7 +140,13 @@ namespace UnityGameFramework.Editor
             buildParameters.PackageName = "DefaultPackage";
             buildParameters.PackageVersion = packageVersion;
             buildParameters.VerifyBuildingResult = true;
-            buildParameters.FileNameStyle =  EFileNameStyle.BundleName_HashName;
+            // Android Gradle may parse asset-bundle entry names using the host
+            // locale.  BundleName_HashName therefore produces malformed AAR
+            // names when an asset path contains Chinese characters.  The
+            // manifest still maps every asset to its bundle; using hash-only
+            // file names keeps the packaged file system ASCII-safe without
+            // changing the loaded assets or their dependencies.
+            buildParameters.FileNameStyle = EFileNameStyle.HashName;
             buildParameters.BuildinFileCopyOption = EBuildinFileCopyOption.ClearAndCopyAll;
             buildParameters.BuildinFileCopyParams = string.Empty;
             buildParameters.EncryptionServices = CreateEncryptionInstance("DefaultPackage",buildPipeline);
