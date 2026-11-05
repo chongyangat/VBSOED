@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Text;
 using UnityEditor;
@@ -14,7 +15,7 @@ using Object = UnityEngine.Object;
 namespace Codex.Editor
 {
     /// <summary>
-    /// Isolated regression of the production S1 queue and settlement state machine.
+    /// Isolated regression of the production S1 queue and automatic scanned-basket completion.
     /// No scene stock, UI, recording session or global Mirror authority is modified.
     /// </summary>
     public static class CodexStudyQueueValidation
@@ -42,7 +43,6 @@ namespace Codex.Editor
             }
             Type taskType = FindType("GameLogic.TaskVo");
             Type listType = FindType("GameLogic.TaskList");
-            Type statusType = FindType("GameLogic.ETaskStatus");
             Require(Object.FindObjectsOfType(listType).Length == 0,
                 "Refusing to modify an existing experiment: active TaskList objects found.");
             string output = Path.GetFullPath(Path.Combine("Build", "StudyQueueValidation"));
@@ -50,6 +50,7 @@ namespace Codex.Editor
             var report = new StringBuilder();
             GameObject fixture = null;
             object live = null;
+            ChangeProbe probe = null;
             Func<bool> originalWritable = null, originalRecording = null;
             Type syncType = FindType("Mirror.SyncObject");
             FieldInfo writable = syncType.GetField("IsWritable");
@@ -61,11 +62,12 @@ namespace Codex.Editor
                 Component component = fixture.AddComponent(listType);
                 live = listType.GetField("m_TaskList").GetValue(component);
                 // The fixture owns this temporary SyncList. Avoid starting a
-                // server just to exercise the same non-Command settlement core.
+                // server just to exercise the same non-Command progress core.
                 originalWritable = (Func<bool>)writable.GetValue(live);
                 originalRecording = (Func<bool>)recording.GetValue(live);
                 writable.SetValue(live, (Func<bool>)(() => true));
                 recording.SetValue(live, (Func<bool>)(() => false));
+                probe = new ChangeProbe(live, rulesType);
                 var hashes = new HashSet<string>();
                 for (int round = 1; round <= 4; ++round)
                 {
@@ -95,46 +97,64 @@ namespace Codex.Editor
                     for (int index = 0; index < expected.Length; ++index)
                     {
                         Require(CurrentId(rulesType, live) == expected[index], "Queue skipped or reordered an S1 target.");
-                        Complete(live, taskType, statusType, index);
-                        Require(CurrentId(rulesType, live) == expected[index],
-                            "Basket completion alone must retain the current Quest card until settlement.");
-                        string completedState = FullHash(rulesType, live);
-                        Require(!Settle(component, "", expected[index]), "An empty round token must be rejected.");
-                        Require(!Settle(component, "stale-round", expected[index]), "A stale round token must be rejected.");
-                        Require(!Settle(component, token, expected[(index + 1) % expected.Length]),
-                            "A wrong expected task ID must be rejected, including after the last item.");
-                        Require(FullHash(rulesType, live) == completedState, "Invalid token/target changed live progress.");
-                        Require(Settle(component, token, expected[index]), "A completed current target must settle once.");
+                        int productId = ProductId(GetItem(live, index));
+                        string before = FullHash(rulesType, live);
+                        probe.Reset();
+                        Require(!Apply(component, "", productId, 1), "An empty round token must be rejected.");
+                        Require(!Apply(component, "stale-round", productId, 1), "A stale round token must be rejected.");
+                        Require(!Apply(component, token, int.MaxValue, 1), "A product outside the current target scope must be rejected.");
+                        Require(!Apply(component, token, productId, 2), "Unsupported progress deltas must be rejected.");
+                        if (index < expected.Length - 1)
+                            Require(!Apply(component, token, ProductId(GetItem(live, index + 1)), 1),
+                                "A later target must not be credited before the current target.");
+                        Require(FullHash(rulesType, live) == before && probe.Count == 0,
+                            "Rejected progress must not mutate the list or send a SyncList update.");
+
+                        // Exercise the exact server progress core invoked by the
+                        // scanned-basket Command, not a manually completed row.
+                        int nextId = index == 7 ? -1 : expected[index + 1];
+                        Require(Apply(component, token, productId, 1), "The current scanned-basket target must be accepted.");
                         object settled = GetItem(live, index);
                         int status = Convert.ToInt32(taskType.GetField("Status").GetValue(settled));
-                        Require((status & 2) != 0 && (status & 8) != 0,
-                            "Settled targets must preserve Completed for PC checkmarks and add Archived for Quest progression.");
+                        Require((int)taskType.GetField("progress").GetValue(settled) == 1
+                            && (status & 2) != 0 && (status & 8) != 0,
+                            "One accepted basket entry must atomically preserve Completed for PC and add Archived for Quest.");
+                        probe.RequireSingleAdvance(index, expected[index], nextId);
+                        Require(CurrentId(rulesType, live) == nextId,
+                            "Basket entry must move exactly one item without a checkout click, and must not wrap after item eight.");
                         string settledState = FullHash(rulesType, live);
-                        Require(!Settle(component, token, expected[index]), "A repeated settlement must be idempotently rejected.");
-                        Require(FullHash(rulesType, live) == settledState, "Repeated settlement changed state.");
-                        Require(CurrentId(rulesType, live) == (index == 7 ? -1 : expected[index + 1]),
-                            "Settlement must move exactly one item and must not wrap after item eight.");
+                        probe.Reset();
+                        Require(!Apply(component, token, productId, 1), "Duplicate credit for a settled product must be rejected.");
+                        Require(!Apply(component, token, productId, -1), "An old product leaving the basket must not undo checkout or decrement the next item.");
+                        Require(!Settle(component, token, expected[index]), "A late manual checkout must not advance an automatically settled item twice.");
+                        Require(FullHash(rulesType, live) == settledState && probe.Count == 0,
+                            "Duplicate/late events changed state or sent another SyncList update.");
                         Require(((IEnumerable)live).Cast<object>().Count() == 8,
-                            "Settling must retain all eight entries for the PC full list and recording snapshot.");
+                            "Automatic completion must retain all eight entries for the PC full list and recording snapshot.");
                         Require((string)CallStatic(rulesType, "ComputeDefinitionHash", live) == definitionHash,
-                            "Progress and settlement must not change the round's queue definition hash.");
+                            "Automatic progress must not change the round's queue definition hash.");
                     }
                     Array reset = ToArray(taskType, (IEnumerable)CallStatic(rulesType, "ResetProgress", live));
                     Require(reset.Cast<object>().Select(Id).SequenceEqual(expected), "ResetProgress must preserve queue order.");
                     SetTasks(live, taskType, reset);
                     listType.GetField("ResearchRoundToken").SetValue(component, token + "-restart");
                     Require(CurrentId(rulesType, live) == expected[0], "Restart must return to the first item.");
-                    Complete(live, taskType, statusType, 0);
-                    Require(!Settle(component, token, expected[0]), "A delayed command from before restart must be rejected.");
-                    Require(Settle(component, token + "-restart", expected[0]), "Restarted round must accept its new token.");
-                    report.AppendLine("PASS R" + round + ": S1 order, 8 retained cards, ordered settlement, stale/wrong/duplicate rejection, no wrap, restart token.");
+                    string restartState = FullHash(rulesType, live);
+                    int restartProduct = ProductId(GetItem(live, 0));
+                    probe.Reset();
+                    Require(!Apply(component, token, restartProduct, 1), "A delayed basket command from before restart must be rejected.");
+                    Require(!Settle(component, token, expected[0]), "A delayed checkout from before restart must be rejected.");
+                    Require(FullHash(rulesType, live) == restartState && probe.Count == 0, "Old-round events modified the restarted round.");
+                    Require(Apply(component, token + "-restart", restartProduct, 1), "Restarted round must accept its new token.");
+                    probe.RequireSingleAdvance(0, expected[0], expected[1]);
+                    report.AppendLine("PASS R" + round + ": S1 order, 8 retained PC entries, basket-only automatic advance, one atomic OP_SET with current next target visible in callback, stale/wrong/duplicate rejection, no decrement/no wrap, restart token.");
                 }
                 SetTasks(live, taskType, Array.CreateInstance(taskType, 0));
                 Require(CurrentId(rulesType, live) == -1, "An empty list must have no current item.");
                 Require(!Settle(fixture.GetComponent(listType), "synthetic-round-4-restart", 503),
                     "An empty list must not settle.");
                 report.AppendLine("PASS all four queue hashes are distinct and order-sensitive; definition hashes exclude progress.");
-                report.AppendLine("Scope: production rules and settlement core only; no headset/UI rendering/network transport claim.");
+                report.AppendLine("Scope: production rules, scanned-basket server core and actual SyncList callbacks; no headset/UI rendering/network transport claim.");
                 File.WriteAllText(Path.Combine(output, "validation.txt"), report.ToString());
                 Debug.Log("[StudyQueueValidation] PASS\n" + report + "Output: " + output);
             }
@@ -145,6 +165,7 @@ namespace Codex.Editor
             }
             finally
             {
+                probe?.Dispose();
                 if (live != null)
                 {
                     writable.SetValue(live, originalWritable);
@@ -190,12 +211,64 @@ namespace Codex.Editor
 
         private static object GetItem(object live, int index) => live.GetType().GetProperty("Item").GetValue(live, new object[] { index });
 
-        private static void Complete(object live, Type taskType, Type statusType, int index)
+        private static bool Apply(object component, string token, int productId, int delta) =>
+            (bool)Call(component, "TryApplyStudyProgress", token, productId, delta);
+
+        private static int ProductId(object task) => int.Parse(
+            ((string)task.GetType().GetField("TargetScope").GetValue(task)).Split(',')[0],
+            System.Globalization.CultureInfo.InvariantCulture);
+
+        // Subscribe to the real generic Mirror callback without adding a
+        // compile-time dependency on the hot-update TaskVo assembly. Capturing
+        // state inside the callback detects intermediate Completed-only writes.
+        private sealed class ChangeProbe : IDisposable
         {
-            object task = GetItem(live, index);
-            taskType.GetField("progress").SetValue(task, 1);
-            taskType.GetField("Status").SetValue(task, Enum.ToObject(statusType, 2));
-            live.GetType().GetProperty("Item").SetValue(live, task, new object[] { index });
+            private readonly object live;
+            private readonly Type rules;
+            private readonly FieldInfo callbackField;
+            private readonly Delegate listener;
+            private string operation;
+            private int index, oldStatus, newStatus, currentId, changedId;
+            public int Count { get; private set; }
+
+            public ChangeProbe(object list, Type rulesType)
+            {
+                live = list;
+                rules = rulesType;
+                callbackField = live.GetType().GetField("Callback");
+                Type callbackType = callbackField.FieldType;
+                ParameterExpression[] parameters = callbackType.GetMethod("Invoke").GetParameters()
+                    .Select(parameter => Expression.Parameter(parameter.ParameterType, parameter.Name)).ToArray();
+                MethodInfo record = GetType().GetMethod(nameof(Record), BindingFlags.NonPublic | BindingFlags.Instance);
+                listener = Expression.Lambda(callbackType, Expression.Call(Expression.Constant(this), record,
+                    Expression.Convert(parameters[0], typeof(object)), parameters[1],
+                    Expression.Convert(parameters[2], typeof(object)), Expression.Convert(parameters[3], typeof(object))), parameters).Compile();
+                callbackField.SetValue(live, Delegate.Combine((Delegate)callbackField.GetValue(live), listener));
+            }
+
+            private void Record(object op, int itemIndex, object oldItem, object newItem)
+            {
+                ++Count;
+                operation = op.ToString();
+                index = itemIndex;
+                changedId = Id(newItem);
+                oldStatus = Convert.ToInt32(oldItem.GetType().GetField("Status").GetValue(oldItem));
+                newStatus = Convert.ToInt32(newItem.GetType().GetField("Status").GetValue(newItem));
+                currentId = CurrentId(rules, live);
+            }
+
+            public void Reset() => Count = 0;
+
+            public void RequireSingleAdvance(int expectedIndex, int expectedId, int nextId)
+            {
+                Require(Count == 1 && operation == "OP_SET" && index == expectedIndex && changedId == expectedId,
+                    "Each basket completion must emit exactly one real SyncList OP_SET for the current target.");
+                Require((oldStatus & 8) == 0 && (newStatus & 10) == 10 && currentId == nextId,
+                    "SyncList callback must see the atomic Completed|Archived transition and the next current target.");
+            }
+
+            public void Dispose() => callbackField.SetValue(live,
+                Delegate.Remove((Delegate)callbackField.GetValue(live), listener));
         }
 
         private static void SetTasks(object live, Type taskType, Array tasks)

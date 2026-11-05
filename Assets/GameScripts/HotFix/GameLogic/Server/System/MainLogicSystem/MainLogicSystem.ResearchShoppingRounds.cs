@@ -76,7 +76,7 @@ namespace GameLogic
                 + ", shopping catalog=" + catalogVersion + ", protocol=" + protocolVersion
                 + ", targets=[" + string.Join("; ", fresh.Select(task => task.id + ":" + task.name + "(" + task.TargetScope + ")")) + "]"
                 + ", previous task progress=[" + previousProgress + "]; requirements reset to 0/1."
-                + (m_PendingStudyV4 ? " PC full list; Quest sequential cards with per-item checkout." : " Full shopping list; participant chooses order.")
+                + (m_PendingStudyV4 ? " PC full list; Quest sequential cards auto-advance after scanned basket entry." : " Full shopping list; participant chooses order.")
                 + " Next round requires PC Load.");
         }
 #endif

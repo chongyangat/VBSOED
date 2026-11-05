@@ -133,12 +133,12 @@ namespace GameLogic
         {
             ProductMovementRecorder recorder = ProductMovementRecorder.ExistingInstance;
             recorder?.RecordStudyEvent("TargetSettled", taskId: task.id, targetScope: task.TargetScope,
-                success: true, reason: "sequence=" + (index + 1));
+                success: true, reason: "scanned_basket_entry_auto;sequence=" + (index + 1));
             if (ResearchStudyV4Rules.TryGetCurrentTarget(m_SyncTaskList.m_TaskList, out TaskVo next))
                 recorder?.RecordStudyEvent("TargetCueAvailable", taskId: next.id, targetScope: next.TargetScope,
                     success: true, reason: "authoritative_queue_advanced;not_actual_menu_visibility");
             else
-                recorder?.RecordStudyEvent("TrialEnded", success: true, reason: "all_eight_targets_settled");
+                recorder?.RecordStudyEvent("TrialEnded", success: true, reason: "all_eight_targets_auto_settled");
             recorder?.RecordShoppingListSnapshot();
         }
 
@@ -198,7 +198,7 @@ namespace GameLogic
                     taskId: task.id,
                     productId: TryGetFirstProductId(task.TargetScope),
                     targetScope: task.TargetScope,
-                    success: true);
+                    success: true, reason: isV4 ? "scanned_basket_entry_auto;not_release_or_stable_placement" : null);
                 if (roundCompleted)
                 {
                     if (!isV4) recorder.RecordStudyEvent("TrialEnded", success: true, reason: "all_targets_acquired");

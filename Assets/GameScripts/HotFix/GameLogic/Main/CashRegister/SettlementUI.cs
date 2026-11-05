@@ -22,13 +22,9 @@ namespace GameLogic
 
         private void OnTriggerEnter(Collider other)
         {
-            if (MainLogicSystem.ResearchProductLayoutActive
-                && (other.GetComponentInParent<Product>() != null || other.GetComponentInChildren<Product>() != null))
-                return; // Passing merchandise over the checkout button is not a participant click.
-            // V4 checkout advances one card without opening the results page.
-            // Legacy five-item research retains its no-checkout behavior.
-            if (!MainLogicSystem.ShoppingRoundInputAllowed
-                || (MainLogicSystem.ResearchProductLayoutActive && !TaskSystem.Instance.IsOrderedStudy))
+            // Research targets are automatically completed on scanned basket
+            // entry; no additional hand/button touch is part of the task.
+            if (!MainLogicSystem.ShoppingRoundInputAllowed || MainLogicSystem.ResearchProductLayoutActive)
             {
                 return;
             }

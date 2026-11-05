@@ -40,12 +40,9 @@ namespace GameLogic
             if (!MainLogicSystem.ShoppingRoundInputAllowed) return;
             if (MainLogicSystem.ResearchProductLayoutActive)
             {
-#if !MANAGER_SERVER
-                if (TaskSystem.Instance.IsOrderedStudy && !TaskSystem.Instance.RequestStudySettlement())
-                    Log.Warning("[StudyQueue] Complete the current target: scan it and place it in the basket before checkout.");
-#endif
-                // PC never duplicates a Quest checkout, and legacy five-item
-                // research rounds retain their original no-settlement flow.
+                // V4 is completed by authoritative scanned-basket credit.
+                // A physical checkout touch must not advance or reset another
+                // target. Legacy research also retains its no-checkout flow.
                 return;
             }
             var productCount = m_ShoppingBasket.GetScannedProductCount();

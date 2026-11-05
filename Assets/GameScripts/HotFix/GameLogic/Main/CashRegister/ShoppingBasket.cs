@@ -85,13 +85,19 @@ namespace VBSOED
             // For one-per-SKU research tasks, extra identical copies must not
             // turn a still-satisfied task incomplete when one copy is removed.
             int taskId = TaskSystem.Instance.GetActiveResearchTaskId(product.Id);
-            if (!MainLogicSystem.ResearchProductLayoutActive || (taskId >= 0 && !ContainsResearchTask(taskId)))
-                GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().UpdateTaskProgressByProduct(product.Id, 1);
-#endif            
+            bool creditProgress = !MainLogicSystem.ResearchProductLayoutActive
+                || (taskId >= 0 && !ContainsResearchTask(taskId));
+#endif
             // 计算
             // m_GoodTotalAmount++;
             // 添加到购物篮
             m_ScannedProdsInBasket.Add(product.Id, product.gameObject);
+#if !MANAGER_SERVER
+            // Store before sending: an immediate server/host acknowledgement may
+            // clear these references as it automatically advances the V4 queue.
+            if (creditProgress)
+                GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().UpdateTaskProgressByProduct(product.Id, 1);
+#endif
             // 更新UI
             // UpdateTotalAmount();
 

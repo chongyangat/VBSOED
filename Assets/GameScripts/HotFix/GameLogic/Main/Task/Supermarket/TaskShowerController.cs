@@ -118,6 +118,18 @@ namespace GameLogic.Supermarket
             picture.anchorMax = new Vector2(picture.anchorMax.x, 1f);
             picture.offsetMin = new Vector2(picture.offsetMin.x, progressHeight + 4f);
             picture.offsetMax = new Vector2(picture.offsetMax.x, -8f);
+#if !MANAGER_SERVER
+            if (ResearchStudyV4Rules.GetTargetDefinitionIndex(m_TaskID) >= 0)
+            {
+                // A single Quest target can use the full card width. Reserve
+                // the upper 50 px for the existing 43 px completion Toggle and
+                // the lower progress band so neither overlays the package.
+                picture.anchorMin = Vector2.zero;
+                picture.anchorMax = Vector2.one;
+                picture.offsetMin = new Vector2(8f, progressHeight + 4f);
+                picture.offsetMax = new Vector2(-8f, -50f);
+            }
+#endif
             m_ProductImgShower.preserveAspect = true;
         }
 

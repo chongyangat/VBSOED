@@ -89,3 +89,23 @@ E01 奥利奥原味；E02 娃哈哈 AD 钙奶；E03 百事可乐罐装；E04 好
 - S1 队列回归验证通过：四轮 32 项队列、结算推进、错误/旧 token 与重复结算拒绝、重启首项、末项不循环。
 - 报告：`Build/ShoppingCueValidation/validation-StandaloneWindows64.txt`、`validation-Android.txt`；编译报告：`Build/StudyQueueValidation/Player-StandaloneWindows64/validation.txt`、`Player-Android/validation.txt`。
 - 本轮未生成、安装 APK/EXE，未做真实头显或网络联机测试。现有安装包需在后续重新构建资源与程序后才会包含新版提示图。
+
+
+## 2026-11-05：扫描入篮后自动推进与 Quest 单目标大图
+
+研究版本：**商品位置稳定性与自然取物中的视觉搜索和眼头手协同**。
+
+- 完成判据改为：当前目标商品先在收银机扫码，再进入购物篮触发区；不要求受试者额外触碰结算按钮。该事件不代表检测到了松手或稳定放置，分析时间应解释为服务器确认扫描入篮的时刻。
+- 服务端在一次 SyncList OP_SET 中将当前项置为 `Completed|Archived`，PC 保留八项并打勾，Quest 按 S1 对应轮次顺序立即选择下一项。第八项完成后保留“本轮完成”卡片，不循环；下一轮仍由 PC Load/Restart 触发并回到该轮首项。
+- 对旧轮 token、后续目标提前入篮、已完成商品重复入篮、完成后离篮扣减继续拒绝，避免重复计数或误推进。购物篮先登记本地引用再发送进度，兼容即时确认后的引用清理；实物不因自动完成被销毁。
+- `TargetAcquired` 与 `TargetSettled` 现在来自同一次服务器确认；记录原因明确包含 `scanned_basket_entry_auto`，不应再将两者时间差解释为受试者按结算按钮的时间。`TargetCueAvailable` 仍表示服务器队列可用时间，不等同于实际看到左手菜单的时间；最后一项写入 `TrialEnded`。旧事件结构与场景布局记录格式保持兼容。
+- Catalog 从 5 升至 6、Protocol 仍为 4。自动推进由 PC 服务器实现，PC 与 Quest 必须配套更新；混用旧两步结算版本会在布局握手时被拒绝。
+- Quest 单卡使用原菜单 viewport（约 370.636×683.08），四周留 8，卡片约 354.636×667.08；商品区域左右留 8、底部留状态区 33+4、顶部留 50 保护勾选，保持完整比例。PC 四行两列不变。回到原场景/旧多项清单时恢复原有网格尺寸，不改变左手唤起、菜单位置或相机设置。
+- 回归入口 `Codex.Editor.CodexShoppingCueValidation.RunAndCompile` 包含资源、卡片几何、S1 四轮自动推进及原生 Player 编译；本轮结果见 `Build/StudyCheckoutFix-20261105/`。
+
+本轮验证结果：
+
+- Unity 2022.3.62f3 的 Windows 与 Android 原生 Player 脚本编译均通过，包含 Mirror Weaver；两次编译批处理退出码均为 0。
+- 两平台分别通过四轮共 32 项 S1 顺序及自动推进检查。每件有效入篮只有一次实际 SyncList OP_SET，回调中可读取下一目标；错误商品、超前商品、重复进度、已完成商品离篮、旧轮 token 和迟到手动结算均不能误推进。第八件不循环，重启后回到首项。
+- 两平台的 20 个商品图片资源及 PC 卡片几何检查通过；Android 额外通过实际 Quest viewport 的单卡扩大、状态区/勾选区避让、恢复多项清单与再次放大检查。隔离预览覆盖瓶装与横包装商品，保持完整比例；预览仅验证卡片几何和图片，不代表真实头显截图或运行时中文字体验证。
+- 验证报告与日志归档于 `Build/StudyCheckoutFix-20261105/`。未做真实头显操作或 PC–Quest 网络传输实测。本次修改不包含新版 EXE/APK 的生成和安装；PC 与 Quest 需配套重新构建后再测试。

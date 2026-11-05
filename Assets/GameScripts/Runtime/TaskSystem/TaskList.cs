@@ -148,10 +148,32 @@ namespace GameLogic
         [Command(requiresAuthority = false)]
         public void UpdateStudyProgressByTarget(string roundToken, int targetId, int progressDelta)
         {
+            TryApplyStudyProgress(roundToken, targetId, progressDelta);
+        }
+
+        /// <summary>
+        /// The basket reports credit only after the item has been scanned and entered it.
+        /// Complete and archive atomically so both endpoints observe one transition:
+        /// PC checks the item, Quest presents the next cue, and recording sees both events.
+        /// </summary>
+        public bool TryApplyStudyProgress(string roundToken, int targetId, int progressDelta)
+        {
             if (string.IsNullOrEmpty(roundToken) || roundToken != ResearchRoundToken
                 || !ResearchStudyV4Rules.TryGetCurrentTarget(m_TaskList, out TaskVo current)
-                || !current.MatchesTarget(targetId) || (progressDelta != 1 && progressDelta != -1)) return;
-            ApplyProgress(current.id, progressDelta);
+                || !current.MatchesTarget(targetId) || (progressDelta != 1 && progressDelta != -1)) return false;
+
+            int previousProgress = current.progress;
+            current.UpdateProgress(progressDelta);
+            if (current.progress == previousProgress) return false;
+
+            bool completed = current.progress >= current.target;
+            if (completed) current.Status = ETaskStatus.Completed | ETaskStatus.Archived;
+            int index = m_TaskList.FindIndex(task => task.id == current.id);
+            m_TaskList[index] = current;
+            if (completed)
+                Log.Info("[StudyQueue] Automatic checkout after scanned basket entry: task=" + current.id
+                    + ", product=" + targetId + ", sequence=" + (index + 1));
+            return true;
         }
 
         /// <summary>

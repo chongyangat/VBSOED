@@ -194,7 +194,7 @@ namespace Codex.Editor
                 }
                 report.AppendLine("PASS R1-R4 real TaskItem prefab contact sheets exported; these are isolated card previews, not live application screenshots.");
 #else
-                report.AppendLine("PASS Quest-compiled geometry at 145x106, 175x220 and 175x160; no screenshot claim.");
+                ValidateQuestSingleCard(prefab, controllerType, canvasObject.transform, previewScene, fontCopies, report);
 #endif
             }
             finally
@@ -207,6 +207,154 @@ namespace Codex.Editor
                 EditorSceneManager.ClosePreviewScene(previewScene);
             }
         }
+
+#if !MANAGER_SERVER
+        private static void ValidateQuestSingleCard(GameObject cardPrefab, Type controllerType, Transform parent,
+            Scene previewScene, List<Object> fontCopies, StringBuilder report)
+        {
+            Type formType = FindType("GameLogic.Supermarket.TaskListForm");
+            GameObject source = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/AssetRaw/UI/Client/TaskC/SupermarketTasksListForm.prefab");
+            Require(source != null, "Missing actual Quest task form prefab.");
+            var sourceContent = (RectTransform)formType.GetField("content").GetValue(source.GetComponent(formType));
+            var sourceViewport = (RectTransform)sourceContent.parent;
+            Vector2 available = sourceViewport.rect.size;
+            Require(Vector2.Distance(available, new Vector2(370.6364f, 683.08f)) < 1f,
+                "Re-audit the Quest fixture: its actual viewport dimensions changed: " + available);
+            GameObject fixture = null, viewportObject = null, cameraObject = null;
+            RenderTexture render = null;
+            RenderTexture previous = RenderTexture.active;
+            try
+            {
+                // Inactive component-only fixture: no UIForm OnOpen, task service,
+                // network, original font or original scene is involved.
+                fixture = new GameObject("QuestCueFormFixture");
+                fixture.SetActive(false);
+                SceneManager.MoveGameObjectToScene(fixture, previewScene);
+                Component form = fixture.AddComponent(formType);
+                viewportObject = new GameObject("QuestCueViewport", typeof(RectTransform));
+                viewportObject.transform.SetParent(parent, false);
+                var viewport = (RectTransform)viewportObject.transform;
+                viewport.sizeDelta = available;
+                var contentObject = new GameObject("QuestCueContent", typeof(RectTransform), typeof(GridLayoutGroup));
+                contentObject.transform.SetParent(viewport, false);
+                var content = (RectTransform)contentObject.transform;
+                content.anchorMin = content.anchorMax = content.pivot = new Vector2(0f, 1f);
+                content.anchoredPosition = Vector2.zero;
+                content.sizeDelta = sourceContent.sizeDelta;
+                var grid = contentObject.GetComponent<GridLayoutGroup>();
+                GridLayoutGroup originalGrid = sourceContent.GetComponent<GridLayoutGroup>();
+                grid.cellSize = originalGrid.cellSize;
+                grid.spacing = originalGrid.spacing;
+                grid.padding = new RectOffset(originalGrid.padding.left, originalGrid.padding.right, originalGrid.padding.top, originalGrid.padding.bottom);
+                grid.childAlignment = originalGrid.childAlignment;
+                grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+                grid.constraintCount = 2;
+                formType.GetField("content").SetValue(form, content);
+                Vector2 originalSize = content.sizeDelta;
+                RectOffset originalPadding = grid.padding;
+                MethodInfo apply = formType.GetMethod("ConfigureQuestSingleCardLayout", BindingFlags.NonPublic | BindingFlags.Instance);
+                MethodInfo restore = formType.GetMethod("RestoreQuestSingleCardLayout", BindingFlags.NonPublic | BindingFlags.Instance);
+                Require(apply != null && restore != null, "Quest single-card layout entry points are missing.");
+                apply.Invoke(form, new object[] { grid });
+                Vector2 expanded = available - new Vector2(16f, 16f);
+                Require(Vector2.Distance(grid.cellSize, expanded) < .01f && grid.constraintCount == 1,
+                    "Quest single card must fill its own viewport with 8 px outer padding.");
+                Require(Vector2.Distance(content.rect.size, available) < .01f, "Quest content escapes the viewport.");
+                restore.Invoke(form, new object[] { grid });
+                Require(grid.cellSize == originalGrid.cellSize && grid.spacing == originalGrid.spacing
+                    && grid.padding == originalPadding && grid.childAlignment == originalGrid.childAlignment
+                    && grid.constraintCount == 2 && content.sizeDelta == originalSize,
+                    "Returning to the original/multi-item list left enlarged Quest layout state.");
+                apply.Invoke(form, new object[] { grid });
+                Require(Vector2.Distance(grid.cellSize, expanded) < .01f, "Repeated single-card layout accumulated size changes.");
+
+                cameraObject = new GameObject("QuestCuePreviewCamera", typeof(Camera));
+                SceneManager.MoveGameObjectToScene(cameraObject, previewScene);
+                Camera camera = cameraObject.GetComponent<Camera>();
+                camera.enabled = false;
+                camera.scene = previewScene;
+                camera.transform.position = new Vector3(0f, 0f, -10f);
+                camera.orthographic = true;
+                camera.orthographicSize = available.y * .5f;
+                camera.aspect = available.x / available.y;
+                camera.nearClipPlane = .1f;
+                camera.farClipPlane = 20f;
+                camera.stereoTargetEye = StereoTargetEyeMask.None;
+                camera.cullingMask = 1 << 31;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = new Color(.16f, .18f, .22f, 1f);
+                render = new RenderTexture(Mathf.RoundToInt(available.x * 2f), Mathf.RoundToInt(available.y * 2f), 24,
+                    RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                render.Create();
+                camera.targetTexture = render;
+                ((RectTransform)parent).sizeDelta = available;
+                parent.GetComponent<Canvas>().worldCamera = camera;
+                foreach (string icon in new[] { "AdGai", "Aoliao_yuanwei" })
+                {
+                    GameObject card = CreateCard(cardPrefab, content, controllerType, expanded, 500,
+                        AssetDatabase.LoadAssetAtPath<Sprite>("Assets/AssetRaw/Actor/Products/Icons/" + icon + ".png"), fontCopies);
+                    Component controller = card.GetComponent(controllerType);
+                    VerifyGeometry(controller, expanded, report);
+                    var picture = (Image)controllerType.GetField("m_ProductImgShower").GetValue(controller);
+                    var toggle = (Toggle)controllerType.GetField("m_CompletedStatus", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(controller);
+                    Rect pictureBounds = BoundsIn(picture.rectTransform, card.transform);
+                    Rect toggleBounds = BoundsIn((RectTransform)toggle.transform, card.transform);
+                    Require(toggleBounds.yMin - pictureBounds.yMax >= 4f, "Quest product overlaps the upper completion mark.");
+                    Require(Mathf.Abs(pictureBounds.width - (expanded.x - 16f)) < .01f, "Quest picture does not use the widened card.");
+                    Rect cardBounds = BoundsIn((RectTransform)card.transform, viewport);
+                    Require(cardBounds.xMin >= viewport.rect.xMin + 7.9f && cardBounds.xMax <= viewport.rect.xMax - 7.9f
+                        && cardBounds.yMin >= viewport.rect.yMin + 7.9f && cardBounds.yMax <= viewport.rect.yMax - 7.9f,
+                        "Quest card falls outside the original viewport or its safe border.");
+                    // Use a numeric label in this isolated geometry preview;
+                    // its static font copy does not initialize runtime CJK fonts.
+                    ((TMP_Text)controllerType.GetField("m_CurrentProgressShower").GetValue(controller)).text = "0/1";
+                    // Unity culls the Canvas by its own layer, not only its
+                    // descendant Graphics. Match the working PC fixture.
+                    SetLayer(parent.gameObject, 31);
+                    Canvas.ForceUpdateCanvases();
+                    SavePreview(camera, render, "Quest-single-" + icon + "-preview.png");
+                    Object.DestroyImmediate(card);
+                }
+                report.AppendLine("PASS Quest actual-prefab viewport=" + available + ", single card=" + expanded
+                    + "; full image width, status/top-Toggle separation, restore/reapply geometry, isolated bottle/wide-package previews.");
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                if (cameraObject != null) Object.DestroyImmediate(cameraObject);
+                if (viewportObject != null) Object.DestroyImmediate(viewportObject);
+                if (fixture != null) Object.DestroyImmediate(fixture);
+                if (render != null) { render.Release(); Object.DestroyImmediate(render); }
+            }
+        }
+
+        private static Rect BoundsIn(RectTransform item, Transform root)
+        {
+            var corners = new Vector3[4];
+            item.GetWorldCorners(corners);
+            Vector3[] local = corners.Select(root.InverseTransformPoint).ToArray();
+            return Rect.MinMaxRect(local.Min(p => p.x), local.Min(p => p.y), local.Max(p => p.x), local.Max(p => p.y));
+        }
+
+        private static void SavePreview(Camera camera, RenderTexture render, string name)
+        {
+            camera.Render();
+            RenderTexture.active = render;
+            var image = new Texture2D(render.width, render.height, TextureFormat.RGBA32, false, false);
+            try
+            {
+                image.ReadPixels(new Rect(0, 0, render.width, render.height), 0, 0);
+                image.Apply();
+                Color32[] pixels = image.GetPixels32();
+                Color32 background = pixels[0];
+                int drawnPixels = pixels.Count(pixel => Mathf.Abs(pixel.r - background.r)
+                    + Mathf.Abs(pixel.g - background.g) + Mathf.Abs(pixel.b - background.b) > 12);
+                Require(drawnPixels > 1024, "Quest card preview is blank; inspect Canvas layer/camera visibility: " + name);
+                File.WriteAllBytes(Path.Combine(OutputDirectory, name), image.EncodeToPNG());
+            }
+            finally { Object.DestroyImmediate(image); }
+        }
+#endif
 
         private static GameObject CreateCard(GameObject prefab, Transform parent, Type controllerType, Vector2 size, int id, Sprite icon, List<Object> fontCopies)
         {

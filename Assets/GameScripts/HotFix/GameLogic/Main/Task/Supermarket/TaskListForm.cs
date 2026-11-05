@@ -32,6 +32,12 @@ namespace GameLogic.Supermarket
         private int m_OperationGeneration;
         private bool m_FormOpen;
         private bool m_ResultOpening;
+#if !MANAGER_SERVER
+        private bool m_QuestSingleCardLayoutApplied;
+        private Vector2 m_PreSingleCardCellSize, m_PreSingleCardSpacing, m_PreSingleCardContentSize;
+        private RectOffset m_PreSingleCardPadding;
+        private TextAnchor m_PreSingleCardAlignment;
+#endif
 
         /// <summary>
         /// 初始化任务系统
@@ -128,8 +134,8 @@ namespace GameLogic.Supermarket
 #if !MANAGER_SERVER
             if (MainLogicSystem.ResearchProductLayoutActive && ResearchStudyV4Rules.IsValid(tasks))
             {
-                // Do not advance at basket entry. Completed stays visible until
-                // the authoritative checkout adds Archived to this target.
+                // Advance only from the authoritative list. The server adds
+                // Archived when it confirms the current scanned item in the basket.
                 TaskVo current;
                 if (!ResearchStudyV4Rules.TryGetCurrentTarget(tasks, out current))
                     current = tasks[tasks.Count - 1]; // final completed card stays until the next round
@@ -178,11 +184,16 @@ namespace GameLogic.Supermarket
         /// </summary>
         private void ConfigureResearchShoppingGrid(int taskCount)
         {
-            if (!MainLogicSystem.ResearchProductLayoutActive || content == null)
+            if (content == null)
                 return;
 
             var grid = content.GetComponent<GridLayoutGroup>();
             if (grid == null)
+                return;
+#if !MANAGER_SERVER
+            RestoreQuestSingleCardLayout(grid);
+#endif
+            if (!MainLogicSystem.ResearchProductLayoutActive)
                 return;
 
             grid.startCorner = GridLayoutGroup.Corner.UpperLeft;
@@ -190,7 +201,11 @@ namespace GameLogic.Supermarket
             grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
             grid.constraintCount = 2;
 #if !MANAGER_SERVER
-            if (taskCount == 1) grid.constraintCount = 1;
+            if (taskCount == 1)
+            {
+                ConfigureQuestSingleCardLayout(grid);
+                return;
+            }
 #endif
 
             // The authored cards are intentionally large enough for the old
@@ -226,6 +241,48 @@ namespace GameLogic.Supermarket
                 contentRect.sizeDelta = size;
             }
         }
+
+#if !MANAGER_SERVER
+        private void ConfigureQuestSingleCardLayout(GridLayoutGroup grid)
+        {
+            var contentRect = content as RectTransform;
+            var viewport = content.parent as RectTransform;
+            if (contentRect == null || viewport == null)
+                return;
+
+            // Reuse the existing wrist-menu viewport; neither its world pose nor
+            // the overall panel footprint changes. One target uses the space
+            // previously reserved for the two-column shopping list.
+            m_PreSingleCardCellSize = grid.cellSize;
+            m_PreSingleCardSpacing = grid.spacing;
+            m_PreSingleCardPadding = grid.padding;
+            m_PreSingleCardAlignment = grid.childAlignment;
+            m_PreSingleCardContentSize = contentRect.sizeDelta;
+            m_QuestSingleCardLayoutApplied = true;
+            grid.constraintCount = 1;
+            grid.childAlignment = TextAnchor.UpperCenter;
+            grid.padding = new RectOffset(8, 8, 8, 8);
+            grid.spacing = Vector2.zero;
+            Vector2 available = viewport.rect.size;
+            grid.cellSize = new Vector2(Mathf.Max(1f, available.x - grid.padding.horizontal),
+                Mathf.Max(1f, available.y - grid.padding.vertical));
+            contentRect.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, available.x);
+            contentRect.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, available.y);
+        }
+
+        private void RestoreQuestSingleCardLayout(GridLayoutGroup grid)
+        {
+            if (!m_QuestSingleCardLayoutApplied)
+                return;
+            grid.cellSize = m_PreSingleCardCellSize;
+            grid.spacing = m_PreSingleCardSpacing;
+            grid.padding = m_PreSingleCardPadding;
+            grid.childAlignment = m_PreSingleCardAlignment;
+            grid.constraintCount = 2;
+            if (content is RectTransform rect) rect.sizeDelta = m_PreSingleCardContentSize;
+            m_QuestSingleCardLayoutApplied = false;
+        }
+#endif
 
         private void RequestTasksList()
         {
@@ -623,7 +680,7 @@ namespace GameLogic.Supermarket
                 // empty list that could look like another loading failure.
                 taskShower.m_CurrentProgressShower.text = (task.Status & ETaskStatus.Archived) != 0
                     ? "本轮完成"
-                    : (task.Status & ETaskStatus.Completed) != 0 ? "请结算" : "待完成";
+                    : (task.Status & ETaskStatus.Completed) != 0 ? "正在确认" : "待完成";
             }
 #endif
             await taskShower.SetImage(task.imageUrl);
@@ -709,7 +766,7 @@ namespace GameLogic.Supermarket
         {
             if (MainLogicSystem.ResearchProductLayoutActive)
             {
-                RequestTasksList(); // Fired only after the authoritative SyncList confirms checkout.
+                RequestTasksList(); // Fired only after the authoritative SyncList confirms completion.
                 return;
             }
             _ = GoToResult();

@@ -19,7 +19,9 @@ namespace GameLogic
     public static class ResearchStudyV4Rules
     {
         public const int ProtocolVersion = 4;
-        public const int CatalogVersion = 5;
+        // Catalog 6 requires automatic completion on scanned basket entry.
+        // Reject an older two-step checkout peer during the layout handshake.
+        public const int CatalogVersion = 6;
         public const int GroupId = 10004;
         public const int LegacyGroupId = ResearchShoppingRoundRules.GroupId;
         public const int TaskIdBase = 500;
@@ -147,7 +149,7 @@ namespace GameLogic
             return count == TaskCount && mask == (1 << TaskCount) - 1;
         }
 
-        /// <summary>Completed means in basket; Archived additionally means checkout confirmed.</summary>
+        /// <summary>V4 scanned basket entry atomically sets Completed|Archived and advances this queue.</summary>
         public static bool TryGetCurrentTarget(IEnumerable<TaskVo> tasks, out TaskVo current)
         {
             current = default;
