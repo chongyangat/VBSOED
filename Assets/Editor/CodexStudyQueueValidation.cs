@@ -147,7 +147,35 @@ namespace Codex.Editor
                     Require(FullHash(rulesType, live) == restartState && probe.Count == 0, "Old-round events modified the restarted round.");
                     Require(Apply(component, token + "-restart", restartProduct, 1), "Restarted round must accept its new token.");
                     probe.RequireSingleAdvance(0, expected[0], expected[1]);
-                    report.AppendLine("PASS R" + round + ": S1 order, 8 retained PC entries, basket-only automatic advance, one atomic OP_SET with current next target visible in callback, stale/wrong/duplicate rejection, no decrement/no wrap, restart token.");
+                    if (round == 1)
+                    {
+                        // A wrong scanned SKU is resolved at the settlement
+                        // point, not at basket entry. It must archive the
+                        // current cue as Failed|Archived, advance exactly one
+                        // card, and reject a duplicate failure.
+                        Array failureTasks = ToArray(taskType,
+                            (IEnumerable)CallStatic(rulesType, "CreateForRound", round));
+                        SetTasks(live, taskType, failureTasks);
+                        listType.GetField("ResearchRoundToken").SetValue(component, "synthetic-failure-round");
+                        int failureTarget = expected[0];
+                        int ownProduct = ProductId(GetItem(live, 0));
+                        int wrongProduct = ProductId(GetItem(live, 1));
+                        probe.Reset();
+                        Require(!(bool)Call(component, "TryFailStudyTarget", "synthetic-failure-round",
+                            failureTarget, ownProduct), "A target's own product must not be treated as a failure.");
+                        Require((bool)Call(component, "TryFailStudyTarget", "synthetic-failure-round",
+                            failureTarget, wrongProduct), "A wrong settled SKU must fail the current cue.");
+                        object failed = GetItem(live, 0);
+                        int failedStatus = Convert.ToInt32(taskType.GetField("Status").GetValue(failed));
+                        Require((int)taskType.GetField("progress").GetValue(failed) == 0
+                            && (failedStatus & 16) != 0 && (failedStatus & 8) != 0,
+                            "A wrong settlement must preserve zero progress and atomically set Failed|Archived.");
+                        Require(probe.Count == 1 && CurrentId(rulesType, live) == expected[1],
+                            "A failed settlement must advance exactly one ordered-study cue.");
+                        Require(!(bool)Call(component, "TryFailStudyTarget", "synthetic-failure-round",
+                            failureTarget, wrongProduct), "A duplicate failure must not advance twice.");
+                    }
+                    report.AppendLine("PASS R" + round + ": S1 order, 8 retained PC entries, basket-only automatic advance, failed settlement X transition, one atomic OP_SET with current next target visible in callback, stale/wrong/duplicate rejection, no decrement/no wrap, restart token.");
                 }
                 SetTasks(live, taskType, Array.CreateInstance(taskType, 0));
                 Require(CurrentId(rulesType, live) == -1, "An empty list must have no current item.");

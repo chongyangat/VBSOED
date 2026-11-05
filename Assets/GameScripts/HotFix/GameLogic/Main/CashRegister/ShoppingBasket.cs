@@ -63,9 +63,6 @@ namespace VBSOED
         public bool AddGood(Product product)
         {
             if (product == null || !MainLogicSystem.ShoppingRoundInputAllowed) return false;
-            if (MainLogicSystem.ResearchProductLayoutActive && TaskSystem.Instance.IsOrderedStudy
-                && (!TaskSystem.Instance.TryGetCurrentStudyTarget(out TaskVo current) || !current.MatchesTarget(product.Id)))
-                return false; // A future target cannot pre-complete a later card.
             // 判断是否已经添加过该商品
             if (m_ScannedProdsInBasket.ContainsKey(product.Id))
             {
@@ -84,9 +81,11 @@ namespace VBSOED
 #if !MANAGER_SERVER
             // For one-per-SKU research tasks, extra identical copies must not
             // turn a still-satisfied task incomplete when one copy is removed.
+            bool isCurrentTarget = TaskSystem.Instance.TryGetCurrentStudyTarget(out TaskVo currentTarget)
+                && currentTarget.MatchesTarget(product.Id);
             int taskId = TaskSystem.Instance.GetActiveResearchTaskId(product.Id);
             bool creditProgress = !MainLogicSystem.ResearchProductLayoutActive
-                || (taskId >= 0 && !ContainsResearchTask(taskId));
+                || (isCurrentTarget && taskId >= 0 && !ContainsResearchTask(taskId));
 #endif
             // 计算
             // m_GoodTotalAmount++;
@@ -102,6 +101,30 @@ namespace VBSOED
             // UpdateTotalAmount();
 
             return true;
+        }
+
+        /// <summary>
+        /// Returns one wrong product currently waiting in the scanned basket.
+        /// Correct ordered-study products auto-advance when they enter the
+        /// basket; a wrong product remains until the settlement interaction,
+        /// where it is recorded as a failed task.
+        /// </summary>
+        public bool TryGetResearchFailureProduct(out int wrongProductId)
+        {
+            wrongProductId = -1;
+            if (!MainLogicSystem.ResearchProductLayoutActive || !TaskSystem.Instance.IsOrderedStudy
+                || !TaskSystem.Instance.TryGetCurrentStudyTarget(out TaskVo current))
+                return false;
+
+            foreach (int productId in m_ScannedProdsInBasket.Keys)
+            {
+                if (!current.MatchesTarget(productId))
+                {
+                    wrongProductId = productId;
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>

@@ -20,8 +20,19 @@ namespace GameLogic
         // Unique per Load/Restart, including restarting the same layout/round.
         // A delayed checkout must never apply to a newly reset task list.
         [SyncVar] public string ResearchRoundToken = "";
+        // The authoritative server writes the product which caused the latest
+        // atomic success/failure transition.  These low-frequency sync vars
+        // let the PC recorder retain the actual scanned SKU without adding a
+        // second network event or changing TaskVo/hash compatibility.
+        [SyncVar] public int LastStudySettledProductId = -1;
+        [SyncVar] public bool LastStudySettlementFailed;
 
-        public void SetResearchRoundToken(string token) => ResearchRoundToken = token;
+        public void SetResearchRoundToken(string token)
+        {
+            ResearchRoundToken = token;
+            LastStudySettledProductId = -1;
+            LastStudySettlementFailed = false;
+        }
 
         [Command(requiresAuthority = false)]
         public void SettleResearchTarget(string roundToken, int expectedTaskId)
@@ -152,6 +163,42 @@ namespace GameLogic
         }
 
         /// <summary>
+        /// Archive the current ordered-study target as a failed attempt after a
+        /// wrong scanned product reaches the settlement point.  The wrong
+        /// product id is part of the command so the recorder can explain the
+        /// failure; it must not match the current target and an empty failure
+        /// is rejected.  The transition is atomic, just like success:
+        /// PC keeps the row for its X marker while Quest advances to the next
+        /// cue from the same SyncList update.
+        /// </summary>
+        [Command(requiresAuthority = false)]
+        public void FailStudyTarget(string roundToken, int expectedTaskId, int wrongProductId)
+        {
+            if (!TryFailStudyTarget(roundToken, expectedTaskId, wrongProductId))
+                Log.Warning("[StudyQueue] Failure rejected: stale round, wrong target or no wrong product.");
+        }
+
+        public bool TryFailStudyTarget(string roundToken, int expectedTaskId, int wrongProductId)
+        {
+            if (string.IsNullOrEmpty(roundToken) || roundToken != ResearchRoundToken
+                || wrongProductId < 0
+                || !ResearchStudyV4Rules.TryGetCurrentTarget(m_TaskList, out TaskVo current)
+                || current.id != expectedTaskId || current.MatchesTarget(wrongProductId))
+                return false;
+
+            current.progress = 0;
+            current.Status = ETaskStatus.Failed | ETaskStatus.Archived;
+            int index = m_TaskList.FindIndex(task => task.id == expectedTaskId);
+            if (index < 0) return false;
+            LastStudySettledProductId = wrongProductId;
+            LastStudySettlementFailed = true;
+            m_TaskList[index] = current;
+            Log.Info("[StudyQueue] Wrong scanned product archived as failed: task=" + expectedTaskId
+                + ", product=" + wrongProductId + ", sequence=" + (index + 1));
+            return true;
+        }
+
+        /// <summary>
         /// The basket reports credit only after the item has been scanned and entered it.
         /// Complete and archive atomically so both endpoints observe one transition:
         /// PC checks the item, Quest presents the next cue, and recording sees both events.
@@ -167,7 +214,12 @@ namespace GameLogic
             if (current.progress == previousProgress) return false;
 
             bool completed = current.progress >= current.target;
-            if (completed) current.Status = ETaskStatus.Completed | ETaskStatus.Archived;
+            if (completed)
+            {
+                current.Status = ETaskStatus.Completed | ETaskStatus.Archived;
+                LastStudySettledProductId = targetId;
+                LastStudySettlementFailed = false;
+            }
             int index = m_TaskList.FindIndex(task => task.id == current.id);
             m_TaskList[index] = current;
             if (completed)
@@ -344,6 +396,13 @@ namespace GameLogic
         /// 已归档
         /// </summary>
         Archived = 1 << 3,
+
+        /// <summary>
+        /// Ordered research target failed because the settled/scanned product
+        /// did not match the current cue.  This flag is combined with
+        /// Archived, so the next Quest cue can advance without a second event.
+        /// </summary>
+        Failed = 1 << 4,
     }
 
     [Serializable]

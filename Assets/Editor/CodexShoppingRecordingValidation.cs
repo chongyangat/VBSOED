@@ -76,6 +76,8 @@ namespace Codex.Editor
                 string before = Hash(rulesType, "ComputeFullHash", ToArray(taskType, (IEnumerable)live));
                 Start(recorder, Path.Combine(output, "ProductMovement_Shopping.csv"));
                 string firstPath = (string)recorderType.GetProperty("LayoutEventFilePath").GetValue(recorder);
+                string firstSettlementPath = (string)recorderType.GetProperty("StudyTaskEventFilePath").GetValue(recorder);
+                Require(File.Exists(firstSettlementPath), "Start Recording must open the dedicated study-task CSV.");
                 Require(Hash(rulesType, "ComputeFullHash", ToArray(taskType, (IEnumerable)live)) == before,
                     "Starting Recording must not reset live TaskVo progress or definitions.");
 
@@ -96,6 +98,16 @@ namespace Codex.Editor
                 Require((bool)Call(recorder, "RecordShoppingListSnapshot"), "Current partial progress must be snapshot-able.");
                 Require((bool)Call(recorder, "RecordResearchTaskCompleted", completed, 1, 5, false),
                     "Production task-success writer must accept the completed item.");
+                Require((bool)Call(recorder, "RecordResearchTaskSettlement", 2, 3, "F", 1,
+                    (int)taskType.GetField("id").GetValue(completed),
+                    (string)taskType.GetField("TargetScope").GetValue(completed), 13,
+                    true, "success", "synthetic_success", 0L),
+                    "Started recording must accept a task settlement CSV row.");
+                Require((bool)Call(recorder, "RecordResearchTaskSettlement", 2, 3, "F", 2,
+                    (int)taskType.GetField("id").GetValue(completed),
+                    (string)taskType.GetField("TargetScope").GetValue(completed), 999,
+                    false, "failure", "wrong_product_at_settlement", 0L),
+                    "Started recording must accept a failed task settlement CSV row.");
                 Call(recorder, "StopRecording");
                 List<JObject> firstRows = ReadAll(firstPath);
                 Require(firstRows.Count == 4, "Rejected list attempts must not append a JSONL record.");
@@ -103,6 +115,11 @@ namespace Codex.Editor
                 CheckSnapshot(firstRows[1], second, "A2", 2, SecondLayoutHash, secondDefinition);
                 CheckSnapshot(firstRows[2], partial, "A2", 2, SecondLayoutHash, secondDefinition);
                 CheckSuccess(firstRows[3], 5, 1, false);
+                string[] firstSettlementRows = File.ReadAllLines(firstSettlementPath);
+                Require(firstSettlementRows.Length == 3 && firstSettlementRows[0].Contains("roundIndex")
+                    && firstSettlementRows[1].Contains(",2,3,F,") && firstSettlementRows[1].Contains(",13,1,success,")
+                    && firstSettlementRows[2].Contains(",999,0,failure,"),
+                    "Study-task CSV must preserve round/start/group, sequence/task, actual product and success/failure result.");
                 Require(firstRows[0]["shoppingTasks"].All(task => (int)task["progress"] == 0),
                     "Recording must include all five not-yet-completed targets before any success event.");
                 report.AppendLine("PASS initial five-item list; A1/A2 binding; rejected mismatches, failed sync and ambiguous lists; exact task fields/hash and valid task-success JSON.");
@@ -306,7 +323,16 @@ namespace Codex.Editor
                 && (string)row["layoutId"] == "A2" && (int)row["layoutRevision"] == 2, "Task-success metadata/state mismatch.");
         }
         private static void Set(object owner, string field, object value) => owner.GetType().GetField(field).SetValue(owner, value);
-        private static object Call(object owner, string method, params object[] args) => owner.GetType().GetMethod(method).Invoke(owner, args);
+        private static object Call(object owner, string method, params object[] args)
+        {
+            MethodInfo selected = owner.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                .Where(candidate => candidate.Name == method
+                    && candidate.GetParameters().Length == args.Length)
+                .FirstOrDefault();
+            if (selected == null)
+                throw new MissingMethodException(owner.GetType().FullName, method + "(" + args.Length + ")");
+            return selected.Invoke(owner, args);
+        }
         private static object CallStatic(Type type, string method, params object[] args) => type.GetMethod(method).Invoke(null, args);
         private static string Hash(Type rules, string method, Array tasks) => (string)CallStatic(rules, method, tasks);
         private static Type FindType(string name) => AppDomain.CurrentDomain.GetAssemblies()

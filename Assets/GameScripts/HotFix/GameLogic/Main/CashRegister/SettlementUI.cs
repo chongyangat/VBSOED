@@ -22,9 +22,7 @@ namespace GameLogic
 
         private void OnTriggerEnter(Collider other)
         {
-            // Research targets are automatically completed on scanned basket
-            // entry; no additional hand/button touch is part of the task.
-            if (!MainLogicSystem.ShoppingRoundInputAllowed || MainLogicSystem.ResearchProductLayoutActive)
+            if (!MainLogicSystem.ShoppingRoundInputAllowed)
             {
                 return;
             }

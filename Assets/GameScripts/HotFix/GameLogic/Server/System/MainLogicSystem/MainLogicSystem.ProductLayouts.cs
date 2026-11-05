@@ -145,7 +145,17 @@ namespace GameLogic
         private string m_PendingStudyGroup = "";
         private int m_PendingStudyStartConfig;
         private int m_PendingStudyRound;
+        // Metadata for the layout that is currently being performed.  Keeping
+        // this separate from the pending selection lets low-frequency task
+        // settlement rows inherit the exact round/start/group that was
+        // verified before the scene was released.
+        private string m_ActiveStudyGroup = "";
+        private int m_ActiveStudyStartConfig;
+        private int m_ActiveStudyRound;
         public static string ProductLayoutStatus => Instance?.m_LayoutStatus ?? "No active experiment.";
+        public static string ActiveStudyGroup => Instance?.m_ActiveStudyGroup ?? "";
+        public static int ActiveStudyStartConfig => Instance?.m_ActiveStudyStartConfig ?? 0;
+        public static int ActiveStudyRound => Instance?.m_ActiveStudyRound ?? 0;
         // This is the layout that has actually completed the PC/Quest apply
         // handshake.  The Config panel keeps its selection separately, so a
         // user can tell whether changing F/G, Start, or Round has only changed
@@ -427,6 +437,12 @@ namespace GameLogic
                     string completedStudyGroup = m_PendingStudyGroup;
                     int completedStudyStart = m_PendingStudyStartConfig;
                     int completedStudyRound = m_PendingStudyRound;
+                    if (completedStudyV4)
+                    {
+                        m_ActiveStudyGroup = completedStudyGroup;
+                        m_ActiveStudyStartConfig = completedStudyStart;
+                        m_ActiveStudyRound = completedStudyRound;
+                    }
                     m_LayoutRequest = null; m_LayoutReply = null;
                     m_PendingStudyV4 = false;
                     m_LayoutInteractionGuard?.Dispose();
@@ -809,6 +825,7 @@ namespace GameLogic
             m_LayoutId = "ORIGINAL"; m_LayoutDifficulty = ""; m_LayoutHash = ""; m_LayoutVersion = 1;
             m_LayoutSyncStatus = "unknown";
             m_PendingStudyV4 = false; m_PendingStudyGroup = ""; m_PendingStudyStartConfig = 0; m_PendingStudyRound = 0;
+            m_ActiveStudyGroup = ""; m_ActiveStudyStartConfig = 0; m_ActiveStudyRound = 0;
 #else
             m_QuestLayoutRequest = null;
             m_QuestRoundAppliedToken = null;

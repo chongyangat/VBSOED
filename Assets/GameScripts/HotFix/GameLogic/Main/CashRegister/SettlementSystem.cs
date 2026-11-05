@@ -40,9 +40,16 @@ namespace GameLogic
             if (!MainLogicSystem.ShoppingRoundInputAllowed) return;
             if (MainLogicSystem.ResearchProductLayoutActive)
             {
-                // V4 is completed by authoritative scanned-basket credit.
-                // A physical checkout touch must not advance or reset another
-                // target. Legacy research also retains its no-checkout flow.
+                // Correct V4 targets are completed atomically when they enter
+                // the basket. A wrong product remains there until the
+                // settlement interaction, which archives the current cue as a
+                // failure and lets the authoritative SyncList advance Quest.
+                if (TaskSystem.Instance.IsOrderedStudy && m_ShoppingBasket != null
+                    && m_ShoppingBasket.TryGetResearchFailureProduct(out int wrongProductId))
+                {
+                    if (!TaskSystem.Instance.RequestStudyFailure(wrongProductId))
+                        Debug.LogWarning("研究任务错误商品结算未被接受：任务可能已切换或回合已重置。");
+                }
                 return;
             }
             var productCount = m_ShoppingBasket.GetScannedProductCount();

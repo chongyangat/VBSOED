@@ -109,3 +109,17 @@ E01 奥利奥原味；E02 娃哈哈 AD 钙奶；E03 百事可乐罐装；E04 好
 - 两平台分别通过四轮共 32 项 S1 顺序及自动推进检查。每件有效入篮只有一次实际 SyncList OP_SET，回调中可读取下一目标；错误商品、超前商品、重复进度、已完成商品离篮、旧轮 token 和迟到手动结算均不能误推进。第八件不循环，重启后回到首项。
 - 两平台的 20 个商品图片资源及 PC 卡片几何检查通过；Android 额外通过实际 Quest viewport 的单卡扩大、状态区/勾选区避让、恢复多项清单与再次放大检查。隔离预览覆盖瓶装与横包装商品，保持完整比例；预览仅验证卡片几何和图片，不代表真实头显截图或运行时中文字体验证。
 - 验证报告与日志归档于 `Build/StudyCheckoutFix-20261105/`。未做真实头显操作或 PC–Quest 网络传输实测。本次修改不包含新版 EXE/APK 的生成和安装；PC 与 Quest 需配套重新构建后再测试。
+
+## 2026-11-05：错误商品结算、逐项结果 CSV 与 Avatar 默认状态
+
+- V4 正确商品仍在扫码并进入购物篮时自动完成当前任务；PC 清单保留该项并显示原有勾选，Quest 按轮次队列自动切换下一张单项提示。
+- V4 错误商品不再在入篮时被静默拒绝。它会保留在购物篮中，直到受试者触发原收银台结算区域；服务端随后把当前任务一次性标记为 `Failed|Archived`，PC 对应卡片在状态区显示红色 `X`，Quest 从同一个权威 SyncList 更新中切换到下一项。错误商品不可能完成后再撤销、重复推进或跨轮生效。
+- 正式点击 `Start Recording` 后，和位姿 CSV 同目录新增 `StudyTaskEvents_*.csv`。每行记录一次任务结果及 `timePcMs/timestamp/sessionId/roundIndex/startConfig/group/layoutId/taskSequence/taskId/expectedTargetScope/actualProductId/success/result/reason`。未开始正式录制时不创建任务结果行；已有 `ProductMovement_*.csv` 和 `ProductLayoutEvents_*.jsonl` 的格式保持不变。
+- 结算事件由 PC/服务器唯一写入，分析端可按 `sessionId + roundIndex + taskSequence` 与连续眼动、头部、手部和商品运动数据连接；失败行保留实际误取商品 ID，便于区分目标搜索失败与后续操作失败。
+- PC 与 Quest Avatar 默认在进入场景、切换布局和首次 Quest 状态同步前关闭渲染；不改变动捕、骨骼、校准或交互数据流，操作人员仍可通过原有面板显式打开。
+
+本轮验证补充：
+
+- `CodexStudyQueueValidation` 新增错误商品结算状态机检查：同一 SyncList OP_SET 同时设置 `Failed|Archived`，保留 8 项 PC 清单，Quest 当前目标只前进一项，重复失败和正确商品伪失败均拒绝。
+- `CodexShoppingRecordingValidation` 新增任务结算 CSV 的创建、字段和落盘检查；CSV 只在正式录制会话中产生，Stop 会等待写入队列排空后再关闭文件。
+- 尚未重新生成 EXE/APK 或连接真实 Quest 做手部结算实测；本次改动完成后需要 PC/Quest 配套重编译，不能混用自动推进旧版本。

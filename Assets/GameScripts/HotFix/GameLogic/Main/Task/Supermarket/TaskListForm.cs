@@ -289,7 +289,8 @@ namespace GameLogic.Supermarket
             if (this == null || !m_FormOpen)
                 return;
             var status = MainLogicSystem.ResearchProductLayoutActive
-                ? ETaskStatus.UnCompleted | ETaskStatus.Completed : ETaskStatus.UnCompleted;
+                ? ETaskStatus.UnCompleted | ETaskStatus.Completed | ETaskStatus.Failed | ETaskStatus.Archived
+                : ETaskStatus.UnCompleted;
             GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().GetTaskList(-1, status, true, GetType().FullName);
         }
 
@@ -659,7 +660,9 @@ namespace GameLogic.Supermarket
             // Apply state before awaiting artwork: an older image completion must
             // never overwrite a newer progress update or a reset round.
             taskShower.SetProgress(task.progress, task.target); // 设置进度
-            taskShower.SetCompletedStatus((task.Status & ETaskStatus.Completed) > 0); // 设置是否完成
+            bool failed = (task.Status & ETaskStatus.Failed) > 0;
+            taskShower.SetCompletedStatus(!failed && (task.Status & ETaskStatus.Completed) > 0); // 设置是否完成
+            taskShower.SetFailedStatus(failed);
             // 设置任务状态
             taskShower.Status = task.Status;
 

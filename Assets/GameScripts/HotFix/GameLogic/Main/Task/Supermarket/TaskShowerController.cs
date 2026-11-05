@@ -185,6 +185,25 @@ namespace GameLogic.Supermarket
         }
 
         /// <summary>
+        /// Shows a failed ordered-study target on the PC list.  The authored
+        /// prefab already has a compact progress/status text, so using that
+        /// reserved band for a red X avoids changing the prefab hierarchy and
+        /// keeps Quest's single-current-card layout unchanged.
+        /// </summary>
+        public void SetFailedStatus(bool failed)
+        {
+#if MANAGER_SERVER
+            if (m_CurrentProgressShower == null) return;
+            if (failed)
+            {
+                m_CurrentProgressShower.text = "X";
+                m_CurrentProgressShower.color = Color.red;
+                m_CurrentProgressShower.fontStyle = FontStyles.Bold;
+            }
+#endif
+        }
+
+        /// <summary>
         /// 完成状态
         /// </summary>
 #if MANAGER_SERVER

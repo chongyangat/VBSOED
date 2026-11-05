@@ -76,6 +76,12 @@ namespace GameLogic
         private readonly object _layoutEventLock = new object();
         private long _layoutEventSequence;
         private string _layoutEventSessionId = string.Empty;
+
+        // Semantic settlement markers are kept in their own CSV.  The existing
+        // product-motion CSV is a pose stream and must remain replay-compatible.
+        private string _studyTaskEventFilePath = string.Empty;
+        private StreamWriter _studyTaskEventWriter = null;
+        private long _studyTaskEventSequence;
         // Latest layout metadata is kept even when no formal recording is active. This
         // lets a Stop/Start cycle begin from the actual current randomized layout.
         private LayoutEventSnapshot _latestLayoutSnapshot;
@@ -155,6 +161,11 @@ namespace GameLogic
         /// 本次采集使用的布局事件文件。未开始正式录制时为空。
         /// </summary>
         public string LayoutEventFilePath => _layoutEventFilePath;
+
+        /// <summary>
+        /// 本次采集使用的任务结算事件 CSV。正式录制尚未开始时为空。
+        /// </summary>
+        public string StudyTaskEventFilePath => _studyTaskEventFilePath;
 
         /// <summary>
         /// 一个商品在布局快照中的静态位姿。
@@ -270,6 +281,7 @@ namespace GameLogic
                 _recordingWriter.WriteLine(ProductMovementData.GetCsvHeader());
 
                 OpenLayoutEventWriter(filePath);
+                OpenStudyTaskEventWriter(filePath);
 
                 _recordingFilePath = filePath;
                 _isRecording = true;
@@ -502,6 +514,109 @@ namespace GameLogic
                 " progress=" + task.progress + "/" + task.target +
                 " completed=" + completedTaskCount + "/" + totalTaskCount);
             return true;
+        }
+
+        /// <summary>
+        /// Writes one authoritative V4 task settlement marker to a dedicated CSV.
+        /// This is deliberately separate from ProductMovement.csv and the existing
+        /// JSONL sidecar: pose replay and legacy layout-event consumers therefore
+        /// keep their original schemas.  The marker is accepted only while the
+        /// formal PC recording is active (after Start Recording).
+        /// </summary>
+        /// <param name="roundIndex">研究轮次，从调用方协议定义的索引开始。</param>
+        /// <param name="startConfig">起始配置/起点编号。</param>
+        /// <param name="group">实验组标识。</param>
+        /// <param name="taskSequence">本轮任务序号（例如 1 到 8）。</param>
+        /// <param name="taskId">TaskVo 的稳定任务 ID。</param>
+        /// <param name="expectedTargetScope">清单中期待的商品 ID 范围。</param>
+        /// <param name="actualProductId">实际完成结算的商品 ID；失败时也记录误取商品。</param>
+        /// <param name="success">该任务是否命中期待商品。</param>
+        /// <param name="result">短结果标签，例如 success 或 failure。</param>
+        /// <param name="reason">可读的结果原因。</param>
+        /// <param name="timePcMs">可选的已校准 PC 时间；缺省使用当前时间。</param>
+        public bool RecordResearchTaskSettlement(
+            int roundIndex,
+            int startConfig,
+            string group,
+            int taskSequence,
+            int taskId,
+            string expectedTargetScope,
+            int actualProductId,
+            bool success,
+            string result,
+            string reason,
+            long timePcMs = 0)
+        {
+            if (!_isRecording || _studyTaskEventWriter == null)
+                return false;
+
+            LayoutEventSnapshot metadata = _latestLayoutSnapshot;
+            DateTimeOffset now = DateTimeOffset.Now;
+            if (timePcMs <= 0)
+                timePcMs = now.ToUnixTimeMilliseconds();
+
+            lock (_layoutEventLock)
+            {
+                if (_studyTaskEventWriter == null)
+                    return false;
+
+                long sequence = ++_studyTaskEventSequence;
+                string line = string.Join(",", new[]
+                {
+                    timePcMs.ToString(CultureInfo.InvariantCulture),
+                    CsvEscape(now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture)),
+                    CsvEscape(_layoutEventSessionId),
+                    roundIndex.ToString(CultureInfo.InvariantCulture),
+                    startConfig.ToString(CultureInfo.InvariantCulture),
+                    CsvEscape(group),
+                    CsvEscape(metadata != null ? metadata.LayoutId : string.Empty),
+                    taskSequence.ToString(CultureInfo.InvariantCulture),
+                    taskId.ToString(CultureInfo.InvariantCulture),
+                    CsvEscape(expectedTargetScope),
+                    actualProductId.ToString(CultureInfo.InvariantCulture),
+                    success ? "1" : "0",
+                    CsvEscape(result),
+                    CsvEscape(reason)
+                });
+
+                EnqueueStudyTaskEventLine(line);
+                Log.Info("[ResearchRound] recorded task settlement sequence=" + sequence
+                    + ", task=" + taskId + ", success=" + success);
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// TaskVo convenience overload used by the authoritative TaskSystem
+        /// callback. Keeping the low-level overload above makes the CSV writer
+        /// independent from task-list storage while this overload preserves the
+        /// expected-target fields without duplicating serialization logic.
+        /// </summary>
+        public bool RecordResearchTaskSettlement(
+            TaskVo task,
+            bool success,
+            int roundIndex,
+            int startConfig,
+            string group,
+            int taskSequence,
+            int actualProductId,
+            string result,
+            string reason,
+            long timePcMs = 0)
+        {
+            return RecordResearchTaskSettlement(
+                roundIndex,
+                startConfig,
+                group,
+                taskSequence,
+                task.id,
+                task.TargetScope,
+                actualProductId,
+                success,
+                result,
+                reason,
+                timePcMs);
         }
 
         /// <summary>
@@ -783,6 +898,11 @@ namespace GameLogic
                     {
                         _layoutEventWriter.WriteLine(workItem.Line);
                     }
+                    else if (workItem.Kind == RecordingWorkItemKind.StudyTaskEvent
+                        && _studyTaskEventWriter != null)
+                    {
+                        _studyTaskEventWriter.WriteLine(workItem.Line);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -917,6 +1037,28 @@ namespace GameLogic
             {
                 AutoFlush = true
             };
+        }
+
+        private void OpenStudyTaskEventWriter(string movementFilePath)
+        {
+            string directoryPath = Path.GetDirectoryName(movementFilePath);
+            if (string.IsNullOrEmpty(directoryPath))
+            {
+                directoryPath = Application.persistentDataPath;
+            }
+
+            string movementName = Path.GetFileNameWithoutExtension(movementFilePath);
+            string taskEventName = movementName.StartsWith("ProductMovement_", StringComparison.OrdinalIgnoreCase)
+                ? "StudyTaskEvents_" + movementName.Substring("ProductMovement_".Length)
+                : movementName + "_StudyTaskEvents";
+            _studyTaskEventFilePath = Path.Combine(directoryPath, taskEventName + ".csv");
+            _studyTaskEventSequence = 0;
+            _studyTaskEventWriter = new StreamWriter(_studyTaskEventFilePath, false, new UTF8Encoding(false))
+            {
+                AutoFlush = true
+            };
+            _studyTaskEventWriter.WriteLine(
+                "timePcMs,timestamp,sessionId,roundIndex,startConfig,group,layoutId,taskSequence,taskId,expectedTargetScope,actualProductId,success,result,reason");
         }
 
         private LayoutEventSnapshot BuildSnapshotForCurrentSession(
@@ -1068,6 +1210,34 @@ namespace GameLogic
             }
         }
 
+        private void EnqueueStudyTaskEventLine(string line)
+        {
+            try
+            {
+                lock (_queueLock)
+                {
+                    _recordingQueue.Enqueue(new RecordingWorkItem(
+                        RecordingWorkItemKind.StudyTaskEvent,
+                        line));
+                }
+                _recordingEvent.Set();
+            }
+            catch (Exception e)
+            {
+                Log.Error($"[ProductMovementRecorder] 任务结算事件入队失败: {e.Message}");
+            }
+        }
+
+        private static string CsvEscape(string value)
+        {
+            string text = value ?? string.Empty;
+            if (text.IndexOfAny(new[] { ',', '"', '\r', '\n' }) >= 0)
+            {
+                return "\"" + text.Replace("\"", "\"\"") + "\"";
+            }
+            return text;
+        }
+
         /// <summary>
         /// 内部停止录制（清理资源）
         /// </summary>
@@ -1110,10 +1280,27 @@ namespace GameLogic
                     }
                     _layoutEventWriter = null;
                 }
+
+                if (_studyTaskEventWriter != null)
+                {
+                    try
+                    {
+                        _studyTaskEventWriter.Flush();
+                        _studyTaskEventWriter.Close();
+                        _studyTaskEventWriter.Dispose();
+                    }
+                    catch (Exception e)
+                    {
+                        Log.Error($"[ProductMovementRecorder] 关闭任务结算事件文件失败: {e.Message}");
+                    }
+                    _studyTaskEventWriter = null;
+                }
             }
             _layoutEventFilePath = string.Empty;
             _layoutEventSessionId = string.Empty;
             _layoutEventSequence = 0;
+            _studyTaskEventFilePath = string.Empty;
+            _studyTaskEventSequence = 0;
         }
 
         private sealed class LayoutEventSnapshot
@@ -1156,7 +1343,8 @@ namespace GameLogic
         private enum RecordingWorkItemKind
         {
             ProductMovement,
-            LayoutEvent
+            LayoutEvent,
+            StudyTaskEvent
         }
 
         private sealed class RecordingWorkItem

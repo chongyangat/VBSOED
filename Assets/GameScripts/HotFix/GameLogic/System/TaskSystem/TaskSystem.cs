@@ -24,7 +24,9 @@ namespace GameLogic
         // during Mirror/UI refresh, so keep an idempotent set for the active
         // research round (legacy five-item or V4 eight-item).
         private readonly HashSet<int> m_RecordedResearchTasks = new HashSet<int>();
+        private readonly HashSet<int> m_RecordedResearchSettlements = new HashSet<int>();
         private bool m_RecordedResearchRound;
+        private bool m_ResearchRoundHadFailure;
 #endif
 
         /// <summary>Resolve basket credit against the current Mirror list, including its selected tea flavor.</summary>
@@ -50,6 +52,23 @@ namespace GameLogic
                 || task.progress < task.target || (task.Status & ETaskStatus.Completed) == 0
                 || string.IsNullOrEmpty(m_SyncTaskList.ResearchRoundToken)) return false;
             m_SyncTaskList.SettleResearchTarget(m_SyncTaskList.ResearchRoundToken, task.id);
+            return true;
+        }
+
+        /// <summary>
+        /// Requests failure of the current ordered-study cue after a wrong
+        /// scanned product reaches the physical settlement interaction. The
+        /// authoritative TaskList validates the round token, current task and
+        /// mismatch before atomically archiving the cue as Failed|Archived.
+        /// </summary>
+        public bool RequestStudyFailure(int wrongProductId)
+        {
+            if (!MainLogicSystem.ShoppingRoundInputAllowed || !IsOrderedStudy
+                || wrongProductId < 0 || !TryGetCurrentStudyTarget(out TaskVo task)
+                || task.MatchesTarget(wrongProductId)
+                || string.IsNullOrEmpty(m_SyncTaskList.ResearchRoundToken))
+                return false;
+            m_SyncTaskList.FailStudyTarget(m_SyncTaskList.ResearchRoundToken, task.id, wrongProductId);
             return true;
         }
 
@@ -101,13 +120,16 @@ namespace GameLogic
                     m_TaskListUpdatePending = true;
 #if MANAGER_SERVER
                     m_RecordedResearchTasks.Clear();
+                    m_RecordedResearchSettlements.Clear();
                     m_RecordedResearchRound = false;
+                    m_ResearchRoundHadFailure = false;
 #endif
                     break;
                 case SyncList<TaskVo>.Operation.OP_SET:
                     bool settled = newTask.GroupId == ResearchStudyV4Rules.GroupId
                         && (oldTask.Status & ETaskStatus.Archived) == 0
                         && (newTask.Status & ETaskStatus.Archived) != 0;
+                    bool failed = settled && (newTask.Status & ETaskStatus.Failed) != 0;
                     if (settled)
                     {
                         // Keep physical products, but detach settled accounting from
@@ -120,8 +142,8 @@ namespace GameLogic
                     // 发送任务更新事件
                     GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().OnTaskUpdate(newTask);
 #if MANAGER_SERVER
-                    RecordResearchCompletion(newTask);
-                    if (settled) RecordStudySettlement(newTask, index);
+                    if (!failed) RecordResearchCompletion(newTask);
+                    if (settled) RecordStudySettlement(newTask, index, failed);
 #endif
                     if (settled) GameEvent.EventMgr.GetInterface<IActorLogicEvent>().OnSettlementCompleted();
                     break;
@@ -129,16 +151,41 @@ namespace GameLogic
         }
 
 #if MANAGER_SERVER
-        private void RecordStudySettlement(TaskVo task, int index)
+        private void RecordStudySettlement(TaskVo task, int index, bool failed)
         {
+            if (!m_RecordedResearchSettlements.Add(task.id)) return;
             ProductMovementRecorder recorder = ProductMovementRecorder.ExistingInstance;
+            int actualProductId = m_SyncTaskList.LastStudySettledProductId >= 0
+                ? m_SyncTaskList.LastStudySettledProductId : TryGetFirstProductId(task.TargetScope);
+            int roundIndex = MainLogicSystem.ActiveStudyRound;
+            int startConfig = MainLogicSystem.ActiveStudyStartConfig;
+            string group = MainLogicSystem.ActiveStudyGroup;
+            bool success = !failed;
+            if (failed) m_ResearchRoundHadFailure = true;
+            string reason = failed
+                ? "wrong_product_at_settlement;scanned_basket_entry_failure;sequence=" + (index + 1)
+                : "scanned_basket_entry_auto;sequence=" + (index + 1);
             recorder?.RecordStudyEvent("TargetSettled", taskId: task.id, targetScope: task.TargetScope,
-                success: true, reason: "scanned_basket_entry_auto;sequence=" + (index + 1));
+                roundIndex: roundIndex, productId: actualProductId, success: success, reason: reason,
+                studyId: MainLogicSystem.StudyProtocolId, group: group, startConfig: startConfig);
+            recorder?.RecordResearchTaskSettlement(task, success, roundIndex, startConfig, group,
+                index + 1, actualProductId, failed ? "failed" : "success", reason);
+            if (failed)
+                recorder?.RecordStudyEvent("TargetFailed", taskId: task.id, productId: actualProductId,
+                    targetScope: task.TargetScope, roundIndex: roundIndex, studyId: MainLogicSystem.StudyProtocolId,
+                    group: group, startConfig: startConfig, success: false, reason: reason);
             if (ResearchStudyV4Rules.TryGetCurrentTarget(m_SyncTaskList.m_TaskList, out TaskVo next))
                 recorder?.RecordStudyEvent("TargetCueAvailable", taskId: next.id, targetScope: next.TargetScope,
-                    success: true, reason: "authoritative_queue_advanced;not_actual_menu_visibility");
+                    roundIndex: roundIndex, studyId: MainLogicSystem.StudyProtocolId, group: group,
+                    startConfig: startConfig, success: true,
+                    reason: "authoritative_queue_advanced;not_actual_menu_visibility");
             else
-                recorder?.RecordStudyEvent("TrialEnded", success: true, reason: "all_eight_targets_auto_settled");
+                recorder?.RecordStudyEvent("TrialEnded", roundIndex: roundIndex,
+                    studyId: MainLogicSystem.StudyProtocolId, group: group, startConfig: startConfig,
+                    success: !m_ResearchRoundHadFailure,
+                    reason: m_ResearchRoundHadFailure
+                        ? "all_eight_targets_settled_with_failure"
+                        : "all_eight_targets_auto_settled");
             recorder?.RecordShoppingListSnapshot();
         }
 
@@ -408,7 +455,9 @@ namespace GameLogic
         {
 #if MANAGER_SERVER
             m_RecordedResearchTasks.Clear();
+            m_RecordedResearchSettlements.Clear();
             m_RecordedResearchRound = false;
+            m_ResearchRoundHadFailure = false;
 #endif
             GameEvent.AddEventListener<TaskVo>(ITaskLogicEvent_Event.Add, Add);
             GameEvent.AddEventListener<List<TaskVo>>(ITaskLogicEvent_Event.AddList, AddList);
@@ -462,7 +511,9 @@ namespace GameLogic
             m_TaskListUpdatePending = false;
 #if MANAGER_SERVER
             m_RecordedResearchTasks.Clear();
+            m_RecordedResearchSettlements.Clear();
             m_RecordedResearchRound = false;
+            m_ResearchRoundHadFailure = false;
 #endif
         }
 

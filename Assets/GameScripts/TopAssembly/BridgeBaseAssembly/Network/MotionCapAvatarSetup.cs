@@ -70,6 +70,12 @@ namespace VBSOED
         private void ToggleAavatar(bool isEnabled)
         {
             m_Aavatar.SetActive(isEnabled);
+
+            // A scene transition may reactivate the avatar object after the
+            // visibility controller has already applied its default. Reapply
+            // the scene-entry OFF state after activation; the operator's
+            // existing visibility toggle can still explicitly turn it on.
+            MocapAvatarVisualController.TrySetVisible(false, out _);
         }
 
         /// <summary>

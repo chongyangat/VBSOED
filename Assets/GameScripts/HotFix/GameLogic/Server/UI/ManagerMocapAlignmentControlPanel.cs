@@ -61,8 +61,8 @@ namespace GameLogic
         private bool m_EventSubscribed;
         private bool m_HasFreshStatus;
         private bool m_HasFreshAvatarStatus;
-        private bool m_PcAvatarVisible = true;
-        private bool m_QuestAvatarVisible = true;
+        private bool m_PcAvatarVisible;
+        private bool m_QuestAvatarVisible;
         private bool m_PcAvatarEffectiveVisible;
         private bool m_QuestAvatarEffectiveVisible;
         private bool m_IsExpanded;

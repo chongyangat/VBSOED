@@ -146,7 +146,10 @@ namespace GameMain
         private const string MotionCaptureRootName = "MotionCapAvatar";
         private const string AvatarName = "avatar_001";
 
-        private static bool s_RequestedVisible = true;
+        // Avatar display is opt-in for each scene. The operator can still turn
+        // either endpoint on through the existing panel; this only prevents a
+        // stale visibility choice from leaking into a newly entered scene.
+        private static bool s_RequestedVisible = false;
 
         public static bool RequestedVisible => s_RequestedVisible;
 
@@ -343,6 +346,12 @@ namespace GameMain
             var host = new GameObject(ObjectName);
             DontDestroyOnLoad(host);
             host.AddComponent<MocapAvatarVisibilityRemoteController>();
+
+            // Apply the scene-entry default immediately, before the manager
+            // requests the first status. FindAvatar also searches inactive
+            // scene objects, so a later MotionCapAvatarSetup activation cannot
+            // reveal the avatar without an explicit ON command.
+            MocapAvatarVisualController.TrySetVisible(false, out _);
 #endif
         }
 
