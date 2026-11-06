@@ -246,6 +246,17 @@ public class StreamingClient : MonoBehaviour
 
     private Dictionary<Int32, NokovMarkerState> m_latestUnlabeledMarkerStates = new Dictionary<Int32, NokovMarkerState>();
 
+    // The published dictionaries still contain only the current frame. Their
+    // objects are reused up to the peak number of distinct IDs, not retained by
+    // ID forever; callers of GetLatest*MarkerStates receive independent copies.
+    private readonly List<NokovMarkerState> m_markerStatePool = new List<NokovMarkerState>();
+    private readonly List<NokovMarkerState> m_unlabeledMarkerStatePool = new List<NokovMarkerState>();
+#if UNITY_ANDROID && !UNITY_EDITOR
+    // Used only while m_frameDataUpdateLock is held. Keep the legacy SDK pointer
+    // copy/layout on Quest while avoiding one managed array per unlabeled point.
+    private readonly float[] m_unlabeledMarkerCoordinates = new float[3];
+#endif
+
     private Dictionary<Int32, GameObject> m_latestMarkerSpheres = new Dictionary<Int32, GameObject>();
 
     private Dictionary<Int32, GameObject> m_latestUnlabeledMarkerCubus = new Dictionary<Int32, GameObject>();
@@ -977,7 +988,7 @@ public class StreamingClient : MonoBehaviour
             {
 #if UNITY_ANDROID && !UNITY_EDITOR
                 IntPtr unlabeledMarkers = IntPtr.Add(pFrame.OtherMarkers, 3 * sizeof(float) * UnLabeledMarkerIdx);
-                float[] unlabeledMarker = new float[3];
+                float[] unlabeledMarker = m_unlabeledMarkerCoordinates;
                 Marshal.Copy(unlabeledMarkers, unlabeledMarker, 0, 3);
                 NokovMarkerState unlabeledMarkerState = GetOrCreateUnlabeledMarkerState(UnLabeledMarkerIdx);
                 unlabeledMarkerState.Position = NokovToUnityTranslation(
@@ -1056,48 +1067,35 @@ public class StreamingClient : MonoBehaviour
 
     private NokovMarkerState GetOrCreateMarkerState(Int32 markerId)
     {
-        NokovMarkerState returnedState = null;
-
-        if (m_latestMarkerStates.ContainsKey(markerId))
-        {
-            returnedState = m_latestMarkerStates[markerId];
-        }
-        else
-        {
-            NokovMarkerState newMarkerState = new NokovMarkerState
-            {
-                Position = new Vector3(),
-            };
-
-            m_latestMarkerStates[markerId] = newMarkerState;
-
-            returnedState = newMarkerState;
-        }
-
-        return returnedState;
+        return GetOrCreatePooledMarkerState(m_latestMarkerStates, m_markerStatePool, markerId);
     }
 
     private NokovMarkerState GetOrCreateUnlabeledMarkerState(Int32 markerId)
     {
-        NokovMarkerState returnedState = null;
+        return GetOrCreatePooledMarkerState(m_latestUnlabeledMarkerStates, m_unlabeledMarkerStatePool, markerId);
+    }
 
-        if (m_latestUnlabeledMarkerStates.ContainsKey(markerId))
-        {
-            returnedState = m_latestUnlabeledMarkerStates[markerId];
-        }
-        else
-        {
-            NokovMarkerState newMarkerState = new NokovMarkerState
-            {
-                Position = new Vector3(),
-            };
+    private static NokovMarkerState GetOrCreatePooledMarkerState(
+        Dictionary<Int32, NokovMarkerState> currentFrame,
+        List<NokovMarkerState> pool,
+        Int32 markerId)
+    {
+        if (currentFrame.TryGetValue(markerId, out NokovMarkerState state))
+            return state;
 
-            m_latestUnlabeledMarkerStates[markerId] = newMarkerState;
+        int index = currentFrame.Count;
+        if (index == pool.Count)
+            pool.Add(new NokovMarkerState());
 
-            returnedState = newMarkerState;
-        }
-
-        return returnedState;
+        state = pool[index];
+        // A reused entry has exactly the same defaults as the former new object.
+        // This also prevents a missing/optional field leaking from an older frame.
+        state.Position = default;
+        state.Size = 0f;
+        state.Labeled = false;
+        state.Id = 0;
+        currentFrame.Add(markerId, state);
+        return state;
     }
 
     public void CheckNeedRefresh()

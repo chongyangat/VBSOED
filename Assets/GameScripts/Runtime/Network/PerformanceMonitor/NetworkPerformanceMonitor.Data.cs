@@ -240,10 +240,13 @@ namespace GameMain
             public int lastReportedIndex;
 
             /// <summary>
-            /// 可复用的延迟值列表（避免每包 new List&lt;float&gt;）
-            /// 仅供 CalculateFrameArrivalDelayStatistics / CalculateLatencyStatistics 使用
+            /// Exact sorted views of the current history window. Updated together
+            /// with the ring so every sample keeps the original percentile rules,
+            /// without scanning and sorting the entire window for every packet.
             /// </summary>
-            public List<float> reusableDelayValues = new List<float>();
+            public readonly object historyLock = new object();
+            public readonly List<float> sortedLatencyValues;
+            public readonly List<float> sortedFrameArrivalDelays;
 
             /// <summary>
             /// 初始化链路数据
@@ -253,6 +256,8 @@ namespace GameMain
             public LinkData(int bufferSize, int jitterWindowSize)
             {
                 historyBuffer = new PerformanceData[bufferSize];
+                sortedLatencyValues = new List<float>(bufferSize);
+                sortedFrameArrivalDelays = new List<float>(bufferSize);
                 latencySamples = new float[jitterWindowSize];
                 frameIntervalSamples = new float[jitterWindowSize];
                 writeIndex = 0;
@@ -280,27 +285,32 @@ namespace GameMain
             /// </summary>
             public void Reset()
             {
-                writeIndex = 0;
-                validCount = 0;
-                latencySampleIndex = 0;
-                latencySampleCount = 0;
-                frameIntervalSampleIndex = 0;
-                frameIntervalSampleCount = 0;
-                lastSequenceNumber = 0;
-                totalLostPackets = 0;
-                totalPackets = 0;
-                currentSequenceNumber = 0;
-                lastFrameTimestamp = 0;
-                lastUnixTimestamp = 0;
-                totalFrames = 0;
-                totalLostFrames = 0;
-                lastReportedIndex = 0;
-                // ResetStatistics only clears measurements. Preserve link
-                // availability and priority so starting a new recording does not
-                // silently stop sampling an already-connected endpoint.
-                Array.Clear(historyBuffer, 0, historyBuffer.Length);
-                Array.Clear(latencySamples, 0, latencySamples.Length);
-                Array.Clear(frameIntervalSamples, 0, frameIntervalSamples.Length);
+                lock (historyLock)
+                {
+                    writeIndex = 0;
+                    validCount = 0;
+                    latencySampleIndex = 0;
+                    latencySampleCount = 0;
+                    frameIntervalSampleIndex = 0;
+                    frameIntervalSampleCount = 0;
+                    lastSequenceNumber = 0;
+                    totalLostPackets = 0;
+                    totalPackets = 0;
+                    currentSequenceNumber = 0;
+                    lastFrameTimestamp = 0;
+                    lastUnixTimestamp = 0;
+                    totalFrames = 0;
+                    totalLostFrames = 0;
+                    lastReportedIndex = 0;
+                    // ResetStatistics only clears measurements. Preserve link
+                    // availability and priority so starting a new recording does not
+                    // silently stop sampling an already-connected endpoint.
+                    Array.Clear(historyBuffer, 0, historyBuffer.Length);
+                    Array.Clear(latencySamples, 0, latencySamples.Length);
+                    Array.Clear(frameIntervalSamples, 0, frameIntervalSamples.Length);
+                    sortedLatencyValues.Clear();
+                    sortedFrameArrivalDelays.Clear();
+                }
             }
 
             /// <summary>

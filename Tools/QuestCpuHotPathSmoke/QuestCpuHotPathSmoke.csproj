@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Stubs.cs" />
+    <Compile Include="obj/StreamingSlice.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/Network/PerformanceMonitor/NetworkPerformanceMonitor.Data.cs" Link="Production/NetworkPerformanceMonitor.Data.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/Network/PerformanceMonitor/NetworkPerformanceMonitor.Storage.cs" Link="Production/NetworkPerformanceMonitor.Storage.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/Network/PerformanceMonitor/NetworkPerformanceMonitor.Statistics.cs" Link="Production/NetworkPerformanceMonitor.Statistics.cs" />
+  </ItemGroup>
+  <Target Name="ExtractStreamingSlice" BeforeTargets="BeforeCompile">
+    <Exec Command="python &quot;$(MSBuildProjectDirectory)/extract_streaming.py&quot;" />
+  </Target>
+</Project>

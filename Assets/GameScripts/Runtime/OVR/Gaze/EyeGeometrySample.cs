@@ -80,6 +80,23 @@ namespace GameLogic
 
         public static string Encode(EyeGeometrySample sample, byte[] buffer)
         {
+            WritePacket(sample, buffer);
+            return Convert.ToBase64String(buffer);
+        }
+
+        // The send worker owns both buffers. The original string API remains for
+        // existing callers, while hot-path encoding can append these characters
+        // directly without allocating a new Base64 string for every eye packet.
+        public static int Encode(EyeGeometrySample sample, byte[] buffer, char[] characters)
+        {
+            if (characters == null || characters.Length < ((PacketSize + 2) / 3) * 4)
+                throw new ArgumentException("Eye geometry Base64 buffer size");
+            WritePacket(sample, buffer);
+            return Convert.ToBase64CharArray(buffer, 0, PacketSize, characters, 0);
+        }
+
+        private static void WritePacket(EyeGeometrySample sample, byte[] buffer)
+        {
             if (buffer == null || buffer.Length != PacketSize) throw new ArgumentException("Eye geometry buffer size");
             int p = 0;
             buffer[p++] = Version;
@@ -107,7 +124,6 @@ namespace GameLogic
             PutFloat(buffer, ref p, sample.HitDistance);
             Put(buffer, ref p, unchecked((uint)sample.ColliderInstanceId), 4);
             if (p != PacketSize) throw new InvalidOperationException("Eye geometry layout mismatch");
-            return Convert.ToBase64String(buffer);
         }
 
         public static EyeGeometryDecodeStatus Decode(string payload, out EyeGeometrySample sample)

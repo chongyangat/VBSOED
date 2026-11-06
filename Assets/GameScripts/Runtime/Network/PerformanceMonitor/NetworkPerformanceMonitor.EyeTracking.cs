@@ -178,8 +178,7 @@ namespace GameMain
             };
 
             // 更新历史缓冲区中的数据
-            int lastIndex = (linkData.writeIndex - 1 + _bufferSize) % _bufferSize;
-            linkData.historyBuffer[lastIndex] = data;
+            ReplaceLatestHistory(link, data);
             linkData.lastSequenceNumber = sequence;
 
             // 现在将完整数据（包含统计信息）添加到录制文件

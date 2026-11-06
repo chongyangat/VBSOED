@@ -145,7 +145,7 @@ public class NokovSkeletonAnimator : MonoBehaviour
             {
                 Int32 boneId = m_skeletonDef.Bones[i].Id;
 
-                NokovPose bonePose = new NokovPose();
+                NokovPose bonePose;
                 GameObject boneObject;
 
                 bool foundPose = false;

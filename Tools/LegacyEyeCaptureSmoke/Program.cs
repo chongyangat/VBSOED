@@ -47,6 +47,10 @@ internal static partial class Program
             (nameof(DtoAndClockSnapshotsRemainReadTimeValues), DtoAndClockSnapshotsRemainReadTimeValues),
             (nameof(InvariantVectorsRejectMalformedWithoutLosingOtherEyes), InvariantVectorsRejectMalformedWithoutLosingOtherEyes),
             (nameof(QuestSenderPreservesInvariantLegacyPayload), QuestSenderPreservesInvariantLegacyPayload),
+            (nameof(GazeBufferedPacketsMatchLegacyFormatting), GazeBufferedPacketsMatchLegacyFormatting),
+            (nameof(GazeBufferedUtf8GrowthAndReusePreservesBytes), GazeBufferedUtf8GrowthAndReusePreservesBytes),
+            (nameof(GazeGeometryBufferedBase64MatchesBinaryReference), GazeGeometryBufferedBase64MatchesBinaryReference),
+            (nameof(GazeBufferedSenderAllocationsStayBounded), GazeBufferedSenderAllocationsStayBounded),
             (nameof(InvalidTimingKeepsLegacyMissingValues), InvalidTimingKeepsLegacyMissingValues),
             (nameof(FailedStartDoesNotAcceptOrDamageNextSession), FailedStartDoesNotAcceptOrDamageNextSession),
             (nameof(DisableDrainsAndStartSwitchKeepsItsOriginalPath), DisableDrainsAndStartSwitchKeepsItsOriginalPath),
@@ -411,13 +415,13 @@ internal static partial class Program
         byte[] receiveBuffer = (byte[])typeof(UDP).GetField("recvData", PrivateInstance).GetValue(udp);
         Check(receiveBuffer.Length >= 65535, "Receive datagram buffer must not truncate legacy JSON >1024B.");
         const int perThread = 100;
-        var expected = new HashSet<string>(Enumerable.Range(0, perThread * 2).Select(i =>
+        var expected = new HashSet<string>(Enumerable.Range(0, perThread * 3).Select(i =>
             i.ToString(CultureInfo.InvariantCulture) + ":" + new string((char)('a' + i % 20), 1500 + i % 300)));
         Task<HashSet<string>> read = Task.Run(() =>
         {
             var actual = new HashSet<string>();
             byte[] buffer = new byte[65535];
-            for (int i = 0; i < perThread * 2; i++)
+            for (int i = 0; i < perThread * 3; i++)
             {
                 int length = receiver.Receive(buffer);
                 actual.Add(Encoding.UTF8.GetString(buffer, 0, length));
@@ -430,11 +434,23 @@ internal static partial class Program
         });
         Task second = Task.Run(() =>
         {
-            foreach (string message in expected.Skip(perThread)) udp.SocketSend(Encoding.UTF8.GetBytes(message));
+            foreach (string message in expected.Skip(perThread).Take(perThread)) udp.SocketSend(Encoding.UTF8.GetBytes(message));
         });
-        Task.WaitAll(first, second);
+        Task third = Task.Run(() =>
+        {
+            byte[] reusable = new byte[4096];
+            Array.Fill(reusable, (byte)'!');
+            foreach (string message in expected.Skip(perThread * 2))
+            {
+                int count = Encoding.UTF8.GetBytes(message, 0, message.Length, reusable, 0);
+                Equal(count, udp.SocketSend(reusable, count), "Send count excludes spare capacity");
+                // Synchronous ownership contract: immediately reuse the array.
+                Array.Fill(reusable, (byte)'!');
+            }
+        });
+        Task.WaitAll(first, second, third);
         HashSet<string> received = read.GetAwaiter().GetResult();
-        Check(expected.SetEquals(received), "Concurrent string/byte sends must not exchange their payload buffer.");
+        Check(expected.SetEquals(received), "Concurrent string/byte/counted-buffer sends must not exchange or append stale payload bytes.");
     }
 
     private static void DisableDrainsAndStartSwitchKeepsItsOriginalPath()

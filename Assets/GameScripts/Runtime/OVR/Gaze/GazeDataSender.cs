@@ -88,6 +88,11 @@ namespace GameLogic
 
         private readonly StringBuilder m_JsonBuilder = new StringBuilder(1024);
         private readonly byte[] m_GeometryWireBuffer = new byte[EyeGeometryCodec.PacketSize];
+        private readonly char[] m_GeometryBase64Buffer = new char[((EyeGeometryCodec.PacketSize + 2) / 3) * 4];
+        // Only SendDataThread accesses these buffers. Socket.SendTo is synchronous,
+        // so reuse cannot race with the independent clock-sync send producer.
+        private char[] m_JsonCharacters = new char[2048];
+        private byte[] m_JsonUtf8 = new byte[Encoding.UTF8.GetMaxByteCount(2048)];
         private EyeGeometrySample m_GeometrySample;
         private bool m_HasGeometrySample;
 
@@ -257,9 +262,6 @@ namespace GameLogic
             var stopwatch = new Stopwatch();
             stopwatch.Start();
 
-            var trueStr = bool.TrueString.ToLowerInvariant();
-            var falseStr = bool.FalseString.ToLowerInvariant();
-
             while (m_IsRunning)
             {
                 while (!UDPManager.Instance.udp.ConnectState())
@@ -274,7 +276,8 @@ namespace GameLogic
                         m_SendSequence++;
                         m_JsonBuilder.Clear();
                         m_JsonBuilder.Append("{");
-                        m_JsonBuilder.Append($"\"sequence\":{m_SendSequence},");
+                        m_JsonBuilder.Append("\"sequence\":");
+                        CsvFormatting.Append(m_JsonBuilder, m_SendSequence).Append(',');
                         Vector3? leftEye, rightEye, doubleEye;
                         double eyePoseReadTimeQuestUnixMs;
                         double eyePoseReadTimeOvrSeconds;
@@ -301,44 +304,9 @@ namespace GameLogic
                             hasGeometry = m_HasGeometrySample;
                         }
 
-                        bool isLeftValid = leftEye != null;
-                        m_JsonBuilder.Append($"\"isLeftEyeValid\":{(isLeftValid ? trueStr : falseStr)},");
-                        if (isLeftValid)
-                        {
-                            m_JsonBuilder.AppendFormat(CultureInfo.InvariantCulture,
-                                "\"leftEyeGazePos\":\"{0:F3},{1:F3},{2:F3}\",",
-                                leftEye.Value.x, leftEye.Value.y, leftEye.Value.z);
-                        }
-                        else
-                        {
-                            m_JsonBuilder.Append($"\"leftEyeGazePos\":\"(0,0,0)\",");
-                        }
-
-                        bool isRightValid = rightEye != null;
-                        m_JsonBuilder.Append($"\"isRightEyeValid\":{(isRightValid ? trueStr : falseStr)},");
-                        if (isRightValid)
-                        {
-                            m_JsonBuilder.AppendFormat(CultureInfo.InvariantCulture,
-                                "\"rightEyeGazePos\":\"{0:F3},{1:F3},{2:F3}\",",
-                                rightEye.Value.x, rightEye.Value.y, rightEye.Value.z);
-                        }
-                        else
-                        {
-                            m_JsonBuilder.Append($"\"rightEyeGazePos\":\"(0,0,0)\",");
-                        }
-
-                        bool isDoubleValid = doubleEye != null;
-                        m_JsonBuilder.Append($"\"isDoubleEyesValid\":{(isDoubleValid ? trueStr : falseStr)},");
-                        if (isDoubleValid)
-                        {
-                            m_JsonBuilder.AppendFormat(CultureInfo.InvariantCulture,
-                                "\"doubleEyesGazePos\":\"{0:F3},{1:F3},{2:F3}\",",
-                                doubleEye.Value.x, doubleEye.Value.y, doubleEye.Value.z);
-                        }
-                        else
-                        {
-                            m_JsonBuilder.Append($"\"doubleEyesGazePos\":\"(0,0,0)\",");
-                        }
+                        AppendJsonEye("isLeftEyeValid", "leftEyeGazePos", leftEye);
+                        AppendJsonEye("isRightEyeValid", "rightEyeGazePos", rightEye);
+                        AppendJsonEye("isDoubleEyesValid", "doubleEyesGazePos", doubleEye);
 
                         // Capture the Quest-local timestamp immediately before
                         // serialization completes and Socket.SendTo is called.
@@ -347,7 +315,8 @@ namespace GameLogic
                         // TimestampProvider may use a separately initialized time
                         // base, which would introduce a small constant bias.
                         long ticks = (long)UDPClockSync.GetLocalUnixTimeMsD();
-                        m_JsonBuilder.Append($"\"timeStamp\":{ticks},");
+                        m_JsonBuilder.Append("\"timeStamp\":");
+                        CsvFormatting.Append(m_JsonBuilder, ticks).Append(',');
                         AppendJsonDouble("eyePoseReadTimeQuestUnixMs", eyePoseReadTimeQuestUnixMs);
                         m_JsonBuilder.Append(',');
                         AppendJsonDouble("eyePoseReadTimeOvrSeconds", eyePoseReadTimeOvrSeconds);
@@ -357,19 +326,23 @@ namespace GameLogic
                         AppendJsonDouble("eyePoseTimeQuestUnixMs", eyePoseTimeQuestUnixMs);
                         m_JsonBuilder.Append(',');
                         AppendJsonDouble("eyePoseTimeOffsetFromReadMs", eyePoseTimeOffsetFromReadMs);
-                        m_JsonBuilder.Append($",\"eyePoseUnityFrame\":{eyePoseUnityFrame},");
-                        m_JsonBuilder.Append($"\"eyePoseTimingValid\":{(eyePoseTimingValid ? trueStr : falseStr)}");
+                        m_JsonBuilder.Append(",\"eyePoseUnityFrame\":");
+                        CsvFormatting.Append(m_JsonBuilder, eyePoseUnityFrame).Append(',');
+                        m_JsonBuilder.Append("\"eyePoseTimingValid\":").Append(eyePoseTimingValid ? "true" : "false");
 
                         // Old peers ignore this optional string. No second UDP
                         // packet, no Unity APIs or SDK array access on this thread.
                         if (hasGeometry)
+                        {
+                            int base64Count = EyeGeometryCodec.Encode(geometry, m_GeometryWireBuffer, m_GeometryBase64Buffer);
                             m_JsonBuilder.Append(",\"eyeGeometryV1\":\"")
-                                .Append(EyeGeometryCodec.Encode(geometry, m_GeometryWireBuffer)).Append('"');
+                                .Append(m_GeometryBase64Buffer, 0, base64Count).Append('"');
+                        }
 
                         m_JsonBuilder.Append("}");
 
-                        string sendMsg = m_JsonBuilder.ToString();
-                        var sentCnt = UDPManager.Instance.Send(sendMsg);
+                        int byteCount = EncodeJsonToUtf8();
+                        var sentCnt = UDPManager.Instance.Send(m_JsonUtf8, byteCount);
 
                         long currentElapsedMs = stopwatch.ElapsedMilliseconds;
                         float deltaTime = (currentElapsedMs - m_LastSendTime) / 1000f;
@@ -380,7 +353,7 @@ namespace GameLogic
 
                         if (m_IsShowLog)
                         {
-                            UnityEngine.Debug.Log($"Gaze UDP Send({frequency:F2}Hz):{sentCnt}):{sendMsg}");
+                            UnityEngine.Debug.Log($"Gaze UDP Send({frequency:F2}Hz):{sentCnt}):{m_JsonBuilder}");
                         }
                         break;
                     case DataType.Byte:
@@ -407,9 +380,37 @@ namespace GameLogic
         private void AppendJsonDouble(string fieldName, double value)
         {
             m_JsonBuilder.Append('\"').Append(fieldName).Append("\":");
-            m_JsonBuilder.Append(IsFinite(value)
-                ? value.ToString("R", CultureInfo.InvariantCulture)
-                : "0");
+            if (IsFinite(value)) CsvFormatting.Append(m_JsonBuilder, value, "R", CultureInfo.InvariantCulture);
+            else m_JsonBuilder.Append('0');
+        }
+
+        private void AppendJsonEye(string validName, string positionName, Vector3? position)
+        {
+            m_JsonBuilder.Append('"').Append(validName).Append("\":")
+                .Append(position.HasValue ? "true" : "false").Append(',')
+                .Append('"').Append(positionName).Append("\":\"");
+            if (position.HasValue)
+            {
+                Vector3 value = position.Value;
+                // Keep float32 F3 formatting; widening to double changes rounding.
+                CsvFormatting.Append(m_JsonBuilder, value.x, "F3", CultureInfo.InvariantCulture).Append(',');
+                CsvFormatting.Append(m_JsonBuilder, value.y, "F3", CultureInfo.InvariantCulture).Append(',');
+                CsvFormatting.Append(m_JsonBuilder, value.z, "F3", CultureInfo.InvariantCulture);
+            }
+            else m_JsonBuilder.Append("(0,0,0)");
+            m_JsonBuilder.Append("\",");
+        }
+
+        private int EncodeJsonToUtf8()
+        {
+            int characterCount = m_JsonBuilder.Length;
+            if (m_JsonCharacters.Length < characterCount)
+                m_JsonCharacters = new char[Math.Max(characterCount, m_JsonCharacters.Length * 2)];
+            m_JsonBuilder.CopyTo(0, m_JsonCharacters, 0, characterCount);
+            int maximumBytes = Encoding.UTF8.GetMaxByteCount(characterCount);
+            if (m_JsonUtf8.Length < maximumBytes)
+                m_JsonUtf8 = new byte[maximumBytes];
+            return Encoding.UTF8.GetBytes(m_JsonCharacters, 0, characterCount, m_JsonUtf8, 0);
         }
 
         private static bool IsPositiveFinite(double value)

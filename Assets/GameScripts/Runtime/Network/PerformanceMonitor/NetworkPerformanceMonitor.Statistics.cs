@@ -231,40 +231,10 @@ namespace GameMain
             link = link ?? _currentLink;
             var linkData = GetLinkData(link);
 
-            if (linkData.validCount == 0)
+            lock (linkData.historyLock)
             {
-                return (-1, -1, -1, -1, -1);
+                return CalculateSortedStatistics(linkData.sortedLatencyValues);
             }
-
-            // 收集有效的延迟数据（复用预分配列表，避免 GC 压力）
-            var latencyValues = linkData.reusableDelayValues;
-            latencyValues.Clear();
-            for (int i = 0; i < linkData.validCount; i++)
-            {
-                int index = (linkData.writeIndex - linkData.validCount + i + _bufferSize) % _bufferSize;
-                float latency = linkData.historyBuffer[index].latency;
-                if (latency > 0) // 只考虑有效的延迟值
-                {
-                    latencyValues.Add(latency);
-                }
-            }
-
-            if (latencyValues.Count == 0)
-            {
-                return (-1, -1, -1, -1, -1);
-            }
-
-            // 排序延迟值
-            latencyValues.Sort();
-
-            // 计算统计值
-            float min = latencyValues[0];
-            float max = latencyValues[latencyValues.Count - 1];
-            float median = CalculateMedian(latencyValues);
-            float percentile95 = CalculatePercentile(latencyValues, 95);
-            float percentile99 = CalculatePercentile(latencyValues, 99);
-
-            return (min, max, median, percentile95, percentile99);
         }
 
         /// <summary>
@@ -317,40 +287,19 @@ namespace GameMain
             link = link ?? _currentLink;
             var linkData = GetLinkData(link);
 
-            if (linkData.validCount == 0)
+            lock (linkData.historyLock)
             {
-                return (-1, -1, -1, -1, -1);
+                return CalculateSortedStatistics(linkData.sortedFrameArrivalDelays);
             }
+        }
 
-            // 收集有效的帧到达延迟数据（复用预分配列表，避免 GC 压力）
-            var delayValues = linkData.reusableDelayValues;
-            delayValues.Clear();
-            for (int i = 0; i < linkData.validCount; i++)
-            {
-                int index = (linkData.writeIndex - linkData.validCount + i + _bufferSize) % _bufferSize;
-                float delay = linkData.historyBuffer[index].frameArrivalDelay;
-                if (delay >= 0) // 只考虑有效的延迟值，包括0
-                {
-                    delayValues.Add(delay);
-                }
-            }
-
-            if (delayValues.Count == 0)
-            {
-                return (-1, -1, -1, -1, -1);
-            }
-
-            // 排序延迟值
-            delayValues.Sort();
-
-            // 计算统计值
-            float min = delayValues[0];
-            float max = delayValues[delayValues.Count - 1];
-            float median = CalculateMedian(delayValues);
-            float percentile95 = CalculatePercentile(delayValues, 95);
-            float percentile99 = CalculatePercentile(delayValues, 99);
-
-            return (min, max, median, percentile95, percentile99);
+        private (float min, float max, float median, float percentile95, float percentile99) CalculateSortedStatistics(List<float> values)
+        {
+            if (values.Count == 0) return (-1, -1, -1, -1, -1);
+            // Keep these formulas identical to the former full-sort path. No
+            // approximation, sampling, or reduced recording frequency is used.
+            return (values[0], values[values.Count - 1], CalculateMedian(values),
+                CalculatePercentile(values, 95), CalculatePercentile(values, 99));
         }
 
         #endregion

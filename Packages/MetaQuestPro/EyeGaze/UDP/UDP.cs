@@ -246,6 +246,18 @@ namespace MetaQuestProEyeGazeUDP
         }
 
         /// <summary>
+        /// Synchronously sends only the written portion of a caller-owned buffer.
+        /// SendTo consumes it before returning; each concurrent producer must own
+        /// its buffer (clock-sync string sends continue to use their local array).
+        /// </summary>
+        public int SocketSend(byte[] sendMessage, int count)
+        {
+            if (sendMessage == null) throw new ArgumentNullException(nameof(sendMessage));
+            if (count < 0 || count > sendMessage.Length) throw new ArgumentOutOfRangeException(nameof(count));
+            return socket.SendTo(sendMessage, 0, count, SocketFlags.None, remotePoint);
+        }
+
+        /// <summary>
         /// 接收来自服务端的消息
         /// </summary>
         void SocketReceive()

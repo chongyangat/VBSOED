@@ -21,7 +21,10 @@ Coverage:
 - Coherent HMD position/rotation and immutable DTO/clock snapshots while disk formatting happens later.
 - `de-DE` culture, invariant decimal/exponent vectors, non-finite or malformed vectors, preservation of other valid eyes.
 - Actual Quest sender JSON under `en-US` and `de-DE`, preserving F3 precision, legacy keys, sequence and send-time field, with and without the optional geometry extension.
-- Concurrent loopback string/byte UDP sends, including payloads larger than 1024 bytes; check the production receive-buffer size.
+- Concurrent loopback string/byte/counted reusable-buffer UDP sends, including payloads larger than 1024 bytes; check the production receive-buffer size, exact count (no stale capacity bytes), and immediate caller reuse after synchronous SendTo.
+- Buffered sender: 80 whole-packet comparisons against the previous formatting recipe across four cultures (including a custom negative sign), missing/nonfinite/extreme vectors and timing, and optional geometry. Field order, F3 float precision, R doubles, sequence, send-time boundary and missing-value conventions stay unchanged.
+- Caller-owned Base64 buffers match an independent 170-byte little-endian BinaryWriter reference, including NaN payload bits and negative zero. Growing and shrinking UTF-8 content preserves Unicode/replacement bytes and excludes stale tails.
+- A warmed 4096-packet send-loop allocation microcheck runs on .NET 9 with a stubbed socket-send boundary. It checks that repeated formatting/encoding does not allocate per packet. The independently allocating reference is a positive control, **not** an old-runtime allocation baseline; this does not measure Unity Mono/IL2CPP, SDK/socket allocations, Quest FPS or GC pauses.
 - Read-only Git-object guards for the retained native DLL, native wrapper, legacy metrics implementation, original SDK/display-eye acquisition and four-timestamp synchronization versus `682ceb17`; the legacy package sender body and original DTO field names/types/order are preserved, allowing only the added `eyeGeometryV1` string.
 - Scene-source guard: only the UDP event invokes the saver; the Unity Update event remains serialized. Collection does not register `EyesTrackingMetricsSystem` or construct/start/stop a derived Gaze output, while the raw Eyes start/stop, other registered systems, actual-file manifest reconciliation and legacy Gaze import/event contract remain.
 - Fixed 170-byte/base64 v1 geometry codec: float/double bit-exact round trips (including negative zero/subnormal values), exact length, version handling and malformed/inconsistent-data rejection.
@@ -32,7 +35,7 @@ Coverage:
 - Same SDK call supplies scientific rays and time; left/right origins and directions remain independent and use the explicit rig transform. Combined hit uses one raycast with `QueryTriggerInteraction.Ignore` and no display offset.
 - LateUpdate fallback represents no-legacy-hit and invalid frames; a same-frame fallback does not query SDK/raycast again. Low-confidence rays remain recorded while hit raycasting is gated. Missing rig/invalid eye cannot invent binocular world geometry.
 
-The expanded suite has 26 test cases: the original 16 boundary/compatibility checks plus 10 geometry checks. A payload-size assertion is not a path-MTU or no-fragmentation guarantee for arbitrary VPN/network headers.
+The expanded suite has 31 test cases, including the calibration-hook regression and four buffered-encoding checks. A payload-size assertion is not a path-MTU or no-fragmentation guarantee for arbitrary VPN/network headers.
 
 Temporary test recordings are created under a unique `VBSOED-LegacyEyeSmoke-*` OS temp directory and removed on completion. These are synthetic host tests, **not** Unity/Quest runtime tests, sensor accuracy/completeness/capture-time validation, DLL algorithm validation, real network packet-loss tests or a performance benchmark. The UDP loopback test exercises the actual send methods but does not start the unchanged Unity UDP receive-thread lifecycle.
 

@@ -80,6 +80,11 @@ namespace MetaQuestProEyeGazeUDP
             udp.SocketSend(msg);
         }
 
+        public int Send(byte[] msg, int count)
+        {
+            return udp.SocketSend(msg, count);
+        }
+
         private void Update()
         {
             // 调用MainThreadTaskQueue.Update()，以便主线程任务能够执行

@@ -176,7 +176,10 @@ namespace MetaQuestProEyeGazeUDP
         public static readonly UDPManager Instance = new UDPManager();
         public readonly UDP udp = new UDP();
         public Func<string, int> TestSend;
+        public Func<byte[], int, int> TestSendBytes;
         public int Send(string value) => TestSend != null ? TestSend(value) : udp.SocketSend(value);
+        public int Send(byte[] value, int count) => TestSendBytes != null ? TestSendBytes(value, count)
+            : TestSend != null ? TestSend(System.Text.Encoding.UTF8.GetString(value, 0, count)) : udp.SocketSend(value, count);
     }
     public static class MainThreadTaskQueue { public static void EnqueueTask(Action callback) => callback(); }
 }

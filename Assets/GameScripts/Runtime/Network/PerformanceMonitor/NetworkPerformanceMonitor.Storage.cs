@@ -20,10 +20,61 @@ namespace GameMain
         private void AddToHistory(string link, PerformanceData data)
         {
             var linkData = GetLinkData(link);
-            linkData.historyBuffer[linkData.writeIndex] = data;
-            linkData.writeIndex = (linkData.writeIndex + 1) % _bufferSize;
-            linkData.validCount = Mathf.Min(linkData.validCount + 1, _bufferSize);
+            lock (linkData.historyLock)
+            {
+                if (linkData.validCount == _bufferSize)
+                {
+                    PerformanceData expired = linkData.historyBuffer[linkData.writeIndex];
+                    RemoveSortedValue(linkData.sortedLatencyValues, expired.latency, false);
+                    RemoveSortedValue(linkData.sortedFrameArrivalDelays, expired.frameArrivalDelay, true);
+                }
+                AddSortedValue(linkData.sortedLatencyValues, data.latency, false);
+                AddSortedValue(linkData.sortedFrameArrivalDelays, data.frameArrivalDelay, true);
+                linkData.historyBuffer[linkData.writeIndex] = data;
+                linkData.writeIndex = (linkData.writeIndex + 1) % _bufferSize;
+                linkData.validCount = Mathf.Min(linkData.validCount + 1, _bufferSize);
+            }
             //Debug.Log($"[NetworkPerformanceMonitor] AddToHistory for {link}: validCount={linkData.validCount}, writeIndex={linkData.writeIndex}");
+        }
+
+        private static void AddSortedValue(List<float> values, float value, bool includeZero)
+        {
+            // Preserve the old > 0 / >= 0 tests, including exclusion of NaN.
+            if (!(includeZero ? value >= 0f : value > 0f)) return;
+            int index = values.BinarySearch(value);
+            values.Insert(index < 0 ? ~index : index, value);
+        }
+
+        private static void RemoveSortedValue(List<float> values, float value, bool includeZero)
+        {
+            if (!(includeZero ? value >= 0f : value > 0f)) return;
+            int index = values.BinarySearch(value);
+            if (index >= 0) values.RemoveAt(index);
+        }
+
+        private void ReplaceLatestHistory(string link, PerformanceData data)
+        {
+            var linkData = GetLinkData(link);
+            lock (linkData.historyLock)
+            {
+                if (linkData.validCount == 0) return;
+                int index = (linkData.writeIndex - 1 + _bufferSize) % _bufferSize;
+                PerformanceData previous = linkData.historyBuffer[index];
+                // Usually only the summary fields change after a packet's
+                // statistics are calculated. Keep the cache correct if a future
+                // caller also replaces one of its measured values.
+                if (!previous.latency.Equals(data.latency))
+                {
+                    RemoveSortedValue(linkData.sortedLatencyValues, previous.latency, false);
+                    AddSortedValue(linkData.sortedLatencyValues, data.latency, false);
+                }
+                if (!previous.frameArrivalDelay.Equals(data.frameArrivalDelay))
+                {
+                    RemoveSortedValue(linkData.sortedFrameArrivalDelays, previous.frameArrivalDelay, true);
+                    AddSortedValue(linkData.sortedFrameArrivalDelays, data.frameArrivalDelay, true);
+                }
+                linkData.historyBuffer[index] = data;
+            }
         }
 
         /// <summary>
