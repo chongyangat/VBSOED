@@ -18,6 +18,9 @@ namespace GameLogic
         /// </summary>
         private TaskList m_SyncTaskList;
         private bool m_TaskListUpdatePending;
+        private string m_StudyAttemptToken;
+        private int m_PendingStudyTaskId = -1;
+        private readonly HashSet<int> m_SubmittedStudyProducts = new HashSet<int>();
 #if MANAGER_SERVER
         // Research task completion is recorded from the authoritative SyncList
         // callback. A completed task can produce more than one OP_SET callback
@@ -56,19 +59,39 @@ namespace GameLogic
         }
 
         /// <summary>
-        /// Requests failure of the current ordered-study cue after a wrong
-        /// scanned product reaches the physical settlement interaction. The
-        /// authoritative TaskList validates the round token, current task and
-        /// mismatch before atomically archiving the cue as Failed|Archived.
+        /// Capture the cue when a product is scanned. A later basket entry
+        /// must use this context rather than relabel the scan as the next cue.
         /// </summary>
-        public bool RequestStudyFailure(int wrongProductId)
+        public bool TryGetStudyAttemptContext(out string roundToken, out int taskId)
         {
+            roundToken = null;
+            taskId = -1;
             if (!MainLogicSystem.ShoppingRoundInputAllowed || !IsOrderedStudy
-                || wrongProductId < 0 || !TryGetCurrentStudyTarget(out TaskVo task)
-                || task.MatchesTarget(wrongProductId)
+                || !TryGetCurrentStudyTarget(out TaskVo task)
                 || string.IsNullOrEmpty(m_SyncTaskList.ResearchRoundToken))
                 return false;
-            m_SyncTaskList.FailStudyTarget(m_SyncTaskList.ResearchRoundToken, task.id, wrongProductId);
+            if (m_StudyAttemptToken != m_SyncTaskList.ResearchRoundToken)
+            {
+                m_StudyAttemptToken = m_SyncTaskList.ResearchRoundToken;
+                m_PendingStudyTaskId = -1;
+                m_SubmittedStudyProducts.Clear();
+            }
+            // Only the authoritative list (or a new round) releases the gate.
+            if (m_PendingStudyTaskId >= 0 && m_PendingStudyTaskId != task.id)
+                m_PendingStudyTaskId = -1;
+            if (m_PendingStudyTaskId >= 0) return false;
+            roundToken = m_StudyAttemptToken;
+            taskId = task.id;
+            return true;
+        }
+
+        public bool RequestStudyBasketAttempt(string scannedRoundToken, int scannedTaskId, int actualProductId)
+        {
+            if (actualProductId < 0 || !TryGetStudyAttemptContext(out string token, out int taskId)
+                || token != scannedRoundToken || taskId != scannedTaskId
+                || !m_SubmittedStudyProducts.Add(actualProductId)) return false;
+            m_PendingStudyTaskId = taskId;
+            m_SyncTaskList.SubmitStudyBasketAttempt(token, taskId, actualProductId);
             return true;
         }
 
@@ -163,7 +186,7 @@ namespace GameLogic
             bool success = !failed;
             if (failed) m_ResearchRoundHadFailure = true;
             string reason = failed
-                ? "wrong_product_at_settlement;scanned_basket_entry_failure;sequence=" + (index + 1)
+                ? "wrong_product_scanned_basket_entry_auto;single_attempt;sequence=" + (index + 1)
                 : "scanned_basket_entry_auto;sequence=" + (index + 1);
             recorder?.RecordStudyEvent("TargetSettled", taskId: task.id, targetScope: task.TargetScope,
                 roundIndex: roundIndex, productId: actualProductId, success: success, reason: reason,
@@ -243,7 +266,7 @@ namespace GameLogic
                 recorder.RecordStudyEvent(
                     "TargetAcquired",
                     taskId: task.id,
-                    productId: TryGetFirstProductId(task.TargetScope),
+                    productId: isV4 ? m_SyncTaskList.LastStudySettledProductId : TryGetFirstProductId(task.TargetScope),
                     targetScope: task.TargetScope,
                     success: true, reason: isV4 ? "scanned_basket_entry_auto;not_release_or_stable_placement" : null);
                 if (roundCompleted)
@@ -345,9 +368,9 @@ namespace GameLogic
             // 输出日志
             Log.Info("更新任务进度，商品ID：{0}，追加进度：{1}", proId, add_progress);
             if (!TryBindSyncTaskList() || !MainLogicSystem.ShoppingRoundInputAllowed) return;
-            if (IsOrderedStudy)
-                m_SyncTaskList.UpdateStudyProgressByTarget(m_SyncTaskList.ResearchRoundToken, proId, add_progress);
-            else
+            // V4 uses the task-bound basket API; legacy progress notifications
+            // (including old basket-exit callbacks) cannot answer another cue.
+            if (!IsOrderedStudy)
                 m_SyncTaskList.UpdateTaskProgressByTargetObj(proId, add_progress);
         }
 
@@ -509,6 +532,9 @@ namespace GameLogic
 
             m_SyncTaskList = null;
             m_TaskListUpdatePending = false;
+            m_StudyAttemptToken = null;
+            m_PendingStudyTaskId = -1;
+            m_SubmittedStudyProducts.Clear();
 #if MANAGER_SERVER
             m_RecordedResearchTasks.Clear();
             m_RecordedResearchSettlements.Clear();

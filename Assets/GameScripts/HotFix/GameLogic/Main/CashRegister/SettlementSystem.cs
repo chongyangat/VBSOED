@@ -40,16 +40,8 @@ namespace GameLogic
             if (!MainLogicSystem.ShoppingRoundInputAllowed) return;
             if (MainLogicSystem.ResearchProductLayoutActive)
             {
-                // Correct V4 targets are completed atomically when they enter
-                // the basket. A wrong product remains there until the
-                // settlement interaction, which archives the current cue as a
-                // failure and lets the authoritative SyncList advance Quest.
-                if (TaskSystem.Instance.IsOrderedStudy && m_ShoppingBasket != null
-                    && m_ShoppingBasket.TryGetResearchFailureProduct(out int wrongProductId))
-                {
-                    if (!TaskSystem.Instance.RequestStudyFailure(wrongProductId))
-                        Debug.LogWarning("研究任务错误商品结算未被接受：任务可能已切换或回合已重置。");
-                }
+                // Every V4 scanned basket entry already settles one attempt,
+                // whether correct or wrong. A late button press is a no-op.
                 return;
             }
             var productCount = m_ShoppingBasket.GetScannedProductCount();

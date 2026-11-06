@@ -123,3 +123,17 @@ E01 奥利奥原味；E02 娃哈哈 AD 钙奶；E03 百事可乐罐装；E04 好
 - `CodexStudyQueueValidation` 新增错误商品结算状态机检查：同一 SyncList OP_SET 同时设置 `Failed|Archived`，保留 8 项 PC 清单，Quest 当前目标只前进一项，重复失败和正确商品伪失败均拒绝。
 - `CodexShoppingRecordingValidation` 新增任务结算 CSV 的创建、字段和落盘检查；CSV 只在正式录制会话中产生，Stop 会等待写入队列排空后再关闭文件。
 - 尚未重新生成 EXE/APK 或连接真实 Quest 做手部结算实测；本次改动完成后需要 PC/Quest 配套重编译，不能混用自动推进旧版本。
+
+## 2026-11-06：每项仅尝试一次，错误商品入篮自动失败并推进
+
+研究版本：**商品位置稳定性与自然取物中的视觉搜索和眼头手协同**。
+
+- 修复上一版成功/失败触发条件不一致：现在两者均以“商品已在收银机扫码并进入购物篮触发区”为一次尝试，不再要求错误商品额外点击结算。仅拿起、尚未扫码入篮，不判定结果。该时刻不代表物理松手或稳定放置。
+- 当前提示“太平”时误取其他商品：服务端将“太平”这一行设为 `Failed|Archived`、进度 0，PC 原位置显示红色 X；Quest 切到队列下一项。正确时为 `Completed|Archived`、进度 1、PC 打勾。误取某个后续目标不提前完成其对应任务。
+- 每轮八个任务各结算一次，失败不重试、不重新加入队列；第八项结束后保持“本轮完成”，只由 PC 显式 Load / Restart 开始新轮。四轮 S1 顺序与商品定义不变。
+- 扫码时捕获 round token 和当前 taskId，入篮时原样提交。客户端在等待确认时禁止重复尝试；客户端和服务端均保留每轮已提交商品实例 ID，避免同一商品重复触发或重新扫码误判为下一项失败。旧轮次/旧任务消息拒绝；轮次切换后清空去重。研究模式下额外点击结算、商品离篮不推进或撤销任务。
+- CSV 仍只在 Start Recording 后写入，列结构不变；失败 reason 为 `wrong_product_scanned_basket_entry_auto;single_attempt;sequence=...`，同时保留实际误取实例 ID、对应目标、group/start/round。成功 `TargetAcquired` JSONL 同样使用实际实例 ID。应在第一件商品入篮前启动录制；录制前已结算的任务不会补写成正式数据。
+- Catalog 由 6 升至 7，布局握手拒绝仍需手动结算失败任务的旧端。新增 Mirror Command，PC 和 Quest 需配套更新；旧 EXE 不能与本 APK 混用。布局/物理/抓取/相机与双目渲染代码未改。
+- `CodexStudyQueueValidation` 覆盖四轮各四次成功/四次失败，验证每次仅一次实际 SyncList OP_SET、PC八行状态、下一目标、实际SKU字段、重复/迟到/旧轮次拒绝、八项后不循环以及显式重启。源码路由回归与编译/部署证据保存在 `Build/StudySingleAttempt-20261106/`。
+
+验证结果：Windows 与 Android 原生 Player 脚本编译（含 Mirror Weaver）均通过；两平台的四轮队列回归均通过。`Tools/StudyBasketAttemptSmoke` 直接编译生产 `ShoppingBasket.cs` / `CashRegister.cs` 的 Quest 分支，9组源码路由检查通过，覆盖错误/正确自动提交、扫描上下文、同步确认清理、重复/pending拒绝、离篮及旧五项计数。该轻量检查替代了 Unity 环境与 TaskSystem 协作者，不冒充实际网络或头显行为。CSV创建/成功失败字段/停止录制刷新检查通过；完整双端手部操作仍需佩戴测试。

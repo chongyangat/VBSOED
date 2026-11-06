@@ -15,7 +15,7 @@ using Object = UnityEngine.Object;
 namespace Codex.Editor
 {
     /// <summary>
-    /// Isolated regression of the production S1 queue and automatic scanned-basket completion.
+    /// Isolated regression of the production S1 queue and one scanned-basket attempt per item.
     /// No scene stock, UI, recording session or global Mirror authority is modified.
     /// </summary>
     public static class CodexStudyQueueValidation
@@ -62,12 +62,12 @@ namespace Codex.Editor
                 Component component = fixture.AddComponent(listType);
                 live = listType.GetField("m_TaskList").GetValue(component);
                 // The fixture owns this temporary SyncList. Avoid starting a
-                // server just to exercise the same non-Command progress core.
+                // server just to exercise the same non-Command settlement core.
                 originalWritable = (Func<bool>)writable.GetValue(live);
                 originalRecording = (Func<bool>)recording.GetValue(live);
                 writable.SetValue(live, (Func<bool>)(() => true));
                 recording.SetValue(live, (Func<bool>)(() => false));
-                probe = new ChangeProbe(live, rulesType);
+                probe = new ChangeProbe(live, rulesType, component);
                 var hashes = new HashSet<string>();
                 for (int round = 1; round <= 4; ++round)
                 {
@@ -87,100 +87,122 @@ namespace Codex.Editor
                         "Swapping queue entries must change the handshake definition hash.");
                     string token = "synthetic-round-" + round;
                     SetTasks(live, taskType, tasks);
-                    listType.GetField("ResearchRoundToken").SetValue(component, token);
+                    Call(component, "SetResearchRoundToken", token);
                     Require(CurrentId(rulesType, live) == expected[0], "A round reset must present its first S1 item.");
                     string initialState = FullHash(rulesType, live);
                     Require(!Settle(component, token, expected[0]), "An uncompleted current item must not settle.");
                     Require(!Settle(component, token, expected[1]), "A later queue item must not settle out of order.");
                     Require(FullHash(rulesType, live) == initialState, "Rejected settlements must not mutate the list.");
 
+                    int acceptedAttempts = 0;
+                    var attemptedProducts = new HashSet<int>();
                     for (int index = 0; index < expected.Length; ++index)
                     {
                         Require(CurrentId(rulesType, live) == expected[index], "Queue skipped or reordered an S1 target.");
-                        int productId = ProductId(GetItem(live, index));
+                        bool success = (round + index) % 2 == 0;
+                        // The other physical copy belongs to a different real
+                        // catalog target. It must fail THIS cue, without silently
+                        // fulfilling that product's later queue entry.
+                        int productId = success ? ProductId(GetItem(live, index))
+                            : ProductId(GetItem(live, (index + 1) % expected.Length), 1);
+                        Require(attemptedProducts.Add(productId), "Fixture attempts must use distinct physical product IDs.");
                         string before = FullHash(rulesType, live);
                         probe.Reset();
-                        Require(!Apply(component, "", productId, 1), "An empty round token must be rejected.");
-                        Require(!Apply(component, "stale-round", productId, 1), "A stale round token must be rejected.");
-                        Require(!Apply(component, token, int.MaxValue, 1), "A product outside the current target scope must be rejected.");
-                        Require(!Apply(component, token, productId, 2), "Unsupported progress deltas must be rejected.");
+                        Require(!Attempt(component, "", expected[index], productId), "An empty round token must be rejected.");
+                        Require(!Attempt(component, "stale-round", expected[index], productId), "A stale round token must be rejected.");
+                        Require(!Attempt(component, token, expected[index], -1), "A missing actual product must be rejected.");
                         if (index < expected.Length - 1)
-                            Require(!Apply(component, token, ProductId(GetItem(live, index + 1)), 1),
-                                "A later target must not be credited before the current target.");
+                            Require(!Attempt(component, token, expected[index + 1], productId),
+                                "An attempt bound to a later cue must not settle the current cue.");
+                        if (index > 0)
+                            Require(!Attempt(component, token, expected[index - 1], productId),
+                                "An old cue's delayed attempt must not be reinterpreted against the current cue.");
                         Require(FullHash(rulesType, live) == before && probe.Count == 0,
-                            "Rejected progress must not mutate the list or send a SyncList update.");
+                            "Rejected attempts must not mutate the list or send a SyncList update.");
 
-                        // Exercise the exact server progress core invoked by the
-                        // scanned-basket Command, not a manually completed row.
+                        // Exercise the exact server core invoked by the basket
+                        // Command for BOTH outcomes, without a checkout click.
                         int nextId = index == 7 ? -1 : expected[index + 1];
-                        Require(Apply(component, token, productId, 1), "The current scanned-basket target must be accepted.");
+                        Require(Attempt(component, token, expected[index], productId),
+                            "The first scanned-basket attempt must settle the current cue, regardless of correctness.");
+                        ++acceptedAttempts;
                         object settled = GetItem(live, index);
                         int status = Convert.ToInt32(taskType.GetField("Status").GetValue(settled));
-                        Require((int)taskType.GetField("progress").GetValue(settled) == 1
-                            && (status & 2) != 0 && (status & 8) != 0,
-                            "One accepted basket entry must atomically preserve Completed for PC and add Archived for Quest.");
-                        probe.RequireSingleAdvance(index, expected[index], nextId);
+                        Require((int)taskType.GetField("progress").GetValue(settled) == (success ? 1 : 0)
+                            && status == (success ? 2 | 8 : 16 | 8),
+                            "One basket attempt must atomically produce either Completed|Archived or Failed|Archived.");
+                        Require((int)listType.GetField("LastStudySettledProductId").GetValue(component) == productId
+                            && (bool)listType.GetField("LastStudySettlementFailed").GetValue(component) == !success,
+                            "The authoritative settlement metadata must retain the actual SKU and correct CSV outcome.");
+                        probe.RequireSingleAdvance(index, expected[index], nextId, success, productId);
                         Require(CurrentId(rulesType, live) == nextId,
                             "Basket entry must move exactly one item without a checkout click, and must not wrap after item eight.");
                         string settledState = FullHash(rulesType, live);
                         probe.Reset();
-                        Require(!Apply(component, token, productId, 1), "Duplicate credit for a settled product must be rejected.");
+                        Require(!Attempt(component, token, expected[index], productId), "A duplicated attempt must be rejected.");
+                        Require(!Attempt(component, token, expected[index], int.MaxValue),
+                            "A second product sent for an already settled cue must be rejected.");
+                        if (nextId >= 0)
+                            Require(!Attempt(component, token, nextId, productId),
+                                "The same physical product re-entering after acknowledgement must not fail the next cue.");
                         Require(!Apply(component, token, productId, -1), "An old product leaving the basket must not undo checkout or decrement the next item.");
                         Require(!Settle(component, token, expected[index]), "A late manual checkout must not advance an automatically settled item twice.");
                         Require(FullHash(rulesType, live) == settledState && probe.Count == 0,
                             "Duplicate/late events changed state or sent another SyncList update.");
+                        Require((int)listType.GetField("LastStudySettledProductId").GetValue(component) == productId
+                            && (bool)listType.GetField("LastStudySettlementFailed").GetValue(component) == !success,
+                            "Rejected attempts must not overwrite the last authoritative CSV settlement metadata.");
                         Require(((IEnumerable)live).Cast<object>().Count() == 8,
                             "Automatic completion must retain all eight entries for the PC full list and recording snapshot.");
+                        Require(((IEnumerable)live).Cast<object>().Count(task =>
+                            (Convert.ToInt32(taskType.GetField("Status").GetValue(task)) & 8) != 0) == index + 1,
+                            "Each accepted attempt must archive exactly one new row, including a failed attempt.");
                         Require((string)CallStatic(rulesType, "ComputeDefinitionHash", live) == definitionHash,
                             "Automatic progress must not change the round's queue definition hash.");
                     }
+                    Require(acceptedAttempts == 8 && CurrentId(rulesType, live) == -1,
+                        "A mixed success/failure round must stop after exactly eight attempts.");
+                    Require(((IEnumerable)live).Cast<object>().Count(task =>
+                        (Convert.ToInt32(taskType.GetField("Status").GetValue(task)) & 16) != 0) == 4,
+                        "Every round fixture must retain four failed PC rows alongside four successful rows.");
+                    string completedState = FullHash(rulesType, live);
+                    probe.Reset();
+                    foreach (int oldTaskId in expected)
+                        Require(!Attempt(component, token, oldTaskId, int.MaxValue),
+                            "A completed round must not accept a ninth attempt or restart an old cue.");
+                    Require(FullHash(rulesType, live) == completedState && probe.Count == 0,
+                        "Attempts after item eight must not wrap, clear or reset the completed round.");
                     Array reset = ToArray(taskType, (IEnumerable)CallStatic(rulesType, "ResetProgress", live));
                     Require(reset.Cast<object>().Select(Id).SequenceEqual(expected), "ResetProgress must preserve queue order.");
                     SetTasks(live, taskType, reset);
-                    listType.GetField("ResearchRoundToken").SetValue(component, token + "-restart");
+                    Call(component, "SetResearchRoundToken", token + "-restart");
                     Require(CurrentId(rulesType, live) == expected[0], "Restart must return to the first item.");
                     string restartState = FullHash(rulesType, live);
                     int restartProduct = ProductId(GetItem(live, 0));
                     probe.Reset();
-                    Require(!Apply(component, token, restartProduct, 1), "A delayed basket command from before restart must be rejected.");
+                    Require(!Attempt(component, token, expected[0], restartProduct), "A delayed basket command from before restart must be rejected.");
                     Require(!Settle(component, token, expected[0]), "A delayed checkout from before restart must be rejected.");
                     Require(FullHash(rulesType, live) == restartState && probe.Count == 0, "Old-round events modified the restarted round.");
-                    Require(Apply(component, token + "-restart", restartProduct, 1), "Restarted round must accept its new token.");
-                    probe.RequireSingleAdvance(0, expected[0], expected[1]);
-                    if (round == 1)
-                    {
-                        // A wrong scanned SKU is resolved at the settlement
-                        // point, not at basket entry. It must archive the
-                        // current cue as Failed|Archived, advance exactly one
-                        // card, and reject a duplicate failure.
-                        Array failureTasks = ToArray(taskType,
-                            (IEnumerable)CallStatic(rulesType, "CreateForRound", round));
-                        SetTasks(live, taskType, failureTasks);
-                        listType.GetField("ResearchRoundToken").SetValue(component, "synthetic-failure-round");
-                        int failureTarget = expected[0];
-                        int ownProduct = ProductId(GetItem(live, 0));
-                        int wrongProduct = ProductId(GetItem(live, 1));
-                        probe.Reset();
-                        Require(!(bool)Call(component, "TryFailStudyTarget", "synthetic-failure-round",
-                            failureTarget, ownProduct), "A target's own product must not be treated as a failure.");
-                        Require((bool)Call(component, "TryFailStudyTarget", "synthetic-failure-round",
-                            failureTarget, wrongProduct), "A wrong settled SKU must fail the current cue.");
-                        object failed = GetItem(live, 0);
-                        int failedStatus = Convert.ToInt32(taskType.GetField("Status").GetValue(failed));
-                        Require((int)taskType.GetField("progress").GetValue(failed) == 0
-                            && (failedStatus & 16) != 0 && (failedStatus & 8) != 0,
-                            "A wrong settlement must preserve zero progress and atomically set Failed|Archived.");
-                        Require(probe.Count == 1 && CurrentId(rulesType, live) == expected[1],
-                            "A failed settlement must advance exactly one ordered-study cue.");
-                        Require(!(bool)Call(component, "TryFailStudyTarget", "synthetic-failure-round",
-                            failureTarget, wrongProduct), "A duplicate failure must not advance twice.");
-                    }
-                    report.AppendLine("PASS R" + round + ": S1 order, 8 retained PC entries, basket-only automatic advance, failed settlement X transition, one atomic OP_SET with current next target visible in callback, stale/wrong/duplicate rejection, no decrement/no wrap, restart token.");
+                    Require((int)listType.GetField("LastStudySettledProductId").GetValue(component) == -1,
+                        "Restart must clear settlement metadata before accepting new attempts.");
+                    Require(Attempt(component, token + "-restart", expected[0], restartProduct), "Restarted round must accept its new token.");
+                    probe.RequireSingleAdvance(0, expected[0], expected[1], true, restartProduct);
+                    // Reuse a product that was consumed in the previous token,
+                    // including after a failed cue; deduplication is per round.
+                    int reusedProduct = attemptedProducts.First(product => product != restartProduct);
+                    probe.Reset();
+                    bool reuseSuccess = (bool)taskType.GetMethod("MatchesTarget").Invoke(GetItem(live, 1), new object[] { reusedProduct });
+                    Require(Attempt(component, token + "-restart", expected[1], reusedProduct),
+                        "A new round token must allow a physical product consumed in the previous round.");
+                    probe.RequireSingleAdvance(1, expected[1], expected[2], reuseSuccess, reusedProduct);
+                    report.AppendLine("PASS R" + round + ": S1 order; 8 retained rows; 4 success and 4 failure basket attempts; one atomic OP_SET per cue with actual SKU metadata visible in callback; old token/cue, duplicate and reused-product rejection; no decrement, wrap or implicit reset; explicit restart token.");
                 }
                 SetTasks(live, taskType, Array.CreateInstance(taskType, 0));
                 Require(CurrentId(rulesType, live) == -1, "An empty list must have no current item.");
                 Require(!Settle(fixture.GetComponent(listType), "synthetic-round-4-restart", 503),
                     "An empty list must not settle.");
+                Require(!Attempt(fixture.GetComponent(listType), "synthetic-round-4-restart", 503, 13),
+                    "An empty list must not accept a scanned-basket attempt.");
                 report.AppendLine("PASS all four queue hashes are distinct and order-sensitive; definition hashes exclude progress.");
                 report.AppendLine("Scope: production rules, scanned-basket server core and actual SyncList callbacks; no headset/UI rendering/network transport claim.");
                 File.WriteAllText(Path.Combine(output, "validation.txt"), report.ToString());
@@ -242,8 +264,11 @@ namespace Codex.Editor
         private static bool Apply(object component, string token, int productId, int delta) =>
             (bool)Call(component, "TryApplyStudyProgress", token, productId, delta);
 
-        private static int ProductId(object task) => int.Parse(
-            ((string)task.GetType().GetField("TargetScope").GetValue(task)).Split(',')[0],
+        private static bool Attempt(object component, string token, int expectedId, int productId) =>
+            (bool)Call(component, "TrySubmitStudyBasketAttempt", token, expectedId, productId);
+
+        private static int ProductId(object task, int copyIndex = 0) => int.Parse(
+            ((string)task.GetType().GetField("TargetScope").GetValue(task)).Split(',')[copyIndex],
             System.Globalization.CultureInfo.InvariantCulture);
 
         // Subscribe to the real generic Mirror callback without adding a
@@ -252,16 +277,20 @@ namespace Codex.Editor
         private sealed class ChangeProbe : IDisposable
         {
             private readonly object live;
+            private readonly object component;
             private readonly Type rules;
             private readonly FieldInfo callbackField;
             private readonly Delegate listener;
             private string operation;
             private int index, oldStatus, newStatus, currentId, changedId;
+            private int actualProductId;
+            private bool failed;
             public int Count { get; private set; }
 
-            public ChangeProbe(object list, Type rulesType)
+            public ChangeProbe(object list, Type rulesType, object taskListComponent)
             {
                 live = list;
+                component = taskListComponent;
                 rules = rulesType;
                 callbackField = live.GetType().GetField("Callback");
                 Type callbackType = callbackField.FieldType;
@@ -283,16 +312,20 @@ namespace Codex.Editor
                 oldStatus = Convert.ToInt32(oldItem.GetType().GetField("Status").GetValue(oldItem));
                 newStatus = Convert.ToInt32(newItem.GetType().GetField("Status").GetValue(newItem));
                 currentId = CurrentId(rules, live);
+                actualProductId = (int)component.GetType().GetField("LastStudySettledProductId").GetValue(component);
+                failed = (bool)component.GetType().GetField("LastStudySettlementFailed").GetValue(component);
             }
 
             public void Reset() => Count = 0;
 
-            public void RequireSingleAdvance(int expectedIndex, int expectedId, int nextId)
+            public void RequireSingleAdvance(int expectedIndex, int expectedId, int nextId, bool success, int productId)
             {
                 Require(Count == 1 && operation == "OP_SET" && index == expectedIndex && changedId == expectedId,
-                    "Each basket completion must emit exactly one real SyncList OP_SET for the current target.");
-                Require((oldStatus & 8) == 0 && (newStatus & 10) == 10 && currentId == nextId,
-                    "SyncList callback must see the atomic Completed|Archived transition and the next current target.");
+                    "Each basket attempt must emit exactly one real SyncList OP_SET for the current target.");
+                Require((oldStatus & 8) == 0 && newStatus == (success ? 2 | 8 : 16 | 8) && currentId == nextId,
+                    "SyncList callback must see the final success/failure status and the next current target atomically.");
+                Require(actualProductId == productId && failed == !success,
+                    "The authoritative SyncList callback must already see this attempt's actual SKU and outcome for recording.");
             }
 
             public void Dispose() => callbackField.SetValue(live,

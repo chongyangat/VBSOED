@@ -75,17 +75,33 @@ namespace VBSOED
                 Debug.LogWarning($"该商品((id:{product.Id}){product.name})未扫码");
                 return false;
             }
+#if !MANAGER_SERVER
+            if (MainLogicSystem.ResearchProductLayoutActive && TaskSystem.Instance.IsOrderedStudy)
+            {
+                if (!m_CashRegister.TryGetStudyScanContext(product.Id, out string token, out int scannedTaskId))
+                    return false;
+                // Store before sending, since a host acknowledgement can clear
+                // references immediately. A wrong SKU is an attempt on THIS
+                // cue, never advance-credit for its own later shopping row.
+                m_ScannedProdsInBasket.Add(product.Id, product.gameObject);
+                if (!TaskSystem.Instance.RequestStudyBasketAttempt(token, scannedTaskId, product.Id))
+                {
+                    m_ScannedProdsInBasket.Remove(product.Id);
+                    return false;
+                }
+                Debug.Log($"[StudyQueue] Basket attempt submitted: task={scannedTaskId}, product={product.Id}, token={token}");
+                return true;
+            }
+#endif
             // 获得商品
             //m_TaskSys.PickedProduct(product.name);
             // 此处应该传入任务ID，而不是商品ID
 #if !MANAGER_SERVER
             // For one-per-SKU research tasks, extra identical copies must not
             // turn a still-satisfied task incomplete when one copy is removed.
-            bool isCurrentTarget = TaskSystem.Instance.TryGetCurrentStudyTarget(out TaskVo currentTarget)
-                && currentTarget.MatchesTarget(product.Id);
             int taskId = TaskSystem.Instance.GetActiveResearchTaskId(product.Id);
             bool creditProgress = !MainLogicSystem.ResearchProductLayoutActive
-                || (isCurrentTarget && taskId >= 0 && !ContainsResearchTask(taskId));
+                || (taskId >= 0 && !ContainsResearchTask(taskId));
 #endif
             // 计算
             // m_GoodTotalAmount++;
@@ -104,36 +120,15 @@ namespace VBSOED
         }
 
         /// <summary>
-        /// Returns one wrong product currently waiting in the scanned basket.
-        /// Correct ordered-study products auto-advance when they enter the
-        /// basket; a wrong product remains until the settlement interaction,
-        /// where it is recorded as a failed task.
-        /// </summary>
-        public bool TryGetResearchFailureProduct(out int wrongProductId)
-        {
-            wrongProductId = -1;
-            if (!MainLogicSystem.ResearchProductLayoutActive || !TaskSystem.Instance.IsOrderedStudy
-                || !TaskSystem.Instance.TryGetCurrentStudyTarget(out TaskVo current))
-                return false;
-
-            foreach (int productId in m_ScannedProdsInBasket.Keys)
-            {
-                if (!current.MatchesTarget(productId))
-                {
-                    wrongProductId = productId;
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
         /// 移除商品
         /// </summary>
         /// <param name="product"></param>
         private void RemoveProduct(Product product)
         {
             if (product == null || !MainLogicSystem.ShoppingRoundInputAllowed) return;
+            // A submitted single attempt is final. Leaving the basket neither
+            // cancels an in-flight command nor decrements the next cue.
+            if (MainLogicSystem.ResearchProductLayoutActive && TaskSystem.Instance.IsOrderedStudy) return;
             // 判断是否已经添加过该商品
             if (!m_ScannedProdsInBasket.ContainsKey(product.Id))
             {

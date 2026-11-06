@@ -19,9 +19,9 @@ namespace GameLogic
     public static class ResearchStudyV4Rules
     {
         public const int ProtocolVersion = 4;
-        // Catalog 6 requires automatic completion on scanned basket entry.
-        // Reject an older two-step checkout peer during the layout handshake.
-        public const int CatalogVersion = 6;
+        // Catalog 7 settles every scanned basket attempt, including wrong SKUs,
+        // exactly once. Both peers must support the task-bound submission API.
+        public const int CatalogVersion = 7;
         public const int GroupId = 10004;
         public const int LegacyGroupId = ResearchShoppingRoundRules.GroupId;
         public const int TaskIdBase = 500;
@@ -149,7 +149,7 @@ namespace GameLogic
             return count == TaskCount && mask == (1 << TaskCount) - 1;
         }
 
-        /// <summary>V4 scanned basket entry atomically sets Completed|Archived and advances this queue.</summary>
+        /// <summary>V4 basket attempts atomically archive success or failure and advance this queue.</summary>
         public static bool TryGetCurrentTarget(IEnumerable<TaskVo> tasks, out TaskVo current)
         {
             current = default;

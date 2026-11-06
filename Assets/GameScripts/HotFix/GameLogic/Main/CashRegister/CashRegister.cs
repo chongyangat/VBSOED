@@ -70,6 +70,22 @@ namespace GameLogic
         /// 已扫描的商品列表
         /// </summary>
         private HashSet<int> m_ScannedProductsList = new ();
+        private struct StudyScanContext
+        {
+            public string RoundToken;
+            public int TaskId;
+        }
+        private readonly Dictionary<int, StudyScanContext> m_StudyScanContexts = new();
+
+        public bool TryGetStudyScanContext(int productId, out string roundToken, out int taskId)
+        {
+            roundToken = null;
+            taskId = -1;
+            if (!m_StudyScanContexts.TryGetValue(productId, out StudyScanContext context)) return false;
+            roundToken = context.RoundToken;
+            taskId = context.TaskId;
+            return true;
+        }
 
         ///<summary>
         /// 此商品是否已经扫描过
@@ -94,6 +110,12 @@ namespace GameLogic
             {
                 Debug.LogWarning($"该商品((id:{product.Id}){product.name})已经添加过");
                 return false;
+            }
+            if (MainLogicSystem.ResearchProductLayoutActive && TaskSystem.Instance.IsOrderedStudy)
+            {
+                if (!TaskSystem.Instance.TryGetStudyAttemptContext(out string token, out int taskId))
+                    return false;
+                m_StudyScanContexts[product.Id] = new StudyScanContext { RoundToken = token, TaskId = taskId };
             }
             // 计算
             m_GoodTotalAmount++;
@@ -150,6 +172,7 @@ namespace GameLogic
             UpdateTotalPrice();
             // 清空
             m_ScannedProductsList.Clear();
+            m_StudyScanContexts.Clear();
         }
 
         #region U3D

@@ -26,9 +26,11 @@ namespace GameLogic
         // second network event or changing TaskVo/hash compatibility.
         [SyncVar] public int LastStudySettledProductId = -1;
         [SyncVar] public bool LastStudySettlementFailed;
+        private readonly HashSet<int> m_StudySettledProductIds = new HashSet<int>();
 
         public void SetResearchRoundToken(string token)
         {
+            if (ResearchRoundToken != token) m_StudySettledProductIds.Clear();
             ResearchRoundToken = token;
             LastStudySettledProductId = -1;
             LastStudySettlementFailed = false;
@@ -160,6 +162,31 @@ namespace GameLogic
         public void UpdateStudyProgressByTarget(string roundToken, int targetId, int progressDelta)
         {
             TryApplyStudyProgress(roundToken, targetId, progressDelta);
+        }
+
+        // One scanned basket entry is one attempt, regardless of SKU match.
+        // Capture the task at scan time: late/duplicate triggers must never be
+        // reinterpreted as answers to the next displayed cue.
+        [Command(requiresAuthority = false)]
+        public void SubmitStudyBasketAttempt(string roundToken, int expectedTaskId, int actualProductId)
+        {
+            if (!TrySubmitStudyBasketAttempt(roundToken, expectedTaskId, actualProductId))
+                Log.Warning("[StudyQueue] Basket attempt rejected: stale round/task or reused product. task="
+                    + expectedTaskId + ", product=" + actualProductId);
+        }
+
+        public bool TrySubmitStudyBasketAttempt(string roundToken, int expectedTaskId, int actualProductId)
+        {
+            if (string.IsNullOrEmpty(roundToken) || roundToken != ResearchRoundToken || actualProductId < 0
+                || !ResearchStudyV4Rules.TryGetCurrentTarget(m_TaskList, out TaskVo current)
+                || current.id != expectedTaskId || !m_StudySettledProductIds.Add(actualProductId))
+                return false;
+
+            bool accepted = current.MatchesTarget(actualProductId)
+                ? TryApplyStudyProgress(roundToken, actualProductId, 1)
+                : TryFailStudyTarget(roundToken, expectedTaskId, actualProductId);
+            if (!accepted) m_StudySettledProductIds.Remove(actualProductId);
+            return accepted;
         }
 
         /// <summary>
