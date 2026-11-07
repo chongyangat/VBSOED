@@ -85,17 +85,25 @@ namespace GameLogic
                 NetSyncStateWillChangeEventArgs.Create(LayoutChannel, control.phase, call, true, control));
         }
 
-        private static string GetLayoutBusinessBlocker()
+        private static string GetLayoutBusinessBlocker(bool allowStudyRoundTransition = false)
         {
             // A layout change replaces product identities. Basket/register state
             // belongs to the current shopping task and cannot retain those refs.
             // This runs only for an explicit prepare, never on the frame loop.
             foreach (var basket in Object.FindObjectsOfType<VBSOED.ShoppingBasket>(true))
                 if (basket.GetScannedProductCount() != 0)
-                    return "Empty the shopping basket and clear scanned items, or start a new trial before changing layouts.";
+                {
+                    if (!allowStudyRoundTransition)
+                        return "Empty the shopping basket and clear scanned items, or start a new trial before changing layouts.";
+                    Log.Warning("[FixedLayout] V4 round transition will clear the legacy shopping basket after the product interaction guard succeeds.");
+                }
             foreach (var register in Object.FindObjectsOfType<CashRegister>(true))
                 if (register.GetTotalAmount() != 0)
-                    return "Clear scanned items at checkout, or start a new trial before changing layouts.";
+                {
+                    if (!allowStudyRoundTransition)
+                        return "Clear scanned items at checkout, or start a new trial before changing layouts.";
+                    Log.Warning("[FixedLayout] V4 round transition will clear the legacy checkout state after the product interaction guard succeeds.");
+                }
             return null;
         }
 
@@ -178,9 +186,15 @@ namespace GameLogic
             if (Instance.m_LayoutId == "ORIGINAL") return RequestOriginalProductLayout();
             if (Instance.m_PendingStudyV4 || ResearchStudyV4Rules.IsKnownLayout(Instance.m_LayoutId))
             {
-                string group = string.IsNullOrEmpty(Instance.m_PendingStudyGroup) ? "F" : Instance.m_PendingStudyGroup;
-                int startConfig = Instance.m_PendingStudyStartConfig < 1 ? 1 : Instance.m_PendingStudyStartConfig;
-                int round = Instance.m_PendingStudyRound < 1 ? 1 : Instance.m_PendingStudyRound;
+                string group = string.IsNullOrEmpty(Instance.m_ActiveStudyGroup)
+                    ? (string.IsNullOrEmpty(Instance.m_PendingStudyGroup) ? "F" : Instance.m_PendingStudyGroup)
+                    : Instance.m_ActiveStudyGroup;
+                int startConfig = Instance.m_ActiveStudyStartConfig > 0
+                    ? Instance.m_ActiveStudyStartConfig
+                    : (Instance.m_PendingStudyStartConfig < 1 ? 1 : Instance.m_PendingStudyStartConfig);
+                int round = Instance.m_ActiveStudyRound > 0
+                    ? Instance.m_ActiveStudyRound
+                    : (Instance.m_PendingStudyRound < 1 ? 1 : Instance.m_PendingStudyRound);
                 return RequestStudyV4ProductLayout(group, startConfig, round);
             }
             string id = Instance.m_LayoutId;
@@ -200,7 +214,12 @@ namespace GameLogic
             if (string.IsNullOrEmpty(group) || startConfig < 1 || startConfig > ResearchStudyV4Rules.StartConfigCount
                 || round < 1 || round > ResearchStudyV4Rules.RoundCount)
                 return RejectLayout("Choose group F/G, start configuration 1-4 and round 1-4.");
-            string blocker = GetLayoutBusinessBlocker();
+            // The authored ORIGINAL five-item warm-up can leave a stale basket
+            // or checkout reference after its result screen. A V4 load is an
+            // explicit new-round boundary, so the interaction guard remains the
+            // authority for actively held products while stale checkout state is
+            // cleared by the atomic layout transaction below.
+            string blocker = GetLayoutBusinessBlocker(allowStudyRoundTransition: true);
             if (blocker != null) return RejectLayout(blocker);
             var configs = GetSpawnObjsForScene(m_CurSelScene.ObjsSpawnListId);
             if (!FixedProductLayoutCatalog.TryBuildStudyV4(group, startConfig, round, configs,
@@ -346,6 +365,8 @@ namespace GameLogic
                 // Preparing can wait several seconds. Recheck local task state
                 // immediately before modifying any network object.
                 string businessBlocker = resetShoppingRound ? ValidateResearchShoppingTasks() : GetLayoutBusinessBlocker();
+                if (studyV4 && businessBlocker == null)
+                    businessBlocker = GetLayoutBusinessBlocker(allowStudyRoundTransition: true);
                 if (businessBlocker != null) { RejectLayout(businessBlocker); return; }
                 ProductMovementRecorder.Instance.BeginLayoutReset();
                 m_LayoutSyncStatus = remote != null ? "pending" : "pc-only";

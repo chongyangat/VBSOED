@@ -1,5 +1,7 @@
+using System.Collections;
 using GameFramework.Event;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.Serialization;
 
 namespace GameMain
@@ -117,6 +119,16 @@ namespace GameMain
         [Tooltip("右手；未启用手势时可为空")]
         [SerializeField] private OVRHand m_RightHand;
 
+        [Header("Quest reset marker")]
+        [Tooltip("在 Ctrl+A 触发的 Quest 空间重置点绘制地面十字；标记不参与碰撞。")]
+        [SerializeField] private bool m_ShowResetFloorMarker = true;
+        [Min(0.1f)]
+        [SerializeField] private float m_ResetFloorMarkerArmLength = 0.22f;
+        [Min(0.001f)]
+        [SerializeField] private float m_ResetFloorMarkerWidth = 0.014f;
+        [Min(0f)]
+        [SerializeField] private float m_ResetFloorMarkerSurfaceOffset = 0.006f;
+
 #if ENABLED_OVR_TRACKING_RESET_KEEPER || UNITY_EDITOR
 
         private enum DetectionState
@@ -224,6 +236,9 @@ namespace GameMain
         private string m_PendingReason = string.Empty;
         private int m_ResetSequence;
         private ResetStateData m_ResetState;
+        private GameObject m_ResetFloorMarker;
+        private Material m_ResetFloorMarkerMaterial;
+        private Coroutine m_ResetFloorMarkerRoutine;
 
         #region Public control
 
@@ -407,6 +422,16 @@ namespace GameMain
 
         private void OnDisable()
         {
+            if (m_ResetFloorMarkerRoutine != null)
+            {
+                StopCoroutine(m_ResetFloorMarkerRoutine);
+                m_ResetFloorMarkerRoutine = null;
+            }
+            if (m_ResetFloorMarker != null)
+            {
+                Destroy(m_ResetFloorMarker);
+                m_ResetFloorMarker = null;
+            }
 #if !UNITY_EDITOR
             if (m_RecenterEventSubscribed && OVRManager.display != null)
             {
@@ -795,6 +820,136 @@ namespace GameMain
                 $"[HMDResetKeeper] Remote Meta system recenter requested "
                 + $"(reason={args.Reason ?? "unspecified"}).");
             OVRManager.display.RecenterPose();
+            ScheduleResetFloorMarker();
+        }
+
+        private void ScheduleResetFloorMarker()
+        {
+            if (!m_ShowResetFloorMarker || m_CenterEyeAnchor == null)
+                return;
+
+            if (m_ResetFloorMarkerRoutine != null)
+                StopCoroutine(m_ResetFloorMarkerRoutine);
+            m_ResetFloorMarkerRoutine = StartCoroutine(PlaceResetFloorMarkerAfterRecenter());
+        }
+
+        private IEnumerator PlaceResetFloorMarkerAfterRecenter()
+        {
+            // Meta emits RecenteredPose asynchronously and the keeper then waits
+            // for a stable pose before levelling/alignment. Sampling immediately
+            // would leave the marker behind when the final alignment is applied.
+            yield return null;
+            yield return null;
+            yield return new WaitForSecondsRealtime(
+                Mathf.Clamp(m_SystemRecenterStabilizeWaitTime + 0.55f, 1.0f, 2.0f));
+
+            if (!m_ShowResetFloorMarker || m_CenterEyeAnchor == null)
+            {
+                m_ResetFloorMarkerRoutine = null;
+                yield break;
+            }
+
+            Vector3 center;
+            Vector3 normal;
+            if (!TryFindResetFloorPoint(m_CenterEyeAnchor.position, out center, out normal))
+            {
+                m_ResetFloorMarkerRoutine = null;
+                yield break;
+            }
+
+            CreateOrUpdateResetFloorMarker(center + normal * m_ResetFloorMarkerSurfaceOffset, normal,
+                m_CenterEyeAnchor.rotation);
+            m_ResetFloorMarkerRoutine = null;
+        }
+
+        private bool TryFindResetFloorPoint(Vector3 eyePosition, out Vector3 point, out Vector3 normal)
+        {
+            point = new Vector3(eyePosition.x, eyePosition.y - 1.6f, eyePosition.z);
+            normal = Vector3.up;
+            RaycastHit[] hits = Physics.RaycastAll(
+                eyePosition + Vector3.up * 0.2f,
+                Vector3.down,
+                4f,
+                Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore);
+            RaycastHit fallback = default(RaycastHit);
+            bool hasFallback = false;
+            float lowestY = float.PositiveInfinity;
+            for (int i = 0; i < hits.Length; ++i)
+            {
+                RaycastHit hit = hits[i];
+                if (hit.collider == null || hit.normal.y < 0.65f)
+                    continue;
+                string name = hit.collider.transform.name.ToLowerInvariant();
+                if (name.Contains("floor") || name.Contains("ground"))
+                {
+                    point = hit.point;
+                    normal = hit.normal;
+                    return true;
+                }
+                if (hit.point.y < lowestY)
+                {
+                    lowestY = hit.point.y;
+                    fallback = hit;
+                    hasFallback = true;
+                }
+            }
+            if (hasFallback)
+            {
+                point = fallback.point;
+                normal = fallback.normal;
+                return true;
+            }
+            // Keep the marker useful in scenes without a loaded Floor collider;
+            // the calibrated eye height is a safer fallback than a hard-coded
+            // world y=0 because the supermarket is translated in the scene.
+            return true;
+        }
+
+        private void CreateOrUpdateResetFloorMarker(Vector3 center, Vector3 surfaceNormal, Quaternion eyeRotation)
+        {
+            if (m_ResetFloorMarker != null)
+                Destroy(m_ResetFloorMarker);
+
+            m_ResetFloorMarker = new GameObject("[Quest] Reset Origin Cross");
+            m_ResetFloorMarker.transform.position = center;
+            m_ResetFloorMarker.transform.rotation = Quaternion.FromToRotation(Vector3.up, surfaceNormal);
+            m_ResetFloorMarkerMaterial = m_ResetFloorMarkerMaterial ?? CreateResetFloorMarkerMaterial();
+
+            Vector3 forward = Vector3.ProjectOnPlane(eyeRotation * Vector3.forward, surfaceNormal);
+            if (forward.sqrMagnitude < 0.001f)
+                forward = Vector3.ProjectOnPlane(Vector3.forward, surfaceNormal);
+            forward.Normalize();
+            Vector3 right = Vector3.Cross(surfaceNormal, forward).normalized;
+            CreateResetFloorMarkerLine("Horizontal", center - right * m_ResetFloorMarkerArmLength,
+                center + right * m_ResetFloorMarkerArmLength);
+            CreateResetFloorMarkerLine("Vertical", center - forward * m_ResetFloorMarkerArmLength,
+                center + forward * m_ResetFloorMarkerArmLength);
+        }
+
+        private void CreateResetFloorMarkerLine(string name, Vector3 from, Vector3 to)
+        {
+            var line = new GameObject(name).AddComponent<LineRenderer>();
+            line.transform.SetParent(m_ResetFloorMarker.transform, true);
+            line.useWorldSpace = true;
+            line.positionCount = 2;
+            line.SetPosition(0, from);
+            line.SetPosition(1, to);
+            line.startWidth = m_ResetFloorMarkerWidth;
+            line.endWidth = m_ResetFloorMarkerWidth;
+            line.material = m_ResetFloorMarkerMaterial;
+            line.shadowCastingMode = ShadowCastingMode.Off;
+            line.receiveShadows = false;
+            line.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+        }
+
+        private static Material CreateResetFloorMarkerMaterial()
+        {
+            Shader shader = Shader.Find("Unlit/Color") ?? Shader.Find("Sprites/Default");
+            var material = new Material(shader) { name = "QuestResetOriginCrossMaterial" };
+            material.color = new Color(0.08f, 0.9f, 1f, 0.95f);
+            material.enableInstancing = true;
+            return material;
         }
 
         private bool CorrectTrackingSpaceTiltIfNeeded()

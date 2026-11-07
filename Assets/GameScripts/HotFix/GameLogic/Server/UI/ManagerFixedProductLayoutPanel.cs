@@ -152,7 +152,7 @@ namespace GameLogic
             string selection = Groups[m_Group] + " / S" + m_StartConfig + " / R" + m_Round + " / " + layoutId;
             m_Title.text = "Study V4  |  " + selection +
                 (busy ? "  [waiting]" : "") + (m_Expanded ? "     [-]" : "     [+]");
-            m_LoadLabel.text = "Load " + layoutId + " / New Round";
+            m_LoadLabel.text = "Apply " + layoutId + " / New Round";
             m_RestartLabel.text = researchActive ? "Restart Current Round" : "Restore Current Layout";
             m_Load.interactable = available && !busy;
             m_Restart.interactable = available && !busy;
@@ -174,13 +174,13 @@ namespace GameLogic
             }
 
             m_Help.text = researchActive
-                ? "Load / Restart clears eight counts and basket. F keeps one layout; G changes layout by round."
-                : "Select a layout, then Load. F keeps one mapping; G changes it by round. Restore Original uses the authored scene.";
+                ? "Apply / Restart clears eight counts and basket. F keeps one layout; G changes layout by round."
+                : "Start/Round only select. Click Apply / New Round to reset the scene and show the eight-item list.";
 
             string status = MainLogicSystem.ProductLayoutStatus;
             if (string.IsNullOrWhiteSpace(status))
                 status = busy ? "Waiting for Quest confirmation..." :
-                    available ? "Choose a layout, then Load. Restore Original uses the authored scene." :
+                    available ? "Choose Start/Round, then click Apply / New Round." :
                     "Waiting for scene and Quest readiness...";
             // Button selection is deliberately separate from application.  A
             // round button only changes the pending protocol parameters; the
@@ -190,7 +190,7 @@ namespace GameLogic
             string appliedId = MainLogicSystem.ProductLayoutId;
             string applyState = appliedId == layoutId
                 ? "Selected/applied: " + layoutId
-                : "Selected: " + layoutId + " | applied: " + appliedId + ". Click Load.";
+                : "Selected: " + layoutId + " | applied: " + appliedId + ". Click Apply / New Round.";
             // Backend status is authoritative: a click must never claim that
             // both endpoints applied a layout before the Quest acknowledgement.
             m_Status.text = applyState + "\n" + status;

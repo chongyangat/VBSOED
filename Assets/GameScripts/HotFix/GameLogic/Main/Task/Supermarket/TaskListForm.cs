@@ -763,16 +763,18 @@ namespace GameLogic.Supermarket
         }
 
         /// <summary>
-        /// 结算完成后跳转到结果界面
+        /// 结算完成后刷新购物清单。
+        ///
+        /// 超市场景的初始化五项任务是进入研究轮次前的热身流程；
+        /// 每一次商品结算都必须保留清单和场景，不能像旧版一样立刻
+        /// 打开结果页并关闭菜单，否则 PC 端无法继续加载 Start/Round。
+        /// 研究轮次同样沿用这一刷新路径，结果由采集记录保存。
         /// </summary>
         private void OnSettlementCompleted()
         {
-            if (MainLogicSystem.ResearchProductLayoutActive)
-            {
-                RequestTasksList(); // Fired only after the authoritative SyncList confirms completion.
-                return;
-            }
-            _ = GoToResult();
+            // Fired only after the authoritative SyncList confirms completion.
+            // The next task/card is selected from that synchronized list.
+            RequestTasksList();
         }
 
 #if DEBUG_TASK_LIST_FORM

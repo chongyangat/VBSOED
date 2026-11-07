@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using UGFExtensions.Await;
 using UnityEngine;
 using UnityGameFramework.Runtime;
 
@@ -7,6 +8,8 @@ namespace GameLogic
 {
     public sealed partial class MainLogicSystem
     {
+        private static bool s_ReopeningSupermarketTaskList;
+
         // Legacy rounds use a free-order list; V4 uses eight ordered targets.
         // Only an explicit PC layout load/restart starts another round.
         private static void ClearShoppingRoundReferences()
@@ -22,8 +25,43 @@ namespace GameLogic
 
         private static void NotifyShoppingRoundReset()
         {
+            bool notified = false;
             foreach (var form in Object.FindObjectsOfType<Supermarket.TaskListForm>(true))
+            {
+                if (form == null || !form.gameObject.activeInHierarchy)
+                    continue;
                 form.OnResearchShoppingRoundReset();
+                notified = true;
+            }
+            if (!notified && !s_ReopeningSupermarketTaskList)
+                ReopenSupermarketTaskList();
+        }
+
+        private static async void ReopenSupermarketTaskList()
+        {
+            s_ReopeningSupermarketTaskList = true;
+            try
+            {
+#if MANAGER_SERVER
+                const string path = "Assets/AssetRaw/UI/Server/TaskS/SupermarketTasksListForm.prefab";
+                const string layer = "UI";
+#else
+                const string path = "Assets/AssetRaw/UI/Client/TaskC/SupermarketTasksListForm.prefab";
+                const string layer = "3DUIInHand";
+#endif
+                var form = await GameModule.UI.OpenUIFormAsync(path, layer, 0, false, null);
+                var taskForm = form != null ? form.GetComponent<Supermarket.TaskListForm>() : null;
+                if (taskForm != null)
+                    taskForm.OnResearchShoppingRoundReset();
+            }
+            catch (System.Exception exception)
+            {
+                Log.Warning("[ResearchRound] Failed to reopen supermarket shopping list: " + exception.Message);
+            }
+            finally
+            {
+                s_ReopeningSupermarketTaskList = false;
+            }
         }
 
 #if MANAGER_SERVER
