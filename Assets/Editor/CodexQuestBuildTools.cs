@@ -174,11 +174,11 @@ namespace Codex.Editor
 
         public static void BuildAndroidPlayer()
         {
-            BuildAndroidPlayerInternal(
-                "VBSOED-Quest-Pro.apk",
-                null,
-                null,
-                BuildOptions.None);
+            // Always rebuild YooAsset for Android before creating a Quest APK.
+            // The shared StreamingAssets/package directory is also used by the
+            // Windows build, so a plain player build can otherwise package
+            // target=19 (Standalone) bundles into an Android player.
+            BuildAndroidPlayerWithFreshBundlesInternal("VBSOED-Quest-Pro.apk");
         }
 
         /// <summary>
@@ -231,11 +231,7 @@ namespace Codex.Editor
 
         public static void BuildAndroidSideBySideTestPlayer()
         {
-            BuildAndroidPlayerInternal(
-                "VBSOED-Quest-Pro-CodexTest.apk",
-                "com.AovisVision.VisualBehaviorSimulationOfEyeDisease.User.Debug.CodexTest",
-                "VBSOED Quest Test",
-                BuildOptions.Development | BuildOptions.AllowDebugging);
+            BuildAndroidSideBySideTestPlayerWithFreshBundles();
         }
 
         /// <summary>

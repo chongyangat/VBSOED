@@ -55,15 +55,15 @@ namespace GameMain
 
             var totalCount = _loadedFlag.Count <= 0 ? 1 : _loadedFlag.Count;
 
+            // Count every completed request instead of stopping at the first
+            // pending asset. YooAsset callbacks can complete out of order on
+            // Android; using a prefix count made the UI remain at 0% whenever
+            // the first request was slower than a later one.
             var loadCount = _loadedFlag.Count <= 0 ? 1 : 0;
 
             foreach (KeyValuePair<string, bool> loadedFlag in _loadedFlag)
             {
-                if (!loadedFlag.Value)
-                {
-                    break;
-                }
-                else
+                if (loadedFlag.Value)
                 {
                     loadCount++;
                 }
@@ -139,6 +139,11 @@ namespace GameMain
 
         private void PreLoad(string configName)
         {
+            if (string.IsNullOrEmpty(configName) || _loadedFlag.ContainsKey(configName))
+            {
+                return;
+            }
+
             _loadedFlag.Add(configName, false);
             GameModule.Resource.LoadAssetAsync(configName, typeof(UnityEngine.Object), m_PreLoadAssetCallbacks, null);
         }
@@ -146,13 +151,19 @@ namespace GameMain
         private void OnPreLoadAssetFailure(string assetName, LoadResourceStatus status, string errormessage, object userdata)
         {
             Log.Warning("Can not preload asset from '{0}' with error message '{1}'.", assetName, errormessage);
-            _loadedFlag[assetName] = true;
+            if (_loadedFlag.ContainsKey(assetName))
+            {
+                _loadedFlag[assetName] = true;
+            }
         }
 
         private void OnPreLoadAssetSuccess(string assetName, object asset, float duration, object userdata)
         {
             Log.Debug("Success preload asset from '{0}' duration '{1}'.", assetName, duration);
-            _loadedFlag[assetName] = true;
+            if (_loadedFlag.ContainsKey(assetName))
+            {
+                _loadedFlag[assetName] = true;
+            }
         }
     }
 }
