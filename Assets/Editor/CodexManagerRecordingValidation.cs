@@ -348,7 +348,8 @@ namespace Codex.Editor
             public Task<QuestSystemEyeCalibrationResult> SendStartAsync(string serial, CancellationToken token) =>
                 Task.FromResult(new QuestSystemEyeCalibrationResult { Success = true, AutoStartConfirmed = true });
             public Task<QuestSystemEyeCalibrationResult> TryConfirmAsync(string serial, CancellationToken token) =>
-                Task.FromResult(new QuestSystemEyeCalibrationResult { CalibrationFailureDetected = FailedOutcome });
+                Task.FromResult(new QuestSystemEyeCalibrationResult { CalibrationFailureDetected = FailedOutcome,
+                    ConfirmationMessage = FailedOutcome ? "Quest 已报告系统校准失败。" : null });
             public Task<QuestSystemEyeCalibrationVisibilityResult> QueryVisibilityAsync(string serial, CancellationToken token) =>
                 Task.FromResult(new QuestSystemEyeCalibrationVisibilityResult { Success = VisibilityKnown, IsVisible = Visible });
             public Task<QuestSystemEyeCalibrationResult> RestoreExperimentAsync(string serial, string component, CancellationToken token)
