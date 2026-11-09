@@ -611,6 +611,11 @@ namespace GameLogic
 #else
         private LayoutControl m_QuestLayoutRequest;
         private string m_QuestRoundAppliedToken;
+        private string m_QuestStudyReleasedToken;
+        // A rejected prepare can resume the existing round. Keep its identity
+        // while the input gate is temporarily held, until the stock is replaced.
+        internal static string QuestStudyReleasedToken => HasInstance && Instance.m_ShoppingRoundReady
+            ? Instance.m_QuestStudyReleasedToken : null;
         private float m_QuestLayoutDeadline;
         private readonly Dictionary<uint, SpawnProof> m_LayoutSpawnProofs = new Dictionary<uint, SpawnProof>();
         public static string ProductLayoutStatus => "Layouts are controlled by the PC.";
@@ -656,6 +661,9 @@ namespace GameLogic
                         m_ShoppingRoundReady = request.ok;
                     if (m_QuestRoundAppliedToken == request.token)
                         m_ShoppingRoundReady = request.ok;
+                    if (notifyRound || request.roundInvalidated)
+                        m_QuestStudyReleasedToken = notifyRound && request.version == ResearchStudyV4Rules.ProtocolVersion
+                            ? request.token : null;
                     ReleaseQuestLayoutGuard();
                     // A restored legacy form must see the final input gate,
                     // otherwise its buttons can stay disabled after Busy ends.
@@ -823,6 +831,7 @@ namespace GameLogic
             m_LayoutInteractionGuard = null;
             m_QuestLayoutRequest = null;
         }
+
 #endif
 
         private void UpdateProductLayoutState()
@@ -850,6 +859,7 @@ namespace GameLogic
 #else
             m_QuestLayoutRequest = null;
             m_QuestRoundAppliedToken = null;
+            m_QuestStudyReleasedToken = null;
             m_LayoutSpawnProofs.Clear();
 #endif
         }

@@ -2,6 +2,26 @@
 
 本版本在保留旧版 A1–C3/五项购物任务协议的前提下，新增 V4 研究模式，用于当前四轮 F/G 研究方案。
 
+## 2026-11-09 逐件取物的主要结局（V4，Catalog 8）
+
+八件商品共用持续可见的货架。四轮均以**当前目标提示呈现**作为每件商品的起点。PC 与 Quest 使用配套的 Catalog 8 版本。采集时，先点 PC 的 **Start Recording**，再加载本轮。每次加载或重启生成独立的 `roundToken`，每件试次的 `trialId` 为 `roundToken:taskSequence`，序号为 1–8。
+
+| 时点 | Quest 端事件与操作定义 |
+| --- | --- |
+| `t0QuestUs` | 当前卡片的目标图片已加载，左手菜单已显示，图像位于头显眼相机的可渲染视野内。取首次满足条件的应用渲染帧回调时间。指标表示提示呈现时刻，眼睛实际识别目标的时刻须由其他测量判断。 |
+| `tGQuestUs` | 当前任务中，任一正确商品实例被同一只手连续选中至少 100 ms，取首次确认的时刻。保留首次有效抓取的 `grabStartQuestUs`、`grabHand`、`grabProductId`。同手松开再抓从新一次 Select 开始计时。 |
+| `tBQuestUs` | 商品已经扫码，通过 Quest 购物篮的当前任务与去重规则，且 PC 接受此次正确提交。数值取自 Quest 本地入篮，PC 确认时间另见 `pcConfirmedUnixMs`。错品行保存 `actualProductId` 和 `basketAttemptQuestUs`，`tBQuestUs` 留空。 |
+
+**结算表** `StudyTaskEvents_*.csv` 每件已结算商品一行。`searchToGrabMs = (tGQuestUs − t0QuestUs)/1000`，涵盖提示辨认、搜索、接近和伸手。`grabToBasketMs = (tBQuestUs − tGQuestUs)/1000`，涵盖拿起后的搬运、扫码和放入。三个原始时点以同一 Quest 进程的单调时钟计时，单位为微秒。时间缺失、时钟不同或先后倒置时，对应区间留空。首次拿起与最终入篮为同款不同实例时，记录两个实例和原始时点，搬运区间留空。分析时可用 `timingStatus` 和 `success` 筛选，并报告每项结局的有效样本数。
+
+**原始事件** `ProductLayoutEvents_*.jsonl` 中，按 `sessionId` 和 `trialId` 关联各行。按 `questClockId`、`questUs` 排序可核查抓取开始、短触结束、首次稳定抓取和入篮。`alignedPcMs` 只在设备时钟已同步时提供，便于与眼、头、手数据对齐。`timePcMs` 为 PC 记录时刻。中途停止录制时，已收到的事件保存在该次录制中。中途开始录制时，之前的时点留空。
+
+**菜单查看**以 `MenuStateAtTrialStart` 的显隐作为试次初态，`MenuOpened` 和 `MenuClosed` 更新状态。`initialDisplay=true` 标识自动显示。菜单跨题保持打开时，以新试次初态接续打开区间，换图产生该件的 `QuestCuePresented`。计算手势唤起次数时只计主动打开，计算累计时长时将打开区间裁剪至逐件分析窗口，并可按 `tGQuestUs` 拆分拿起前后。该指标量化菜单打开行为，眼动用于判断是否实际注视。
+
+常规录制默认不生成 `NetworkPerformance_*.csv`。网络诊断 CSV 另由管理界面组件的 `Write Network Performance Csv` 配置启用。既往版本的 `SceneRevealed`、`TargetCueAvailable`、`TargetAcquired` 为轮次、队列或业务事件，旧数据无法直接恢复本版的逐件三时点。
+
+本版通过 Unity 2022.3.62f3 的 Android 与 Windows x64 Player 脚本编译。验证入口 `Codex.Editor.CodexShoppingRecordingValidation.ValidateQuestTimingAndCompile` 可复现队列与权威结算回调校验，在 PC 目标还会核对正式记录器写出的 CSV、JSONL 及录制开关。抓取时窗另由 `Tools/ProductDisplayPhysicsSmoke` 的 16 项主机用例覆盖。正式实验前的真机验收应包含菜单持续打开时换卡、收起后再抬手、短触松开及误取入篮四种情况。
+
 ## 研究协议
 
 - 每轮 8 个目标商品，每个目标数量为 1；PC 完整显示八项（4 行 × 2 列），Quest 按补充材料 S1 表 S5 的顺序只显示当前单项。

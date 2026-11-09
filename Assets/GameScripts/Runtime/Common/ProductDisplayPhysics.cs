@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Oculus.Interaction;
+using Oculus.Interaction.Input;
 using UnityEngine;
 
 namespace GameMain
@@ -23,6 +24,41 @@ namespace GameMain
 
         public bool IsDisplayInitialized => m_DisplayInitialized;
         public bool HasBeenGrabbed => m_HasBeenGrabbed;
+        public int ProductId => m_ProductId;
+        public static event System.Action<Selection> SelectionStarted;
+        // A null pointer ends all selections on disable/despawn. Only a normal
+        // SDK Unselect carries a release time that can confirm a completed hold.
+        public static event System.Action<ProductDisplayPhysics, int?, double?> SelectionEnded;
+
+        public readonly struct Selection
+        {
+            public readonly ProductDisplayPhysics Product;
+            public readonly int PointerId;
+            public readonly double SelectedAt;
+            public readonly string Hand;
+            private readonly TouchHandGrabInteractor m_Interactor;
+
+            internal Selection(ProductDisplayPhysics product, PointerEvent pointer, double selectedAt)
+            {
+                Product = product;
+                PointerId = pointer.Identifier;
+                SelectedAt = selectedAt;
+                // Launcher uses the SDK's default pointer Data (the interactor)
+                // and its same-object tracked HandRef for both physical hands.
+                m_Interactor = pointer.Data as TouchHandGrabInteractor;
+                var hand = m_Interactor != null ? m_Interactor.GetComponent<HandRef>() : null;
+                Hand = hand == null ? "unknown" : hand.Handedness == Handedness.Left ? "left" : "right";
+            }
+
+            public bool IsActive()
+            {
+                if (Product == null || !Product.isActiveAndEnabled || !Product.HasActiveSelection()) return false;
+                if (m_Interactor == null) return true;
+                var target = m_Interactor.SelectedInteractable;
+                return m_Interactor.State == InteractorState.Select && target != null
+                    && target.GetComponentInParent<ProductDisplayPhysics>() == Product;
+            }
+        }
 
         public void SetProductId(int productId) => m_ProductId = productId;
 
@@ -37,6 +73,7 @@ namespace GameMain
             if (isActiveAndEnabled)
             {
                 HoldForDisplay();
+                BindGrabbables();
                 SuspendInteractables();
             }
         }
@@ -72,9 +109,10 @@ namespace GameMain
 
         private void OnEnable()
         {
-            if (m_DisplayInitialized && !m_HasBeenGrabbed)
+            if (m_DisplayInitialized)
             {
-                HoldForDisplay();
+                if (!m_HasBeenGrabbed) HoldForDisplay();
+                BindGrabbables();
             }
             RefreshInteractionGate();
         }
@@ -99,7 +137,13 @@ namespace GameMain
                 body.LockKinematic();
                 m_LockedBodies.Add(body);
             }
+            if (m_ProductId == 131 || m_ProductId == 132)
+                Debug.Log($"[ProductDisplay] protected id={m_ProductId} position={transform.position} bodies={m_LockedBodies.Count}", this);
+        }
 
+        private void BindGrabbables()
+        {
+            if (m_Grabbables.Count != 0) return;
             foreach (var grabbable in GetComponentsInChildren<Grabbable>(true))
             {
                 // A subset of legacy product prefabs leaves Grabbable's optional
@@ -119,8 +163,6 @@ namespace GameMain
                 grabbable.WhenPointerEventRaised += OnPointerEvent;
                 m_Grabbables.Add(grabbable);
             }
-            if (m_ProductId == 131 || m_ProductId == 132)
-                Debug.Log($"[ProductDisplay] protected id={m_ProductId} position={transform.position} bodies={m_LockedBodies.Count}", this);
         }
 
         private void OnPointerEvent(PointerEvent pointerEvent)
@@ -128,14 +170,31 @@ namespace GameMain
             if (pointerEvent.Type != PointerEventType.Select
                 && pointerEvent.Type != PointerEventType.Unselect
                 && pointerEvent.Type != PointerEventType.Cancel) return;
+            double observedAt = Time.realtimeSinceStartupAsDouble;
             Debug.Log($"[ProductDisplay] id={m_ProductId} event={pointerEvent.Type} pointer={pointerEvent.Identifier} ready={m_NetworkReady} blocks={m_InteractionBlocks} position={transform.position}", this);
-            if (m_HasBeenGrabbed || pointerEvent.Type != PointerEventType.Select) return;
-
             // Grabbable acquires its own lock before raising Select. Release only
             // our lock; the SDK keeps the body kinematic until the last hand lets go,
             // then restores the original state and applies its normal throw velocity.
-            m_HasBeenGrabbed = true;
-            ReleaseDisplayLocks();
+            if (!m_HasBeenGrabbed && pointerEvent.Type == PointerEventType.Select)
+            {
+                m_HasBeenGrabbed = true;
+                ReleaseDisplayLocks();
+            }
+
+            if (pointerEvent.Type != PointerEventType.Select)
+                SelectionEnded?.Invoke(this, pointerEvent.Identifier,
+                    pointerEvent.Type == PointerEventType.Unselect ? observedAt : (double?)null);
+            else if (m_NetworkReady && m_InteractionBlocks == 0)
+                SelectionStarted?.Invoke(new Selection(this, pointerEvent, observedAt));
+        }
+
+        private bool HasActiveSelection()
+        {
+            if (!m_NetworkReady || m_InteractionBlocks != 0) return false;
+            foreach (var grab in m_Grabbables)
+                if (grab != null && grab.isActiveAndEnabled && grab.SelectingPointsCount > 0)
+                    return true;
+            return false;
         }
 
         private void RefreshInteractionGate()
@@ -167,6 +226,7 @@ namespace GameMain
 
         private void UnsubscribeGrabbables()
         {
+            SelectionEnded?.Invoke(this, null, null);
             foreach (var grabbable in m_Grabbables)
             {
                 if (grabbable != null)

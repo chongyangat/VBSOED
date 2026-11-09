@@ -2,6 +2,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -221,6 +222,192 @@ namespace Codex.Editor
 #else
             throw new InvalidOperationException("Shopping recording validation requires the PC MANAGER_SERVER target.");
 #endif
+        }
+
+        public static void ValidateQuestTimingAndCompile()
+        {
+#if MANAGER_SERVER
+            ValidateQuestTrialTiming();
+            CodexManagerRecordingValidation.Validate();
+#endif
+            CodexStudyQueueValidation.RunAndCompile();
+        }
+
+        [MenuItem("Tools/Codex/Validate Quest Trial Timing Recording")]
+        public static void ValidateQuestTrialTiming()
+        {
+#if MANAGER_SERVER
+            Require(!EditorApplication.isPlaying, "Run this writer fixture outside Play Mode.");
+            Type recorderType = FindType("GameLogic.ProductMovementRecorder");
+            foreach (Type type in new[] { recorderType, FindType("GameLogic.Product"), FindType("GameLogic.TaskList") })
+                Require(Object.FindObjectsOfType(type).Length == 0, "Active experiment component: " + type.Name);
+
+            string output = Path.GetFullPath(Path.Combine("Build", "QuestTrialTimingValidation", Guid.NewGuid().ToString("N")));
+            var fixture = new GameObject("[Synthetic] Quest Trial Writer");
+            Component recorder = null;
+            try
+            {
+                recorder = fixture.AddComponent(recorderType);
+                object task = Activator.CreateInstance(FindType("GameLogic.TaskVo"));
+                Set(task, "id", 7);
+                Set(task, "target", 1);
+                Set(task, "TargetScope", "41,42");
+                Type stampType = FindType("GameLogic.QuestTrialStamp");
+                object Stamp(long us, long pcMs = 0)
+                {
+                    object stamp = Activator.CreateInstance(stampType);
+                    Set(stamp, "QuestUs", us);
+                    Set(stamp, "ClockId", "synthetic-clock");
+                    Set(stamp, "AlignedPcMs", pcMs);
+                    return stamp;
+                }
+
+                void Mark(string token, long us, bool grab = false, int round = 1) =>
+                    Call(recorder, "RecordQuestTrialMark", token, task, 1, grab ? 41 : -1, Stamp(us), grab, "F", 2, round,
+                        grab ? "Left" : "", grab ? us - 100000 : -1L);
+                void Settle(string token, long us, int product = 41, bool success = true, int round = 1, long pcMs = 0) =>
+                    Call(recorder, "RecordQuestTrialSettlement", token, task, 1, product, Stamp(us, pcMs),
+                        success, success ? "success" : "wrong_product", "F", 2, round, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                void Menu(string kind, long us, bool open, bool initial = false)
+                {
+                    object observation = Activator.CreateInstance(FindType("GameLogic.QuestTrialObservation"));
+                    Set(observation, "Kind", Enum.Parse(FindType("GameLogic.QuestTrialMarker"), kind));
+                    Set(observation, "Stamp", Stamp(us));
+                    Set(observation, "MenuOpen", open);
+                    Set(observation, "InitialDisplay", initial);
+                    Call(recorder, "RecordQuestMenu", "round-a", task, 1, observation, "F", 2, 1);
+                }
+                string PathFor(string property) => (string)recorderType.GetProperty(property).GetValue(recorder);
+
+                Start(recorder, Path.Combine(output, "ProductMovement_SyntheticTrials.csv"));
+                string csv = PathFor("StudyTaskEventFilePath"), json = PathFor("LayoutEventFilePath");
+                Menu("MenuBaseline", 900000, false);
+                Menu("MenuOpened", 990000, true, true);
+                Mark("round-a", 1000000);
+                Menu("MenuClosed", 1050000, false);
+                Mark("round-a", 1100000);
+                Menu("MenuOpened", 1110000, true);
+                Menu("MenuClosed", 1200000, false);
+                Mark("round-a", 1234125, true);
+                Mark("round-a", 1250000, true);
+                const long alignedBasket = 1780000000123L;
+                Settle("round-a", 1734625, pcMs: alignedBasket);
+                Settle("round-a", 2100000);
+                Mark("round-b", 3000000, round: 2);
+                Settle("round-b", 3400000, round: 2);
+                Mark("wrong", 4000000);
+                Mark("wrong", 4100000, true);
+                Settle("wrong", 4400000, 99, false);
+                Mark("copy", 5000000);
+                Mark("copy", 5200000, true);
+                Settle("copy", 5500000, 42);
+                Mark("partial", 6000000);
+                Mark("partial", 6100000, true);
+                Call(recorder, "StopRecording");
+
+                var rows = ReadTrialSettlements(csv);
+                Require(rows.Count == 4, "Duplicate or incomplete trials created a settlement row.");
+                var first = rows["round-a:1"];
+                Require(first["t0QuestUs"] == "1000000" && first["tGQuestUs"] == "1234125" &&
+                    first["tBQuestUs"] == "1734625" && first["grabProductId"] == "41" &&
+                    first["timingStatus"] == "complete" && first["grabHand"] == "Left" &&
+                    first["grabStartQuestUs"] == "1134125" && first["questClockId"] == "synthetic-clock" &&
+                    first["basketAttemptQuestUs"] == "1734625" &&
+                    long.Parse(first["pcConfirmedUnixMs"], CultureInfo.InvariantCulture) > 0,
+                    "A duplicate replaced an original stage or the writer lost its hand, clock, or PC confirmation.");
+                Require(decimal.Parse(first["searchToGrabMs"], CultureInfo.InvariantCulture) == 234.125m &&
+                    decimal.Parse(first["grabToBasketMs"], CultureInfo.InvariantCulture) == 500.5m,
+                    "Durations must use the recorded Quest microseconds.");
+                var second = rows["round-b:1"];
+                Require(second["roundIndex"] == "2" && second["t0QuestUs"] == "3000000" &&
+                    second["tBQuestUs"] == "3400000" && second["tGQuestUs"] == "" &&
+                    second["searchToGrabMs"] == "" && second["grabToBasketMs"] == "" &&
+                    second["timingStatus"] != "complete", "A missing grab borrowed a stage from the previous round.");
+                var wrong = rows["wrong:1"];
+                Require(wrong["actualProductId"] == "99" && wrong["success"] == "0" &&
+                    wrong["timingStatus"] == "wrong_product" && wrong["tGQuestUs"] == "4100000" &&
+                    wrong["tBQuestUs"] == "" && wrong["basketAttemptQuestUs"] == "4400000" &&
+                    wrong["grabToBasketMs"] == "", "A failed attempt acquired a basket stage or lost its attempt time.");
+                var copy = rows["copy:1"];
+                Require(copy["grabProductId"] == "41" && copy["actualProductId"] == "42" &&
+                    copy["tGQuestUs"] == "5200000" && copy["tBQuestUs"] == "5500000" &&
+                    copy["grabToBasketMs"] == "" && copy["timingStatus"] == "different_grab_instance",
+                    "Changing physical copies must preserve both IDs and exclude the carry interval.");
+
+                var stages = ReadAll(json).Where(row => row["trialId"] != null).ToList();
+                var firstEvents = stages.Where(row => (string)row["trialId"] == "round-a:1").ToList();
+                var menuEvents = firstEvents.Where(row => ((string)row["eventType"]).StartsWith("Menu", StringComparison.Ordinal)).ToList();
+                Require(menuEvents.Select(row => (string)row["eventType"]).SequenceEqual(
+                    new[] { "MenuStateAtTrialStart", "MenuOpened", "MenuClosed", "MenuOpened", "MenuClosed" }) &&
+                    menuEvents.Select(row => (long)row["questUs"]).SequenceEqual(new[] { 900000L, 990000L, 1050000L, 1110000L, 1200000L }) &&
+                    menuEvents.Select(row => (bool)row["menuOpen"]).SequenceEqual(new[] { false, true, false, true, false }) &&
+                    menuEvents.Select(row => (bool)row["initialDisplay"]).SequenceEqual(new[] { false, true, false, false, false }),
+                    "The raw menu timeline must distinguish the initial display, subsequent re-open and closed periods.");
+                string[] stageNames = { "QuestCuePresented", "QuestStableGrab", "QuestBasketAccepted" };
+                var firstStages = firstEvents.Where(row => stageNames.Contains((string)row["eventType"])).ToList();
+                Require(firstStages.Select(row => (string)row["eventType"]).SequenceEqual(
+                    stageNames) &&
+                    firstStages.Select(row => (long)row["questUs"]).SequenceEqual(new[] { 1000000L, 1234125L, 1734625L }),
+                    "JSONL must retain the first source stamp exactly once at each stage.");
+                Require(firstStages.All(row => (string)row["questClockId"] == "synthetic-clock") &&
+                    firstStages[0]["alignedPcMs"] == null && firstStages[1]["alignedPcMs"] == null &&
+                    (long)firstStages[2]["alignedPcMs"] == alignedBasket, "An unavailable PC alignment was invented or a supplied alignment lost.");
+                Require(!stages.Any(row => (string)row["trialId"] == "wrong:1" && (string)row["eventType"] == "QuestBasketAccepted") &&
+                    stages.Count(row => (string)row["trialId"] == "partial:1") == 2,
+                    "Unsettled stage marks must survive Stop, and a wrong basket cannot log an accepted stage.");
+
+                Mark("partial", 6200000);
+                Start(recorder, Path.Combine(output, "ProductMovement_SyntheticRestart.csv"));
+                string restartCsv = PathFor("StudyTaskEventFilePath"), restartJson = PathFor("LayoutEventFilePath");
+                Settle("partial", 6500000);
+                Call(recorder, "StopRecording");
+                var restarted = ReadTrialSettlements(restartCsv)["partial:1"];
+                Require(restarted["sessionId"] != first["sessionId"] && restarted["t0QuestUs"] == "" &&
+                    restarted["tGQuestUs"] == "" && restarted["tBQuestUs"] == "6500000" &&
+                    restarted["searchToGrabMs"] == "" && restarted["grabToBasketMs"] == "" &&
+                    restarted["timingStatus"] != "complete", "Restart carried stages into a new recording.");
+                JObject restartStage = ReadAll(restartJson).Single(row => stageNames.Contains((string)row["eventType"]));
+                Require((string)restartStage["eventType"] == "QuestBasketAccepted" &&
+                    (long)restartStage["questUs"] == 6500000 && restartStage["alignedPcMs"] == null,
+                    "A late-start recording must contain only the observed stage.");
+                File.WriteAllText(Path.Combine(output, "validation.txt"),
+                    "PASS synthetic Quest trial writer: original times, duplicate suppression, round and session isolation, missing grab, wrong product, changed copy and menu timeline.\n");
+                Debug.Log("[QuestTrialTimingValidation] PASS " + output);
+            }
+            finally
+            {
+                if (recorder != null && (bool)recorderType.GetProperty("IsRecording").GetValue(recorder))
+                    Call(recorder, "StopRecording");
+                Object.DestroyImmediate(fixture);
+            }
+#else
+            throw new InvalidOperationException("Quest trial timing validation requires the PC MANAGER_SERVER target.");
+#endif
+        }
+
+        private static Dictionary<string, Dictionary<string, string>> ReadTrialSettlements(string path)
+        {
+            string[] lines = File.ReadAllLines(path, Encoding.UTF8);
+            string[] names = lines[0].Split(',');
+            // All fixture fields are single-line. A comma inside the quoted target scope is part of its field.
+            var rows = new Dictionary<string, Dictionary<string, string>>();
+            foreach (string line in lines.Skip(1))
+            {
+                var fields = new List<string>();
+                var value = new StringBuilder();
+                bool quoted = false;
+                foreach (char c in line)
+                {
+                    if (c == '"') quoted = !quoted;
+                    else if (c == ',' && !quoted) { fields.Add(value.ToString()); value.Clear(); }
+                    else value.Append(c);
+                }
+                fields.Add(value.ToString());
+                Require(!quoted && names.Length == fields.Count, "Malformed settlement CSV row: " + line);
+                var row = names.Zip(fields, (name, field) => new { name, field }).ToDictionary(pair => pair.name, pair => pair.field);
+                rows.Add(row["trialId"], row);
+            }
+            return rows;
         }
 
         private static GameObject NewTaskListObject(string name, Type listType)

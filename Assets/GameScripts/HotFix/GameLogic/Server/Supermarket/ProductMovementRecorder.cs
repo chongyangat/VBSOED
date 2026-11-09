@@ -14,7 +14,7 @@ namespace GameLogic
     /// 商品运动数据录制器
     /// 参考 NetworkPerformanceMonitor.Recording.cs 的异步线程保存模式
     /// </summary>
-    public class ProductMovementRecorder : MonoBehaviour
+    public partial class ProductMovementRecorder : MonoBehaviour
     {
         #region 单例
 
@@ -547,6 +547,14 @@ namespace GameLogic
             string reason,
             long timePcMs = 0)
         {
+            return WriteSettlement(roundIndex, startConfig, group, taskSequence, taskId, expectedTargetScope,
+                actualProductId, success, result, reason, timePcMs, null);
+        }
+
+        private bool WriteSettlement(int roundIndex, int startConfig, string group, int taskSequence,
+            int taskId, string expectedTargetScope, int actualProductId, bool success, string result,
+            string reason, long timePcMs, string[] timingFields)
+        {
             if (!_isRecording || _studyTaskEventWriter == null)
                 return false;
 
@@ -579,7 +587,7 @@ namespace GameLogic
                     CsvEscape(reason)
                 });
 
-                EnqueueStudyTaskEventLine(line);
+                EnqueueStudyTaskEventLine(line + "," + string.Join(",", timingFields ?? EmptyTrialTimingFields));
                 Log.Info("[ResearchRound] recorded task settlement sequence=" + sequence
                     + ", task=" + taskId + ", success=" + success);
             }
@@ -664,9 +672,6 @@ namespace GameLogic
             // fields when those channels provide a validated marker.
             if (eventType == "ShoppingListShown" && tCueMs <= 0) tCueMs = timePcMs;
             if (eventType == "RoundPrepared" && tReadyMs <= 0) tReadyMs = timePcMs;
-            if (eventType == "SceneRevealed" && t0Ms <= 0) t0Ms = timePcMs;
-            if (eventType == "TargetAcquired" && tGMs <= 0) tGMs = timePcMs;
-            if (eventType == "BasketPlaced" && tBMs <= 0) tBMs = timePcMs;
 
             lock (_layoutEventLock)
             {
@@ -1058,7 +1063,8 @@ namespace GameLogic
                 AutoFlush = true
             };
             _studyTaskEventWriter.WriteLine(
-                "timePcMs,timestamp,sessionId,roundIndex,startConfig,group,layoutId,taskSequence,taskId,expectedTargetScope,actualProductId,success,result,reason");
+                "timePcMs,timestamp,sessionId,roundIndex,startConfig,group,layoutId,taskSequence,taskId,expectedTargetScope,actualProductId,success,result,reason,"
+                + TrialTimingHeader);
         }
 
         private LayoutEventSnapshot BuildSnapshotForCurrentSession(
@@ -1244,6 +1250,7 @@ namespace GameLogic
         private void StopRecordingInternal()
         {
             _isRecording = false;
+            _trialTimings.Clear();
             _recordingFilePath = string.Empty;
 
             // 停止写入线程

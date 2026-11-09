@@ -19,9 +19,8 @@ namespace GameLogic
     public static class ResearchStudyV4Rules
     {
         public const int ProtocolVersion = 4;
-        // Catalog 7 settles every scanned basket attempt, including wrong SKUs,
-        // exactly once. Both peers must support the task-bound submission API.
-        public const int CatalogVersion = 7;
+        // Both peers must support the Quest-timed cue, stable grasp and basket commands.
+        public const int CatalogVersion = 8;
         public const int GroupId = 10004;
         public const int LegacyGroupId = ResearchShoppingRoundRules.GroupId;
         public const int TaskIdBase = 500;

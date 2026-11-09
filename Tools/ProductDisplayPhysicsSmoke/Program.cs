@@ -1,6 +1,7 @@
 using GameLogic;
 using GameMain;
 using Oculus.Interaction;
+using Oculus.Interaction.Input;
 using UnityEngine;
 
 int passed = 0, failed = 0;
@@ -106,7 +107,72 @@ Check("nested Product component remains layout-gated when network starts", () =>
         gate.Dispose(); Require(f.Interactable.enabled, "child re-enables only after release");
     }
 });
-Console.WriteLine($"Product display lifecycle: {passed} passed, {failed} failed.");
+Check("stable selection keeps the actual hand and raw onset; overlapping hands never share dwell", () =>
+{
+    using var tasks = new TaskSystem();
+    var f = Fixture(); f.Product.OnStartClient();
+    var left = Hand(Handedness.Left, f.Interactable);
+    var right = Hand(Handedness.Right, f.Interactable);
+    tasks.Tick(0.010); f.Grab.Select(11, left);
+    tasks.Tick(0.080); f.Grab.Select(22, right);
+    tasks.Tick(0.090); f.Grab.Release(PointerEventType.Unselect, 11);
+    tasks.Tick(0.175);
+    Require(tasks.Reports.Count == 0, "right hand has held only 95 ms");
+    tasks.Tick(0.185); tasks.Tick(0.300);
+    Require(tasks.Reports.Single() == ("round-A", 500, 132, "right", 0.080, 0.185),
+        "first observed stable right hold keeps its own start and confirmation times");
+    Require(tasks.Raw.SequenceEqual(new[] { (132, "left", 0.010, false), (132, "right", 0.080, false),
+        (132, "left", 0.010, true) }), "a short selection and release remain independently auditable");
+});
+Check("wrong product, cancel, pause and disabled stock cannot qualify; reactivated stock can be regrabbed", () =>
+{
+    using var tasks = new TaskSystem();
+    var wrong = Fixture(id: 10); wrong.Product.OnStartClient(); wrong.Grab.Select();
+    var f = Fixture(); f.Product.OnStartClient();
+    f.Grab.Select(); tasks.Tick(0.050); f.Grab.Release(PointerEventType.Cancel);
+    tasks.Tick(1); f.Grab.Select(); tasks.OnApplicationPause(true); tasks.Tick(2); f.Grab.Release();
+    tasks.Tick(3); f.Grab.Select(); f.Root.SetActive(false); tasks.Tick(4); f.Grab.Release();
+    Require(tasks.Reports.Count == 0, "no eligible continuous target hold");
+    Require(tasks.Raw.All(mark => mark.id == 132) && tasks.Raw.Count(mark => mark.ended) == 3,
+        "wrong SKU is filtered; cancel, pause and disable each close a raw selection");
+    f.Root.SetActive(true);
+    var left = Hand(Handedness.Left, f.Interactable);
+    f.Grab.Select(31, left); tasks.Tick(4.110);
+    Require(tasks.Reports.Single() == ("round-A", 500, 132, "left", 4.0, 4.110),
+        "reactivation restores observability without relocking the product");
+});
+Check("independent target copies preserve the cue at selection and label unrecognized hands unknown", () =>
+{
+    using var tasks = new TaskSystem();
+    var a = Fixture(); var b = Fixture(id: 133); a.Product.OnStartClient(); b.Product.OnStartClient();
+    a.Grab.Select(42); tasks.Tick(0.032); b.Grab.Select(54); a.Grab.Release(PointerEventType.Cancel, 42);
+    tasks.Token = "round-B"; tasks.TaskId = 501; tasks.Tick(0.150);
+    Require(tasks.Reports.Single() == ("round-A", 500, 133, "unknown", 0.032, 0.150),
+        "only surviving copy confirms and it is never rebound to a newer task");
+});
+Check("normal release after 100 ms confirms a hold between frame observations; cancel cannot", () =>
+{
+    using var tasks = new TaskSystem();
+    var f = Fixture(); f.Product.OnStartClient();
+    f.Grab.Select(1); Time.realtimeSinceStartupAsDouble = 0.125; f.Grab.Release(PointerEventType.Cancel, 1);
+    f.Grab.Select(2, Hand(Handedness.Left, f.Interactable));
+    Time.realtimeSinceStartupAsDouble = 0.228; f.Grab.Release(PointerEventType.Unselect, 2);
+    tasks.Tick(1);
+    Require(tasks.Reports.Single() == ("round-A", 500, 132, "left", 0.125, 0.228),
+        "normal release confirms at its observation; a prior canceled selection stays missing");
+});
+Check("basket uses its admission sample for the qualification threshold and confirmation stamp", () =>
+{
+    using var tasks = new TaskSystem();
+    var f = Fixture(); f.Product.OnStartClient(); f.Grab.Select();
+    // Make callback execution visibly later than either acquisition sample.
+    Time.realtimeSinceStartupAsDouble = 0.500;
+    tasks.ConfirmAtAdmission(0.097);
+    Require(tasks.Reports.Count == 0, "a post-admission clock read must not turn a short hold into a valid one");
+    tasks.ConfirmAtAdmission(0.105);
+    Require(tasks.Reports.Single().confirmation == 0.105, "same observation yields tG == tB despite writer delay");
+});
+Console.WriteLine($"Product display lifecycle and stable grabs: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 
 void Check(string name, Action body)
@@ -115,7 +181,16 @@ void Check(string name, Action body)
     catch (Exception error) { failed++; Console.WriteLine("FAIL: " + name + ": " + error.Message); }
 }
 static void Require(bool condition, string detail) { if (!condition) throw new InvalidOperationException(detail); }
-static (GameObject Root, Product Product, Rigidbody Body, Grabbable Grab, TestInteractable Interactable) Fixture(bool nested = false)
+static TouchHandGrabInteractor Hand(Handedness side, TestInteractable target)
+{
+    var root = new GameObject(side.ToString());
+    root.AddComponent<HandRef>().Handedness = side;
+    var interactor = root.AddComponent<TouchHandGrabInteractor>();
+    interactor.State = InteractorState.Select;
+    interactor.SelectedInteractable = target;
+    return interactor;
+}
+static (GameObject Root, Product Product, Rigidbody Body, Grabbable Grab, TestInteractable Interactable) Fixture(bool nested = false, int id = 132)
 {
     var root = new GameObject("Yellow bag fixture");
     var content = root;
@@ -123,6 +198,6 @@ static (GameObject Root, Product Product, Rigidbody Body, Grabbable Grab, TestIn
     var body = content.AddComponent<Rigidbody>();
     var grab = content.AddComponent<Grabbable>();
     var interactable = content.AddComponent<TestInteractable>();
-    var product = content.AddComponent<Product>(); product.Setup(132, 1f);
+    var product = content.AddComponent<Product>(); product.Setup(id, 1f);
     return (root, product, body, grab, interactable);
 }

@@ -12,6 +12,7 @@
     <Compile Include="../../Assets/GameScripts/Runtime/Common/ProductDisplayPhysics.cs" Link="Production/ProductDisplayPhysics.cs" />
     <Compile Include="../../Assets/GameScripts/Runtime/Common/ProductLayoutInteractionGuard.cs" Link="Production/ProductLayoutInteractionGuard.cs" />
     <Compile Include="../../Assets/GameScripts/HotFix/GameLogic/Main/Good/Product.cs" Link="Production/Product.cs" />
+    <Compile Include="../../Assets/GameScripts/HotFix/GameLogic/System/TaskSystem/TaskSystem.QuestGrabs.cs" Link="Production/TaskSystem.QuestGrabs.cs" />
     <Compile Include="../../Library/PackageCache/com.meta.xr.sdk.interaction@72.0.0/Runtime/Scripts/Unity/RigidbodyKinematicLocker.cs" Link="SDK/RigidbodyKinematicLocker.cs" />
   </ItemGroup>
 </Project>

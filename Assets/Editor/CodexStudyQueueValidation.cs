@@ -123,8 +123,17 @@ namespace Codex.Editor
                         // Exercise the exact server core invoked by the basket
                         // Command for BOTH outcomes, without a checkout click.
                         int nextId = index == 7 ? -1 : expected[index + 1];
-                        Require(Attempt(component, token, expected[index], productId),
+                        long observedUs = round * 1000000L + index * 1500L;
+                        var stamp = Activator.CreateInstance(FindType("GameLogic.QuestTrialStamp"));
+                        stamp.GetType().GetField("ClockId").SetValue(stamp, "synthetic-clock");
+                        stamp.GetType().GetField("QuestUs").SetValue(stamp, observedUs);
+                        Require(!(bool)Call(component, "TrySubmitTimedStudyBasketAttempt", token, index + 2,
+                            expected[index], productId, stamp), "Incorrect trial sequence must not accept a basket timestamp.");
+                        Require((bool)Call(component, "TrySubmitTimedStudyBasketAttempt", token, index + 1, expected[index], productId, stamp),
                             "The first scanned-basket attempt must settle the current cue, regardless of correctness.");
+                        Require(probe.BasketQuestUs == observedUs, "Settlement callback lost the Quest source timestamp.");
+                        object cleared = listType.GetProperty("SettlingQuestStamp").GetValue(component);
+                        Require(!(bool)cleared.GetType().GetProperty("IsValid").GetValue(cleared), "A prior attempt's time leaked.");
                         ++acceptedAttempts;
                         object settled = GetItem(live, index);
                         int status = Convert.ToInt32(taskType.GetField("Status").GetValue(settled));
@@ -286,6 +295,7 @@ namespace Codex.Editor
             private int actualProductId;
             private bool failed;
             public int Count { get; private set; }
+            public long BasketQuestUs { get; private set; }
 
             public ChangeProbe(object list, Type rulesType, object taskListComponent)
             {
@@ -313,6 +323,8 @@ namespace Codex.Editor
                 newStatus = Convert.ToInt32(newItem.GetType().GetField("Status").GetValue(newItem));
                 currentId = CurrentId(rules, live);
                 actualProductId = (int)component.GetType().GetField("LastStudySettledProductId").GetValue(component);
+                object stamp = component.GetType().GetProperty("SettlingQuestStamp").GetValue(component);
+                BasketQuestUs = (long)stamp.GetType().GetField("QuestUs").GetValue(stamp);
                 failed = (bool)component.GetType().GetField("LastStudySettlementFailed").GetValue(component);
             }
 

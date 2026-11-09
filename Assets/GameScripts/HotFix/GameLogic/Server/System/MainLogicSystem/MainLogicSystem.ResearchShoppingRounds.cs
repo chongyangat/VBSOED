@@ -28,7 +28,9 @@ namespace GameLogic
             bool notified = false;
             foreach (var form in Object.FindObjectsOfType<Supermarket.TaskListForm>(true))
             {
-                if (form == null || !form.gameObject.activeInHierarchy)
+                // Lowering the wrist hides the parent CanvasMenu, but its open
+                // form still receives the next card, including on a round restart.
+                if (form == null || !form.Available)
                     continue;
                 form.OnResearchShoppingRoundReset();
                 notified = true;

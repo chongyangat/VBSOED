@@ -19,6 +19,7 @@ namespace GameLogic
         public const string HandPalmWristSummaryType = "HandPalmWristSummary";
         public const string ProductMovementType = "ProductMovement";
         public const string ProductLayoutEventsType = "ProductLayoutEvents";
+        public const string StudyTaskEventsType = "StudyTaskEvents";
 
         private sealed class ArtifactDefinition
         {
@@ -75,8 +76,10 @@ namespace GameLogic
             new ArtifactDefinition(
                 ProductLayoutEventsType,
                 "ProductLayoutEvents_*.jsonl",
-                "商品布局初始化与随机重置事件快照",
-                6)
+                "商品布局快照与逐件提示、抓取和手掌菜单事件",
+                6),
+            new ArtifactDefinition(StudyTaskEventsType, "StudyTaskEvents_*.csv",
+                "逐件结算结果与 Quest 搜索至拿起、拿起至入篮时间", 7)
         };
 
         /// <summary>

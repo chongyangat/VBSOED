@@ -3,6 +3,7 @@ using Cysharp.Threading.Tasks;
 using GameFramework.Event;
 #else
 using System;
+using UnityEngine.Rendering;
 # endif
 using GameMain;
 using System.Collections.Generic;
@@ -37,6 +38,14 @@ namespace GameLogic.Supermarket
         private Vector2 m_PreSingleCardCellSize, m_PreSingleCardSpacing, m_PreSingleCardContentSize;
         private RectOffset m_PreSingleCardPadding;
         private TextAnchor m_PreSingleCardAlignment;
+        private string m_QuestCueRoundToken;
+        private TaskShowerController m_QuestCueCard;
+        private QuestStudyPalmMenu m_QuestPalmMenu;
+        private string m_PalmTrialToken;
+        private int m_PalmTaskId = -1;
+        private readonly List<Vector3> m_CueCorners = new List<Vector3>(4);
+        private readonly Vector3[] m_CueClipA = new Vector3[12], m_CueClipB = new Vector3[12];
+        private readonly Plane[] m_CueFrustum = new Plane[6];
 #endif
 
         /// <summary>
@@ -132,14 +141,31 @@ namespace GameLogic.Supermarket
                     + "The list will remain empty until the layout/task handshake completes.");
             }
 #if !MANAGER_SERVER
+            string cueRoundToken = null;
+            int cueTaskId = -1;
             if (MainLogicSystem.ResearchProductLayoutActive && ResearchStudyV4Rules.IsValid(tasks))
             {
                 // Advance only from the authoritative list. The server adds
                 // Archived when it confirms the current scanned item in the basket.
                 TaskVo current;
-                if (!ResearchStudyV4Rules.TryGetCurrentTarget(tasks, out current))
+                if (ResearchStudyV4Rules.TryGetCurrentTarget(tasks, out current))
+                {
+                    cueRoundToken = MainLogicSystem.QuestStudyReleasedToken;
+                    cueTaskId = current.id;
+                }
+                else
                     current = tasks[tasks.Count - 1]; // final completed card stays until the next round
                 tasks = new List<TaskVo> { current };
+            }
+            // Capture the initial menu state before asynchronous artwork loading.
+            // Rebuilding the same card keeps the same trial and open interval.
+            if (cueRoundToken != m_PalmTrialToken || cueTaskId != m_PalmTaskId)
+            {
+                m_PalmTrialToken = cueRoundToken;
+                m_PalmTaskId = cueTaskId;
+                if (m_PalmTrialToken != null && m_QuestPalmMenu != null)
+                    TaskSystem.Instance.ReportQuestMenuBaseline(m_PalmTrialToken, m_PalmTaskId,
+                        m_QuestPalmMenu.gameObject.activeInHierarchy, m_QuestPalmMenu.OpenedAutomatically);
             }
 #endif
             ConfigureResearchShoppingGrid(tasks.Count);
@@ -163,6 +189,15 @@ namespace GameLogic.Supermarket
                     Debug.LogWarning($"⚠ 任务{taskVo.id}创建失败，请检查任务配置。");
                     return;
                 }
+#if !MANAGER_SERVER
+                if (!string.IsNullOrEmpty(cueRoundToken) && cueRoundToken == MainLogicSystem.QuestStudyReleasedToken
+                    && taskShower.m_ProductImgShower != null && taskShower.m_ProductImgShower.sprite != null)
+                {
+                    m_QuestCueRoundToken = cueRoundToken;
+                    m_QuestCueCard = taskShower;
+                    RenderPipelineManager.endCameraRendering += OnQuestCueFrameRendered;
+                }
+#endif
                 // 
                 if (isAllTasksCompleted)
                 {
@@ -243,6 +278,91 @@ namespace GameLogic.Supermarket
         }
 
 #if !MANAGER_SERVER
+        private void OnPalmMenuVisibilityChanged(bool open, bool initial)
+        {
+            if (m_FormOpen && m_PalmTrialToken != null && m_PalmTrialToken == MainLogicSystem.QuestStudyReleasedToken)
+                TaskSystem.Instance.ReportQuestMenuVisibility(m_PalmTrialToken, m_PalmTaskId, open, initial);
+        }
+
+        private void OnQuestCueFrameRendered(ScriptableRenderContext context, Camera camera)
+        {
+            if (this == null || m_QuestCueCard == null || !m_FormOpen
+                || m_QuestCueRoundToken != MainLogicSystem.QuestStudyReleasedToken)
+            {
+                CancelQuestCueFrame();
+                return;
+            }
+            if (m_QuestPalmMenu == null || !m_QuestPalmMenu.gameObject.activeInHierarchy || !Visible
+                || !MainLogicSystem.ShoppingRoundInputAllowed || !QuestStudyPalmMenu.IsHeadsetEyeCamera(camera))
+                return;
+
+            Image image = m_QuestCueCard.m_ProductImgShower;
+            if (image == null || !image.isActiveAndEnabled || image.sprite == null || image.canvas == null
+                || !image.canvas.isActiveAndEnabled || !image.canvas.rootCanvas.isActiveAndEnabled
+                || image.canvasRenderer.cull || image.canvasRenderer.GetInheritedAlpha() <= 0f
+                || image.canvasRenderer.GetAlpha() <= 0f || image.color.a <= 0f || image.rectTransform.rect.width <= 0f
+                || image.rectTransform.rect.height <= 0f
+                || (camera.cullingMask & (1 << image.gameObject.layer)) == 0) return;
+
+            // TaskItem's Simple Image submits a quad fitted to the sprite's
+            // aspect ratio. Its RectTransform also contains empty margins.
+            Mesh submitted = image.canvasRenderer.GetMesh();
+            if (submitted == null || submitted.vertexCount != 4) return;
+            submitted.GetVertices(m_CueCorners);
+            for (int i = 0; i < m_CueCorners.Count; ++i)
+                m_CueCorners[i] = image.rectTransform.TransformPoint(m_CueCorners[i]);
+            bool left = (camera.stereoTargetEye & StereoTargetEyeMask.Left) != 0
+                && camera.stereoActiveEye != Camera.MonoOrStereoscopicEye.Right;
+            bool right = (camera.stereoTargetEye & StereoTargetEyeMask.Right) != 0
+                && camera.stereoActiveEye != Camera.MonoOrStereoscopicEye.Left;
+            if (!(left && InEyeFrustum(camera, Camera.StereoscopicEye.Left))
+                && !(right && InEyeFrustum(camera, Camera.StereoscopicEye.Right))) return;
+
+            TaskSystem.Instance?.ReportQuestCuePresented(m_QuestCueRoundToken, m_QuestCueCard.m_TaskID);
+            CancelQuestCueFrame();
+        }
+
+        private bool InEyeFrustum(Camera camera, Camera.StereoscopicEye eye)
+        {
+            GeometryUtility.CalculateFrustumPlanes(camera.GetStereoProjectionMatrix(eye)
+                * camera.GetStereoViewMatrix(eye), m_CueFrustum);
+            // Clip the rotated wrist card itself; its world-space bounding box
+            // can touch the view even while the entire artwork is off-screen.
+            Vector3[] input = m_CueClipA, output = m_CueClipB;
+            m_CueCorners.CopyTo(input);
+            int count = 4;
+            foreach (var plane in m_CueFrustum)
+            {
+                int written = 0;
+                Vector3 previous = input[count - 1];
+                float from = plane.GetDistanceToPoint(previous);
+                for (int i = 0; i < count; ++i)
+                {
+                    Vector3 current = input[i];
+                    float to = plane.GetDistanceToPoint(current);
+                    if ((from >= 0f) != (to >= 0f))
+                        output[written++] = Vector3.LerpUnclamped(previous, current, from / (from - to));
+                    if (to >= 0f) output[written++] = current;
+                    previous = current;
+                    from = to;
+                }
+                if (written < 3) return false;
+                count = written;
+                var swap = input;
+                input = output;
+                output = swap;
+            }
+            return true;
+        }
+
+        private void CancelQuestCueFrame()
+        {
+            if (m_QuestCueRoundToken == null) return;
+            RenderPipelineManager.endCameraRendering -= OnQuestCueFrameRendered;
+            m_QuestCueRoundToken = null;
+            m_QuestCueCard = null;
+        }
+
         private void ConfigureQuestSingleCardLayout(GridLayoutGroup grid)
         {
             var contentRect = content as RectTransform;
@@ -694,6 +814,9 @@ namespace GameLogic.Supermarket
         /// </summary>
         private void ClearOldTasks()
         {
+#if !MANAGER_SERVER
+            CancelQuestCueFrame();
+#endif
             if (content == null)
                 return;
             // Destroy is deferred until end of frame. Detach immediately so a
@@ -731,6 +854,11 @@ namespace GameLogic.Supermarket
         {
             base.OnOpen(userData);
             m_FormOpen = true;
+#if !MANAGER_SERVER
+            m_QuestPalmMenu = GetComponentInParent<QuestStudyPalmMenu>(true);
+            if (m_QuestPalmMenu != null)
+                m_QuestPalmMenu.VisibilityChanged += OnPalmMenuVisibilityChanged;
+#endif
             // 
             // 监听任务列表更新事件
             GameEvent.AddEventListener<List<TaskVo>, object>(ITaskLogicEvent_Event.OnGetTaskListReturn, OnTaskListReceived);
@@ -824,6 +952,13 @@ namespace GameLogic.Supermarket
         public override void OnClose(bool isShutdown, object userData)
         {
             m_FormOpen = false;
+#if !MANAGER_SERVER
+            if (m_QuestPalmMenu != null)
+                m_QuestPalmMenu.VisibilityChanged -= OnPalmMenuVisibilityChanged;
+            m_QuestPalmMenu = null;
+            m_PalmTrialToken = null;
+            m_PalmTaskId = -1;
+#endif
             ++m_ListGeneration;
             ++m_OperationGeneration;
             // 移除任务列表更新事件监听

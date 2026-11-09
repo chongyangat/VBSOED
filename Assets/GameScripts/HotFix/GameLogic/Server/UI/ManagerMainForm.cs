@@ -172,12 +172,17 @@ namespace GameLogic
         [SerializeField]
         private Toggle m_PerformanceMonitorToggle;
 
+        [Tooltip("勾选后，Performance 开启的实验会额外写入 NetworkPerformance CSV。")]
+        [SerializeField]
+        private bool m_WriteNetworkPerformanceCsv;
+
         [Tooltip("性能监控器实例")]
         private NetworkPerformanceMonitor m_PerformanceMonitor;
 
         private bool m_PerformanceRecordingPending;
         private string m_PendingPerformanceFolderPath = string.Empty;
-        private bool m_PerformanceRecordingRequested;
+        private bool m_PerformanceMonitorRequested;
+        private bool ShouldRecordPerformanceCsv => m_PerformanceMonitorRequested && m_WriteNetworkPerformanceCsv;
         private float m_NextPerformanceRecordingRetry;
         private TextMeshProUGUI m_RecordingStatus;
         private string m_PerformanceRecordingWarning;
@@ -375,9 +380,9 @@ namespace GameLogic
                 PrepareUnityLogArchive();
 
                 // 如果性能监控Toggle勾选，则启动性能监控
-                m_PerformanceRecordingRequested =
+                m_PerformanceMonitorRequested =
                     m_PerformanceMonitorToggle != null && m_PerformanceMonitorToggle.isOn;
-                if (m_PerformanceRecordingRequested)
+                if (m_PerformanceMonitorRequested)
                 {
                     try
                     {
@@ -389,7 +394,7 @@ namespace GameLogic
                         // Performance is an optional diagnostic stream, not a
                         // prerequisite for eye, product, layout and pose capture.
                         RunRecordingCleanup("partial performance initialization", StopPerformanceMonitorAndExport);
-                        m_PerformanceRecordingRequested = false;
+                        m_PerformanceMonitorRequested = false;
                         m_PerformanceRecordingWarning = "Performance unavailable; experiment data still recording.";
                         Log.Error("[ExperimentRecording] Optional performance initialization failed; continuing core recording: " + exception);
                     }
@@ -452,7 +457,7 @@ namespace GameLogic
 
                 // Open the diagnostic stream with this session, including the
                 // pre-sync interval. Each row already carries clock validity.
-                if (m_PerformanceRecordingRequested &&
+                if (ShouldRecordPerformanceCsv &&
                     m_PerformanceMonitor != null &&
                     !m_PerformanceMonitor.IsRecording &&
                     string.IsNullOrEmpty(m_PendingPerformanceFolderPath))
@@ -737,8 +742,8 @@ namespace GameLogic
             bool wasPending = m_PerformanceRecordingPending;
             m_PerformanceRecordingPending = false;
             m_PendingPerformanceFolderPath = string.Empty;
-            bool requested = m_PerformanceRecordingRequested;
-            m_PerformanceRecordingRequested = false;
+            bool requested = m_PerformanceMonitorRequested;
+            m_PerformanceMonitorRequested = false;
             if (m_PerformanceMonitor == null || (!requested && !m_PerformanceMonitor.IsRecording)) return;
 
             // 禁用性能监控
@@ -1123,7 +1128,7 @@ namespace GameLogic
             Log.Info($"ManagerMainForm: 方案文件夹已创建: {folderPath}");
             
             // 实时录制开始录制到方案文件夹
-            if (m_PerformanceRecordingRequested &&
+            if (ShouldRecordPerformanceCsv &&
                 m_PerformanceMonitor != null &&
                 m_PerformanceMonitor.IsEnabled)
             {

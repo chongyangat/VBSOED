@@ -5,6 +5,7 @@ using System.Reflection;
 
 namespace UnityEngine
 {
+    public static class Time { public static double realtimeSinceStartupAsDouble; }
     public class Object { }
     public sealed class DisallowMultipleComponent : Attribute { }
     public sealed class RequireComponent : Attribute { public RequireComponent(Type type) { } }
@@ -105,7 +106,13 @@ namespace Oculus.Interaction
     public enum InteractableState { Normal, Hover, Select, Disabled }
     public interface IInteractable { InteractableState State { get; } }
     public enum PointerEventType { Select, Unselect, Cancel, Move }
-    public struct PointerEvent { public PointerEventType Type; public int Identifier; }
+    public enum InteractorState { Normal, Select }
+    public sealed class TouchHandGrabInteractor : MonoBehaviour
+    {
+        public InteractorState State;
+        public TestInteractable SelectedInteractable;
+    }
+    public struct PointerEvent { public PointerEventType Type; public int Identifier; public object Data; }
     public class Grabbable : MonoBehaviour
     {
         public event Action<PointerEvent> WhenPointerEventRaised;
@@ -113,19 +120,24 @@ namespace Oculus.Interaction
         public Rigidbody Body { get; private set; }
         public int SubscriberCount => WhenPointerEventRaised?.GetInvocationList().Length ?? 0;
         public void InjectOptionalRigidbody(Rigidbody body) { Body = body; }
-        public void Select()
+        public void Select(int pointer = 1, object data = null)
         {
             // Matches SDK Grabbable.PointableElementUpdated: SDK lock precedes event.
             if (SelectingPointsCount++ == 0) Body?.LockKinematic();
-            WhenPointerEventRaised?.Invoke(new PointerEvent { Type = PointerEventType.Select, Identifier = 1 });
+            WhenPointerEventRaised?.Invoke(new PointerEvent { Type = PointerEventType.Select, Identifier = pointer, Data = data });
         }
-        public void Release(PointerEventType type = PointerEventType.Unselect)
+        public void Release(PointerEventType type = PointerEventType.Unselect, int pointer = 1)
         {
             if (SelectingPointsCount > 0 && --SelectingPointsCount == 0) Body?.UnlockKinematic();
-            WhenPointerEventRaised?.Invoke(new PointerEvent { Type = type, Identifier = 1 });
+            WhenPointerEventRaised?.Invoke(new PointerEvent { Type = type, Identifier = pointer });
         }
     }
     public sealed class TestInteractable : MonoBehaviour, IInteractable { public InteractableState State { get; set; } }
+}
+namespace Oculus.Interaction.Input
+{
+    public enum Handedness { Left, Right }
+    public sealed class HandRef : UnityEngine.MonoBehaviour { public Handedness Handedness; }
 }
 namespace Mirror
 {
@@ -149,6 +161,42 @@ namespace GameMain
 }
 namespace GameLogic
 {
+    public static class MainLogicSystem { public static bool ResearchProductLayoutActive = true; }
+    public struct TaskVo { public bool MatchesTarget(int id) => id == 132 || id == 133; }
+    public class TestLogicLifecycle { public virtual void OnApplicationPause(bool pause) { } }
+    // Captures calls at the qualifier/recorder boundary. The network validity
+    // and first-observation guards are exercised independently of this fixture.
+    public partial class TaskSystem : TestLogicLifecycle, IDisposable
+    {
+        public string Token = "round-A";
+        public int TaskId = 500;
+        public readonly List<(string token, int task, int id, string hand, double start, double confirmation)> Reports = new();
+        public readonly List<(int id, string hand, double start, bool ended)> Raw = new();
+        public TaskSystem()
+        {
+            GameMain.ProductDisplayPhysics.SelectionStarted += OnStudySelectionStarted;
+            GameMain.ProductDisplayPhysics.SelectionEnded += OnStudySelectionEnded;
+            UnityEngine.Time.realtimeSinceStartupAsDouble = 0;
+        }
+        public void Tick(double seconds)
+        {
+            UnityEngine.Time.realtimeSinceStartupAsDouble = seconds;
+            ConfirmStableStudyGrabs(seconds);
+        }
+        public void ConfirmAtAdmission(double observedAt) => ConfirmStableStudyGrabs(observedAt);
+        public void Dispose()
+        {
+            GameMain.ProductDisplayPhysics.SelectionStarted -= OnStudySelectionStarted;
+            GameMain.ProductDisplayPhysics.SelectionEnded -= OnStudySelectionEnded;
+        }
+        private bool TryGetStudyAttemptContext(out string token, out int taskId)
+        { token = Token; taskId = TaskId; return token != null; }
+        private bool TryGetCurrentStudyTarget(out TaskVo target) { target = default; return true; }
+        private void ReportQuestStableGrab(string token, int task, int id, string hand, double start, double observedAt) =>
+            Reports.Add((token, task, id, hand, start, observedAt));
+        private void ReportQuestGrabCandidate(string token, int task, int id, string hand, double start, bool ended) =>
+            Raw.Add((id, hand, start, ended));
+    }
     public sealed class ProductMovementRecorder
     {
         public static ProductMovementRecorder Instance => null;

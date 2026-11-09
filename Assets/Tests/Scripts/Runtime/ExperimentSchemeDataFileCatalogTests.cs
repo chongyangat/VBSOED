@@ -40,6 +40,8 @@ namespace Project.Test
             CreateFile("HandPalmWrist_20260901_140356.csv");
             CreateFile("HandPalmWrist_20260901_140356.summary.json");
             CreateFile("ProductMovement_20260901_140356.csv");
+            CreateFile("StudyTaskEvents_20260901_140356.csv");
+            CreateFile("NetworkPerformance_20260901_140356.csv");
             CreateFile("QuestPose_ignored.tmp");
 
             var files = ExperimentSchemeDataFileCatalog.CollectExisting(
@@ -52,7 +54,8 @@ namespace Project.Test
                     ExperimentSchemeDataFileCatalog.QuestPoseType,
                     ExperimentSchemeDataFileCatalog.HandPalmWristType,
                     ExperimentSchemeDataFileCatalog.HandPalmWristSummaryType,
-                    ExperimentSchemeDataFileCatalog.ProductMovementType
+                    ExperimentSchemeDataFileCatalog.ProductMovementType,
+                    ExperimentSchemeDataFileCatalog.StudyTaskEventsType
                 },
                 files.Select(file => file.Type).ToArray());
             Assert.That(

@@ -27,6 +27,52 @@ namespace GameLogic
         [SyncVar] public int LastStudySettledProductId = -1;
         [SyncVar] public bool LastStudySettlementFailed;
         private readonly HashSet<int> m_StudySettledProductIds = new HashSet<int>();
+        public event Action<string, TaskVo, int, QuestTrialObservation> QuestTrialMark;
+        // TrySubmitStudyBasketAttempt archives with a synchronous server-side OP_SET.
+        // Expose its source stamp only during that callback.
+        public QuestTrialStamp SettlingQuestStamp { get; private set; }
+
+        [Command(requiresAuthority = false)]
+        public void ReportQuestTrialMark(string token, int taskId, int sequence, QuestTrialObservation mark)
+        {
+            if (string.IsNullOrEmpty(token) || token != ResearchRoundToken || !mark.Stamp.IsValid
+                || sequence < 1 || sequence > m_TaskList.Count) return;
+            TaskVo task = m_TaskList[sequence - 1];
+            if (task.id != taskId || task.GroupId != ResearchStudyV4Rules.GroupId) return;
+            bool menu = mark.Kind == QuestTrialMarker.MenuOpened || mark.Kind == QuestTrialMarker.MenuClosed
+                || mark.Kind == QuestTrialMarker.MenuBaseline;
+            if (!menu && (!ResearchStudyV4Rules.TryGetCurrentTarget(m_TaskList, out TaskVo current)
+                || current.id != taskId)) return;
+            bool grab = mark.Kind == QuestTrialMarker.StableGrab || mark.Kind == QuestTrialMarker.GrabSelect
+                || mark.Kind == QuestTrialMarker.GrabEndedBeforeConfirmation;
+            if (grab && (mark.ProductId < 0 || !task.MatchesTarget(mark.ProductId)
+                || mark.GrabStartUs < 0 || mark.GrabStartUs > mark.Stamp.QuestUs)) return;
+            QuestTrialMark?.Invoke(token, task, sequence, mark);
+        }
+
+        public void SubmitTimedStudyBasketAttempt(string token, int taskId, int productId, double questSeconds)
+        {
+            int index = m_TaskList.FindIndex(task => task.id == taskId);
+            if (index >= 0) CmdTimedStudyBasketAttempt(token, index + 1, taskId, productId, QuestTrialStamp.Capture(questSeconds));
+        }
+
+        [Command(requiresAuthority = false)]
+        private void CmdTimedStudyBasketAttempt(string token, int sequence, int taskId, int productId, QuestTrialStamp stamp)
+        {
+            if (!TrySubmitTimedStudyBasketAttempt(token, sequence, taskId, productId, stamp))
+                Log.Warning("[StudyQueue] Rejected basket attempt: task=" + taskId + ", product=" + productId);
+        }
+
+        public bool TrySubmitTimedStudyBasketAttempt(string token, int sequence, int taskId, int productId, QuestTrialStamp stamp)
+        {
+            if (sequence < 1 || sequence > m_TaskList.Count || m_TaskList[sequence - 1].id != taskId) return false;
+            SettlingQuestStamp = stamp;
+            try
+            {
+                return TrySubmitStudyBasketAttempt(token, taskId, productId);
+            }
+            finally { SettlingQuestStamp = default; }
+        }
 
         public void SetResearchRoundToken(string token)
         {

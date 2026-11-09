@@ -79,6 +79,8 @@ namespace GameMain
                     CoreUtils.DrawFullScreen(cmd, m_Material, m_Properties);
                 }
                 context.ExecuteCommandBuffer(cmd);
+                if (brightness <= 0f)
+                    QuestStudyPalmMenu.MarkBlackedOut(renderingData.cameraData.camera);
                 CommandBufferPool.Release(cmd);
             }
 

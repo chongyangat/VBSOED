@@ -34801,6 +34801,7 @@ GameObject:
   - component: {fileID: 2660576616321835960}
   - component: {fileID: 7471772059461416476}
   - component: {fileID: 204457193112674708}
+  - component: {fileID: 8776084101459897950}
   m_Layer: 4
   m_Name: CanvasMenu
   m_TagString: Untagged
@@ -41285,9 +41286,9 @@ MonoBehaviour:
   _whenSelected:
     m_PersistentCalls:
       m_Calls:
-      - m_Target: {fileID: 4463881705501505741}
-        m_TargetAssemblyTypeName: UnityEngine.GameObject, UnityEngine
-        m_MethodName: SetActive
+      - m_Target: {fileID: 8776084101459897950}
+        m_TargetAssemblyTypeName: GameMain.QuestStudyPalmMenu, GameMain.Runtime
+        m_MethodName: SetVisibleFromGesture
         m_Mode: 6
         m_Arguments:
           m_ObjectArgument: {fileID: 0}
@@ -41300,9 +41301,9 @@ MonoBehaviour:
   _whenUnselected:
     m_PersistentCalls:
       m_Calls:
-      - m_Target: {fileID: 4463881705501505741}
-        m_TargetAssemblyTypeName: UnityEngine.GameObject, UnityEngine
-        m_MethodName: SetActive
+      - m_Target: {fileID: 8776084101459897950}
+        m_TargetAssemblyTypeName: GameMain.QuestStudyPalmMenu, GameMain.Runtime
+        m_MethodName: SetVisibleFromGesture
         m_Mode: 6
         m_Arguments:
           m_ObjectArgument: {fileID: 0}
@@ -41312,6 +41313,18 @@ MonoBehaviour:
           m_StringArgument: 
           m_BoolArgument: 0
         m_CallState: 2
+--- !u!114 &8776084101459897950
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4463881705501505741}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5616825d12ec482195e3f3892eaa465b, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
 --- !u!1 &5587095881620539835
 GameObject:
   m_ObjectHideFlags: 0

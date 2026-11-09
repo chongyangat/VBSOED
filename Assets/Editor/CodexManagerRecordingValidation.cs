@@ -113,6 +113,21 @@ namespace Codex.Editor
                 // No Awake/Start network lifecycle: inject this fixture-owned monitor into the production form.
                 Set(form, "m_PerformanceMonitor", monitor);
                 Set(form, "m_PerformanceMonitorInitialized", true);
+                path.text = Path.Combine(output, "PerformanceWithoutCsv");
+                record.isOn = true;
+                Require(Field<bool>(form, "m_FormalRecordingActive") &&
+                    (bool)monitorType.GetProperty("IsEnabled").GetValue(monitor),
+                    "The Performance toggle must still enable live monitoring.");
+                string monitoredSession = Field<string>(form, "m_CurrentSchemeFolderPath");
+                AssertFiles(monitoredSession, false);
+                Require(!(bool)monitorType.GetProperty("IsRecording").GetValue(monitor) &&
+                    !Field<bool>(form, "m_PerformanceRecordingPending"),
+                    "The default session must not open or retry the diagnostic CSV writer.");
+                record.isOn = false;
+                AssertFiles(monitoredSession, false);
+                report.AppendLine("PASS Performance enabled with default settings starts and stops formal recording without a NetworkPerformance CSV.");
+
+                Set(form, "m_WriteNetworkPerformanceCsv", true);
                 path.text = Path.Combine(output, "PerformanceWithoutClockSync");
                 Require(!Static<bool>(Find("GameMain.UDPClockSync"), "IsMeasurementReady"), "Fixture requires an unsynchronized clock.");
                 record.isOn = true;

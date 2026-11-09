@@ -9,7 +9,7 @@ namespace GameLogic
     /// <summary>
     /// 任务系统。
     /// </summary>
-    public class TaskSystem : BaseLogicSys<TaskSystem>
+    public partial class TaskSystem : BaseLogicSys<TaskSystem>
     {
         #region 同步
 
@@ -21,6 +21,70 @@ namespace GameLogic
         private string m_StudyAttemptToken;
         private int m_PendingStudyTaskId = -1;
         private readonly HashSet<int> m_SubmittedStudyProducts = new HashSet<int>();
+#if !MANAGER_SERVER
+        private string m_TimingToken;
+        private int m_TimingTaskId = -1;
+        private bool m_ReportedCue, m_ReportedGrab;
+
+        public void ReportQuestCuePresented(string token, int taskId) =>
+            ReportQuestMark(token, taskId, -1, false, "", -1, Time.realtimeSinceStartupAsDouble);
+        public void ReportQuestStableGrab(string token, int taskId, int productId, string hand,
+            double selectionStartSeconds, double confirmedAtSeconds) =>
+            ReportQuestMark(token, taskId, productId, true, hand, QuestTrialStamp.Microseconds(selectionStartSeconds), confirmedAtSeconds);
+
+        private void ReportQuestMark(string token, int taskId, int productId, bool grab, string hand, long startUs, double observedAt)
+        {
+            if (!TryGetStudyAttemptContext(out string activeToken, out int currentId)
+                || token != activeToken || taskId != currentId
+                || (grab && (!TryGetCurrentStudyTarget(out TaskVo current) || !current.MatchesTarget(productId)))) return;
+            if (m_TimingToken != token || m_TimingTaskId != taskId)
+            {
+                m_TimingToken = token;
+                m_TimingTaskId = taskId;
+                m_ReportedCue = m_ReportedGrab = false;
+            }
+            if (grab ? m_ReportedGrab : m_ReportedCue) return;
+            if (grab) m_ReportedGrab = true;
+            else m_ReportedCue = true;
+            SendQuestObservation(token, taskId, new QuestTrialObservation
+            {
+                Kind = grab ? QuestTrialMarker.StableGrab : QuestTrialMarker.CuePresented,
+                Stamp = QuestTrialStamp.Capture(observedAt), ProductId = productId, Hand = hand, GrabStartUs = startUs
+            });
+        }
+
+        public void ReportQuestMenuVisibility(string token, int taskId, bool open, bool initial) =>
+            ReportQuestMenu(token, taskId, open ? QuestTrialMarker.MenuOpened : QuestTrialMarker.MenuClosed, open, initial);
+
+        public void ReportQuestMenuBaseline(string token, int taskId, bool open, bool initial = false) =>
+            ReportQuestMenu(token, taskId, QuestTrialMarker.MenuBaseline, open, initial);
+
+        public void ReportQuestGrabCandidate(string token, int taskId, int productId, string hand, double selectedAtSeconds, bool ended)
+        {
+            long start = QuestTrialStamp.Microseconds(selectedAtSeconds);
+            SendQuestObservation(token, taskId, new QuestTrialObservation {
+                Kind = ended ? QuestTrialMarker.GrabEndedBeforeConfirmation : QuestTrialMarker.GrabSelect,
+                Stamp = QuestTrialStamp.Capture(ended ? Time.realtimeSinceStartupAsDouble : selectedAtSeconds),
+                ProductId = productId, Hand = hand, GrabStartUs = start
+            });
+        }
+
+        private void ReportQuestMenu(string token, int taskId, QuestTrialMarker kind, bool open, bool initial)
+        {
+            SendQuestObservation(token, taskId, new QuestTrialObservation
+            {
+                Kind = kind, Stamp = QuestTrialStamp.Capture(Time.realtimeSinceStartupAsDouble),
+                ProductId = -1, MenuOpen = open, InitialDisplay = initial
+            });
+        }
+
+        private void SendQuestObservation(string token, int taskId, QuestTrialObservation mark)
+        {
+            if (!TryBindSyncTaskList() || string.IsNullOrEmpty(token) || token != m_SyncTaskList.ResearchRoundToken) return;
+            int index = m_SyncTaskList.m_TaskList.FindIndex(task => task.id == taskId);
+            if (index >= 0) m_SyncTaskList.ReportQuestTrialMark(token, taskId, index + 1, mark);
+        }
+#endif
 #if MANAGER_SERVER
         // Research task completion is recorded from the authoritative SyncList
         // callback. A completed task can produce more than one OP_SET callback
@@ -90,8 +154,17 @@ namespace GameLogic
             if (actualProductId < 0 || !TryGetStudyAttemptContext(out string token, out int taskId)
                 || token != scannedRoundToken || taskId != scannedTaskId
                 || !m_SubmittedStudyProducts.Add(actualProductId)) return false;
+#if !MANAGER_SERVER
+            double basketTime = Time.realtimeSinceStartupAsDouble;
+            // PhysX can dispatch before OnUpdate. Test holds at this admission
+            // instant so sending the grab marker cannot delay the basket stamp.
+            ConfirmStableStudyGrabs(basketTime);
+            m_PendingStudyTaskId = taskId;
+            m_SyncTaskList.SubmitTimedStudyBasketAttempt(token, taskId, actualProductId, basketTime);
+#else
             m_PendingStudyTaskId = taskId;
             m_SyncTaskList.SubmitStudyBasketAttempt(token, taskId, actualProductId);
+#endif
             return true;
         }
 
@@ -115,6 +188,9 @@ namespace GameLogic
 
             m_SyncTaskList.m_TaskList.Callback -= OnTasksListChange;
             m_SyncTaskList.m_TaskList.Callback += OnTasksListChange;
+#if MANAGER_SERVER
+            m_SyncTaskList.QuestTrialMark += OnQuestTrialMark;
+#endif
             Log.Info($"可同步任务列表已找到，当前任务数：{m_SyncTaskList.m_TaskList.Count}。");
 
             // A UI query may bind first. Defer one broadcast to OnUpdate so other
@@ -153,6 +229,10 @@ namespace GameLogic
                         && (oldTask.Status & ETaskStatus.Archived) == 0
                         && (newTask.Status & ETaskStatus.Archived) != 0;
                     bool failed = settled && (newTask.Status & ETaskStatus.Failed) != 0;
+#if MANAGER_SERVER
+                    // Timestamp the authoritative SET before UI work or clearing the basket.
+                    long pcConfirmedUnixMs = settled ? System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : 0;
+#endif
                     if (settled)
                     {
                         // Keep physical products, but detach settled accounting from
@@ -166,7 +246,7 @@ namespace GameLogic
                     GameEvent.EventMgr.GetInterface<ITaskLogicEvent>().OnTaskUpdate(newTask);
 #if MANAGER_SERVER
                     if (!failed) RecordResearchCompletion(newTask);
-                    if (settled) RecordStudySettlement(newTask, index, failed);
+                    if (settled) RecordStudySettlement(newTask, index, failed, pcConfirmedUnixMs);
 #endif
                     if (settled) GameEvent.EventMgr.GetInterface<IActorLogicEvent>().OnSettlementCompleted();
                     break;
@@ -174,7 +254,23 @@ namespace GameLogic
         }
 
 #if MANAGER_SERVER
-        private void RecordStudySettlement(TaskVo task, int index, bool failed)
+        private void OnQuestTrialMark(string token, TaskVo task, int sequence, QuestTrialObservation mark)
+        {
+            var recorder = ProductMovementRecorder.ExistingInstance;
+            if (recorder == null || !recorder.IsRecording) return;
+            if (mark.Kind == QuestTrialMarker.CuePresented || mark.Kind == QuestTrialMarker.StableGrab)
+                recorder.RecordQuestTrialMark(token, task, sequence, mark.ProductId, mark.Stamp,
+                    mark.Kind == QuestTrialMarker.StableGrab, MainLogicSystem.ActiveStudyGroup,
+                    MainLogicSystem.ActiveStudyStartConfig, MainLogicSystem.ActiveStudyRound, mark.Hand, mark.GrabStartUs);
+            else if (mark.Kind == QuestTrialMarker.GrabSelect || mark.Kind == QuestTrialMarker.GrabEndedBeforeConfirmation)
+                recorder.RecordQuestGrabCandidate(token, task, sequence, mark, MainLogicSystem.ActiveStudyGroup,
+                    MainLogicSystem.ActiveStudyStartConfig, MainLogicSystem.ActiveStudyRound);
+            else
+                recorder.RecordQuestMenu(token, task, sequence, mark, MainLogicSystem.ActiveStudyGroup,
+                    MainLogicSystem.ActiveStudyStartConfig, MainLogicSystem.ActiveStudyRound);
+        }
+
+        private void RecordStudySettlement(TaskVo task, int index, bool failed, long pcConfirmedUnixMs)
         {
             if (!m_RecordedResearchSettlements.Add(task.id)) return;
             ProductMovementRecorder recorder = ProductMovementRecorder.ExistingInstance;
@@ -191,8 +287,9 @@ namespace GameLogic
             recorder?.RecordStudyEvent("TargetSettled", taskId: task.id, targetScope: task.TargetScope,
                 roundIndex: roundIndex, productId: actualProductId, success: success, reason: reason,
                 studyId: MainLogicSystem.StudyProtocolId, group: group, startConfig: startConfig);
-            recorder?.RecordResearchTaskSettlement(task, success, roundIndex, startConfig, group,
-                index + 1, actualProductId, failed ? "failed" : "success", reason);
+            recorder?.RecordQuestTrialSettlement(m_SyncTaskList.ResearchRoundToken, task, index + 1,
+                actualProductId, m_SyncTaskList.SettlingQuestStamp, success, reason, group, startConfig, roundIndex,
+                pcConfirmedUnixMs);
             if (failed)
                 recorder?.RecordStudyEvent("TargetFailed", taskId: task.id, productId: actualProductId,
                     targetScope: task.TargetScope, roundIndex: roundIndex, studyId: MainLogicSystem.StudyProtocolId,
@@ -476,6 +573,10 @@ namespace GameLogic
 
         override public void OnStart()
         {
+#if !MANAGER_SERVER
+            GameMain.ProductDisplayPhysics.SelectionStarted += OnStudySelectionStarted;
+            GameMain.ProductDisplayPhysics.SelectionEnded += OnStudySelectionEnded;
+#endif
 #if MANAGER_SERVER
             m_RecordedResearchTasks.Clear();
             m_RecordedResearchSettlements.Clear();
@@ -500,6 +601,9 @@ namespace GameLogic
         public override void OnUpdate()
         {
             TryBindSyncTaskList();
+#if !MANAGER_SERVER
+            if (m_StudyGrabs.Count > 0) ConfirmStableStudyGrabs(Time.realtimeSinceStartupAsDouble);
+#endif
             if (m_TaskListUpdatePending)
             {
                 m_TaskListUpdatePending = false;
@@ -509,6 +613,11 @@ namespace GameLogic
 
         public override void OnDestroy()
         {
+#if !MANAGER_SERVER
+            GameMain.ProductDisplayPhysics.SelectionStarted -= OnStudySelectionStarted;
+            GameMain.ProductDisplayPhysics.SelectionEnded -= OnStudySelectionEnded;
+            m_StudyGrabs.Clear();
+#endif
             GameEvent.RemoveEventListener<TaskVo>(ITaskLogicEvent_Event.Add, Add);
             GameEvent.RemoveEventListener<List<TaskVo>>(ITaskLogicEvent_Event.AddList, AddList);
             GameEvent.RemoveEventListener<int, int>(ITaskLogicEvent_Event.UpdateProgress, UpdateProgress);
@@ -528,6 +637,9 @@ namespace GameLogic
             if (m_SyncTaskList != null)
             {
                 m_SyncTaskList.m_TaskList.Callback -= OnTasksListChange;
+#if MANAGER_SERVER
+                m_SyncTaskList.QuestTrialMark -= OnQuestTrialMark;
+#endif
             }
 
             m_SyncTaskList = null;
