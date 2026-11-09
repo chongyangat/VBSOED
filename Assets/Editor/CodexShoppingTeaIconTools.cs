@@ -20,8 +20,9 @@ namespace Codex.Editor
         private readonly struct TeaCue
         {
             public readonly string Prefab, Icon, Texture;
-            public TeaCue(string prefab, string icon, string texture)
-            { Prefab = prefab; Icon = icon; Texture = texture; }
+            public readonly int IconYaw;
+            public TeaCue(string prefab, string icon, string texture, int iconYaw = 0)
+            { Prefab = prefab; Icon = icon; Texture = texture; IconYaw = iconYaw; }
         }
 
         private static readonly TeaCue[] Teas =
@@ -45,8 +46,9 @@ namespace Codex.Editor
             // Sprite instead of an empty artwork placeholder.
             new TeaCue("Aoliao_yuanwei", "Aoliao_yuanwei", "Aoliao_yuanwei_base color.png"),
             new TeaCue("AdGai", "AdGai", "AD_MTL_base color.png"),
-            new TeaCue("haoliyou_yuanwei", "haoliyou_yuanwei", "Haoliyou_yuanwei_base color.png"),
-            new TeaCue("Tangdaren_rishi", "Tangdaren_rishi", "TangDa_rishi_base color.png"),
+            // Instances 95/96 face local -Z towards the aisle. The print on that face is sideways on the standing box.
+            new TeaCue("haoliyou_yuanwei", "haoliyou_yuanwei", "Haoliyou_yuanwei_base color.png", 180),
+            new TeaCue("Tangdaren_rishi", "Tangdaren_rishi", "TangDa_rishi_base color.png", 45),
             new TeaCue("TaiPing_congxiang", "TaiPing_congxiang", "taiping_xiangcong_base color.png"),
             new TeaCue("BaiChun_caomei", "BaiChun_caomei", "baichun_caomei_base color.png"),
             new TeaCue("BaiChun_qiaokeli", "BaiChun_qiaokeli", "baichun_qiaokeli_base color.png"),
@@ -87,9 +89,7 @@ namespace Codex.Editor
 
         public static void ExportResearchProductIcons()
         {
-            // Reviewed 2026-11-04 against 80 cardinal views plus 24 cup views.
-            // The cup's 45-degree view centers its brand and flavor illustration.
-            foreach (TeaCue cue in AdditionalProducts) ExportIcon(cue, cue.Icon == "Tangdaren_rishi" ? 45 : 0);
+            foreach (TeaCue cue in AdditionalProducts) ExportIcon(cue, cue.IconYaw);
         }
 
         [MenuItem("Tools/Codex/Export Color Correct Shopping Icons")]
