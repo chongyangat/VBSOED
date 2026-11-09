@@ -325,8 +325,11 @@ namespace GameLogic
                 }
                 if (QuestSystemEyeCalibrationGate.IsBusy)
                 {
-                    Log.Warning("Finish and exit Quest system eye calibration before starting Recording.");
-                    ShowRecordingStatus("Finish and exit Quest system eye calibration before Recording.", true);
+                    var systemCalibration = QuestSystemEyeCalibrationManager.Instance;
+                    systemCalibration?.RefreshHeadsetState();
+                    string detail = systemCalibration != null ? systemCalibration.DisplayMessage : "系统眼动校准正在进行。";
+                    Log.Warning("[ExperimentRecording] Recording blocked by Quest system eye calibration: " + detail);
+                    ShowRecordingStatus("请在系统眼动校准面板确认已返回实验，再点击录制。", true);
                     m_RecordToggle.SetIsOnWithoutNotify(false);
                     m_QuestSystemEyeCalibrationPanel?.ShowBlocked();
                     return;

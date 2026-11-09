@@ -5,6 +5,9 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using GameMain;
 using TMPro;
 using UnityEditor;
 using UnityEngine;
@@ -202,6 +205,8 @@ namespace Codex.Editor
                     "Eye startup failure must close the optional/per-product streams already opened.");
                 Invoke(gaze, "OnEnable"); gazeSubscribed = true;
                 report.AppendLine("PASS missing eye-writer subscription cannot leave a false active recording; visible reason and writer rollback verified.");
+                VerifyCalibrationRecordingGate(form, path, output, record, performance);
+                report.AppendLine("PASS active or unverified Quest calibration blocks both Performance settings; a verified manual return releases the gate and Record starts and stops normally.");
                 File.WriteAllText(Path.Combine(output, "validation.txt"), report.ToString());
                 Debug.Log("[ManagerRecordingValidation] " + report + "Output: " + output);
             }
@@ -251,6 +256,113 @@ namespace Codex.Editor
                 "; timer=" + Field<TextMeshProUGUI>(form, "m_RecordTime").text +
                 "; folder=" + Field<string>(form, "m_CurrentSchemeFolderPath");
         }
+
+#if MANAGER_SERVER
+        private static void VerifyCalibrationRecordingGate(Component form, TextMeshProUGUI path, string output,
+            Toggle record, Toggle performance)
+        {
+            Require(QuestSystemEyeCalibrationManager.Instance == null && !QuestSystemEyeCalibrationGate.IsBusy,
+                "An existing Quest calibration session must not be touched.");
+            var host = new GameObject("[Synthetic] System calibration lifecycle");
+            var manager = host.AddComponent<QuestSystemEyeCalibrationManager>();
+            try
+            {
+                if (QuestSystemEyeCalibrationManager.Instance == null) Invoke(manager, "Awake");
+                var adb = new CalibrationBackend();
+                path.text = Path.Combine(output, "AfterVerifiedQuestReturn");
+                Require(manager.Begin(adb, null) && manager.IsWaitingForStart && QuestSystemEyeCalibrationGate.IsBusy,
+                    "The unopened Start card should own the recording gate.");
+                foreach (bool enabled in new[] { true, false })
+                {
+                    performance.isOn = enabled;
+                    record.isOn = true;
+                    Require(!record.isOn && !Field<bool>(form, "m_FormalRecordingActive") &&
+                        !Directory.Exists(path.text), "A visible calibration must block recording before any session is created.");
+                }
+                adb.Visible = false;
+                PollCalibration(manager);
+                Require(QuestSystemEyeCalibrationGate.IsBusy, "One absent visibility sample must not release the gate.");
+                adb.VisibilityKnown = false;
+                PollCalibration(manager);
+                adb.VisibilityKnown = true;
+                PollCalibration(manager);
+                Require(QuestSystemEyeCalibrationGate.IsBusy && adb.Probes == 0,
+                    "An unknown sample must reset the two-sample absence check.");
+                PollCalibration(manager);
+                Require(QuestSystemEyeCalibrationGate.IsBusy && adb.Probes > 0 && adb.Restores == 0,
+                    "The disappeared Start card must wait for passive verification of the original experiment.");
+                adb.InExperiment = true;
+                for (int i = 0; i < 3 && QuestSystemEyeCalibrationGate.IsBusy; ++i) PollCalibration(manager);
+                Require(!QuestSystemEyeCalibrationGate.IsBusy && adb.Restores == 0 && !record.isOn,
+                    "A verified manual return must release the gate without launching an app or starting recording.");
+                Set(form, "m_WriteNetworkPerformanceCsv", false);
+                performance.isOn = true;
+                record.isOn = true;
+                Require(record.isOn && Field<bool>(form, "m_FormalRecordingActive"),
+                    "The same Performance/Record control should work after the confirmed return.");
+                string session = Field<string>(form, "m_CurrentSchemeFolderPath");
+                record.isOn = false;
+                AssertFiles(session, false);
+
+                adb.Visible = true;
+                adb.InExperiment = false;
+                Require(manager.Begin(adb, null), "A later calibration can acquire a fresh owner token.");
+                manager.StartCalibration();
+                Require(manager.IsWaitingForExit, "A successful remote Start must supervise calibration exit.");
+                adb.FailedOutcome = true;
+                PollCalibration(manager);
+                Require(QuestSystemEyeCalibrationGate.IsBusy && manager.DisplayMessage.Contains("失败"),
+                    "A failure observed on the headset must remain visible and keep the gate while calibration is open.");
+                adb.Visible = false;
+                PollCalibration(manager);
+                PollCalibration(manager);
+                Require(QuestSystemEyeCalibrationGate.IsBusy && manager.ReturnFailed && adb.Restores == 1,
+                    "An unsuccessful return must keep the current session locked.");
+                adb.InExperiment = true;
+                for (int i = 0; i < 3 && QuestSystemEyeCalibrationGate.IsBusy; ++i) PollCalibration(manager);
+                Require(!QuestSystemEyeCalibrationGate.IsBusy && adb.Restores == 1 && !record.isOn &&
+                    manager.DisplayMessage.Contains("失败"),
+                    "Manually returning from a failed calibration should unlock and retain the failed outcome.");
+            }
+            finally
+            {
+                Invoke(manager, "OnDestroy");
+                Object.DestroyImmediate(host);
+            }
+        }
+
+        private static void PollCalibration(QuestSystemEyeCalibrationManager manager)
+        {
+            Set(manager, "m_NextQuery", 0f);
+            Invoke(manager, "Update");
+        }
+
+        private sealed class CalibrationBackend : IQuestSystemEyeCalibrationRemoteInputAdb,
+            IQuestSystemEyeCalibrationReturnProbe
+        {
+            public bool Visible = true, VisibilityKnown = true, InExperiment, FailedOutcome;
+            public int Restores, Probes;
+            public Task<QuestSystemEyeCalibrationResult> StartAsync(CancellationToken token) =>
+                Task.FromResult(new QuestSystemEyeCalibrationResult
+                    { Success = true, Serial = "fixture", ReturnComponent = "fixture/experiment" });
+            public Task<QuestSystemEyeCalibrationResult> SendStartAsync(string serial, CancellationToken token) =>
+                Task.FromResult(new QuestSystemEyeCalibrationResult { Success = true, AutoStartConfirmed = true });
+            public Task<QuestSystemEyeCalibrationResult> TryConfirmAsync(string serial, CancellationToken token) =>
+                Task.FromResult(new QuestSystemEyeCalibrationResult { CalibrationFailureDetected = FailedOutcome });
+            public Task<QuestSystemEyeCalibrationVisibilityResult> QueryVisibilityAsync(string serial, CancellationToken token) =>
+                Task.FromResult(new QuestSystemEyeCalibrationVisibilityResult { Success = VisibilityKnown, IsVisible = Visible });
+            public Task<QuestSystemEyeCalibrationResult> RestoreExperimentAsync(string serial, string component, CancellationToken token)
+            {
+                Restores++;
+                return Task.FromResult(new QuestSystemEyeCalibrationResult { Success = InExperiment });
+            }
+            public Task<QuestSystemEyeCalibrationResult> ProbeExperimentReturnAsync(string serial, string component, CancellationToken token)
+            {
+                Probes++;
+                return Task.FromResult(new QuestSystemEyeCalibrationResult { Success = InExperiment });
+            }
+        }
+#endif
 
         private sealed class FixtureLogHelper : GameFramework.GameFrameworkLog.ILogHelper
         {

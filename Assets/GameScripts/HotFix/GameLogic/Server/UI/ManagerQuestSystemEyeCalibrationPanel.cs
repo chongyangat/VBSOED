@@ -148,7 +148,8 @@ namespace GameLogic
             m_StartCalibration.gameObject.SetActive(waitingForStart || startingCalibration);
             m_StartCalibration.interactable = waitingForStart && !startingCalibration;
             m_StartCalibrationLabel.text = startingCalibration ? "正在发送 Start…" : "Start 校准";
-            m_Check.gameObject.SetActive(manager != null && (manager.IsWaitingForExit || manager.ReturnFailed));
+            m_Check.gameObject.SetActive(manager != null && (waitingForStart || manager.IsWaitingForExit || manager.ReturnFailed));
+            m_Check.interactable = !startingCalibration;
             m_CheckLabel.text = manager != null && manager.ReturnFailed ? "重试返回" : "检查状态";
             ManagerOperatorPanelLayout.FitLauncher((RectTransform)m_Launcher.transform, 0);
             ManagerOperatorPanelLayout.FitPopup(m_Rect, new Vector2(420f, 142f), 0);

@@ -284,6 +284,7 @@ internal static class Program
         Check(confirmation.Success && confirmation.ConfirmationUiDetected && confirmation.ConfirmationConfirmed,
             "completion confirmation is sent only for the uniquely identified exit-confirmation control");
         confirmRunner.Complete();
+        await FailedCalibrationChecks();
 
         var fallback = new FakeRunner();
         fallback.Add(new[] { "devices", "-l" }, Ok("List of devices attached\nPRO123 device\n"));
@@ -494,6 +495,22 @@ internal static class Program
         Check(restored.Success && restored.ReturnComponent == ExperimentComponent, "restore only succeeds after captured component is resumed and visible");
         success.Complete();
 
+        var passive = new FakeRunner();
+        var passiveBackend = await StartedBackend(passive);
+        passive.Add(DumpArguments(), Ok(HomeForeground()));
+        Check(!(await passiveBackend.ProbeExperimentReturnAsync("PRO123", ExperimentComponent, CancellationToken.None)).Success,
+            "passive recheck leaves a background experiment in place");
+        string menu = Snapshot(Record(ExperimentComponent, "RESUMED", "true"),
+            Record(QuestSystemEyeCalibrationAdb.SystemMenuActivity, "RESUMED", "true", "menu", 2));
+        passive.Add(DumpArguments(), Ok(menu));
+        passive.Add(CalibrationInputArguments, Ok(SystemMenuInputDump()));
+        Check(!(await passiveBackend.ProbeExperimentReturnAsync("PRO123", ExperimentComponent, CancellationToken.None)).Success,
+            "visible Quest pause menu cannot unlock recording even when Android lists Unity as resumed");
+        passive.Add(DumpArguments(), Ok(ExperimentForeground()));
+        Check((await passiveBackend.ProbeExperimentReturnAsync("PRO123", ExperimentComponent, CancellationToken.None)).Success,
+            "passive recheck confirms the actual captured experiment after its menu closes");
+        passive.Complete();
+
         var menuDismissed = new FakeRunner();
         var menuDismissedBackend = await StartedBackend(menuDismissed);
         menuDismissed.Add(DumpArguments(), Ok(Snapshot(
@@ -680,6 +697,57 @@ internal static class Program
         " text=\"Calibration was successful\" enabled=\"true\" clickable=\"false\" bounds=\"[0,0][1000,625]\">" +
         "<node class=\"android.widget.Button\" resource-id=\"journey:calibration-nux$exit-confirmation:exit-button\"" +
         " content-desc=\"Confirm\" text=\"\" enabled=\"true\" clickable=\"true\" bounds=\"[250,373][435,423]\"/></node></hierarchy>";
+    private static async Task FailedCalibrationChecks()
+    {
+        string failure = CalibrationUiWithConfirm().Replace("Calibration was successful", "Eye tracking calibration failed");
+        string chineseFailure = CalibrationUiWithConfirm().Replace("Calibration was successful", "眼动校准失败，请重试");
+        string ambiguousExit = CalibrationUiWithConfirm().Replace("Calibration was successful", "");
+        foreach (string xml in new[] { failure, chineseFailure })
+        {
+            Check(QuestSystemEyeCalibrationAdb.HasCalibrationFailureMarker(xml),
+                "recognizes an explicit failed calibration");
+            Check(QuestSystemEyeCalibrationAdb.ParseCalibrationConfirmTarget(xml) == null,
+                "a failed page with a recognizable exit control cannot auto-confirm");
+        }
+        foreach (string xml in new[] { CalibrationUiWithConfirm(), CalibrationUiWithoutConfirm(), CalibrationUiWithGenericDone() })
+            Check(!QuestSystemEyeCalibrationAdb.HasCalibrationFailureMarker(xml),
+                "progress, success and an unlabeled outcome must not be reported as failure");
+
+        var runner = new FakeRunner();
+        var backend = Backend(runner);
+        void QueueResultPage(string xml)
+        {
+            runner.Add(CalibrationInputArguments, Ok(CalibrationInputDump()));
+            QueueXml(xml);
+        }
+        void QueueXml(string xml)
+        {
+            runner.Add(CalibrationUiDumpArguments, Ok("UI hierchary dumped to: /sdcard/mosaic_calibration_ui.xml"));
+            runner.Add(CalibrationUiReadArguments, Ok(xml));
+            runner.Add(CalibrationUiRemoveArguments, Ok(""));
+        }
+        QueueResultPage(failure);
+        var rejected = await backend.TryConfirmAsync("PRO123");
+        Check(rejected.CalibrationFailureDetected && !rejected.ConfirmationConfirmed,
+            "explicit failure reaches the operator without an auto-click");
+        QueueResultPage(ambiguousExit);
+        var uncertain = await backend.TryConfirmAsync("PRO123");
+        Check(!uncertain.ConfirmationConfirmed, "a later unlabeled exit cannot convert the failed attempt into success");
+        QueueResultPage(CalibrationUiWithConfirm());
+        runner.Add(AutoStartTapArguments, Ok(""));
+        QueueXml(CalibrationUiWithoutConfirm());
+        var recovered = await backend.TryConfirmAsync("PRO123");
+        Check(recovered.ConfirmationConfirmed && !recovered.CalibrationFailureDetected,
+            "an explicitly successful retry can auto-confirm normally");
+        QueueResultPage(CalibrationUiWithConfirm());
+        runner.Add(AutoStartTapArguments, Ok(""));
+        QueueXml(chineseFailure);
+        var failedAfterTap = await backend.TryConfirmAsync("PRO123");
+        Check(failedAfterTap.CalibrationFailureDetected && !failedAfterTap.ConfirmationConfirmed,
+            "a failed post-tap outcome cannot be recorded as confirmed");
+        runner.Complete();
+    }
+
     private static string CalibrationUiWithGenericDone() =>
         "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy>" +
         "<node class=\"android.widget.Button\" resource-id=\"guidebook:calibration-nux$mirroring:button$done1\"" +

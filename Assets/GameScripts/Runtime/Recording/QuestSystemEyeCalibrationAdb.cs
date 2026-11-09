@@ -33,6 +33,14 @@ namespace GameMain
         Task<QuestSystemEyeCalibrationResult> TryConfirmAsync(string serial, CancellationToken cancellationToken);
     }
 
+    // A passive check must never start an activity or inject input. Older
+    // backends can still provide only the explicit return operation.
+    public interface IQuestSystemEyeCalibrationReturnProbe
+    {
+        Task<QuestSystemEyeCalibrationResult> ProbeExperimentReturnAsync(string serial, string returnComponent,
+            CancellationToken cancellationToken);
+    }
+
     public sealed class QuestSystemEyeCalibrationResult
     {
         public bool Success { get; set; }
@@ -50,6 +58,7 @@ namespace GameMain
         public bool AutoStartCommandSucceeded { get; set; }
         public bool AutoStartConfirmed { get; set; }
         public string AutoStartMessage { get; set; }
+        public bool CalibrationFailureDetected { get; set; }
         public bool ConfirmationUiDetected { get; set; }
         public bool ConfirmationCommandSucceeded { get; set; }
         public bool ConfirmationConfirmed { get; set; }
@@ -70,7 +79,7 @@ namespace GameMain
     /// Starting the system activity does not prove that the participant completed calibration.
     /// </summary>
     public sealed class QuestSystemEyeCalibrationAdb : IQuestSystemEyeCalibrationAutoStartAdb,
-        IQuestSystemEyeCalibrationRemoteInputAdb
+        IQuestSystemEyeCalibrationRemoteInputAdb, IQuestSystemEyeCalibrationReturnProbe
     {
         internal const string CalibrationComponent = "com.oculus.guidebook/.CalibrationNuxActivity";
         internal const string ExperimentPackagePrefix = "com.AovisVision.VisualBehaviorSimulationOfEyeDisease.User";
@@ -93,6 +102,9 @@ namespace GameMain
         private readonly int processTimeoutMilliseconds;
         private readonly Func<string, string[], int, CancellationToken, Task<AdbProcessResult>> run;
         private string resolvedAdbPath;
+        // After an explicit failure, a generic exit button can dismiss the failure
+        // page. Resume automatic confirmation only on a later positive result page.
+        private bool requireSuccessMarkerAfterFailure;
         private readonly object captureGate = new object();
         private CapturedExperiment capturedExperiment;
 
@@ -121,6 +133,7 @@ namespace GameMain
 
         public async Task<QuestSystemEyeCalibrationResult> StartAsync(CancellationToken cancellationToken, bool autoStart)
         {
+            requireSuccessMarkerAfterFailure = false;
             string serial = null;
             string returnComponent = null;
             bool autoStartCommandSucceeded = false;
@@ -299,7 +312,10 @@ namespace GameMain
 
                 CalibrationConfirmObservation observation = await FindCalibrationConfirmTargetAsync(adb, serial,
                     cancellationToken).ConfigureAwait(false);
-                if (!observation.Readable || observation.Target == null)
+                if (observation.FailureText != null)
+                    return ObserveCalibrationFailure(serial, observation.FailureText, false);
+                if (!observation.Readable || observation.Target == null ||
+                    (requireSuccessMarkerAfterFailure && !observation.SuccessMarker))
                     return ConfirmationResult(serial, false, false, false,
                         observation.Readable
                             ? "尚未识别到唯一可点击的校准完成确认按钮，暂不发送输入。"
@@ -318,6 +334,8 @@ namespace GameMain
                 await Task.Delay(300, cancellationToken).ConfigureAwait(false);
                 CalibrationConfirmObservation remaining = await FindCalibrationConfirmTargetAsync(adb, serial,
                     cancellationToken).ConfigureAwait(false);
+                if (remaining.FailureText != null)
+                    return ObserveCalibrationFailure(serial, remaining.FailureText, true);
                 bool confirmed = remaining.Readable && remaining.Target == null;
                 return ConfirmationResult(serial, true, true, confirmed,
                     confirmed
@@ -333,14 +351,30 @@ namespace GameMain
             }
         }
 
+        private QuestSystemEyeCalibrationResult ObserveCalibrationFailure(string serial, string detail, bool sentInput)
+        {
+            requireSuccessMarkerAfterFailure = true;
+            return new QuestSystemEyeCalibrationResult
+            {
+                Serial = serial,
+                CalibrationFailureDetected = true,
+                ConfirmationCommandSucceeded = sentInput,
+                ConfirmationMessage = "Quest 眼动校准失败（" + detail + "）。请由实验人员决定重试或退出。"
+            };
+        }
+
         private async Task<CalibrationConfirmObservation> FindCalibrationConfirmTargetAsync(string adb,
             string serial, CancellationToken cancellationToken)
         {
             string xml = await ReadUiAutomatorXmlAsync(adb, serial, cancellationToken).ConfigureAwait(false);
+            string failure = ReadCalibrationFailureText(xml);
+            bool successMarker = failure == null && HasCalibrationCompletionMarker(xml);
             return new CalibrationConfirmObservation
             {
                 Readable = !string.IsNullOrWhiteSpace(xml),
-                Target = ParseCalibrationConfirmTarget(xml)
+                FailureText = failure,
+                SuccessMarker = successMarker,
+                Target = failure != null ? null : ParseCalibrationConfirmTarget(xml, successMarker)
             };
         }
 
@@ -359,7 +393,35 @@ namespace GameMain
             return IsCommandSuccessful(read) ? read.StandardOutput : null;
         }
 
-        internal static CalibrationConfirmTarget ParseCalibrationConfirmTarget(string xml)
+        // Match an explicit calibration outcome. Retry controls alone also appear
+        // on the successful mirroring page. Only inspect actual UI attributes.
+        internal static bool HasCalibrationFailureMarker(string xml) => ReadCalibrationFailureText(xml) != null;
+
+        private static string ReadCalibrationFailureText(string xml)
+        {
+            if (string.IsNullOrWhiteSpace(xml)) return null;
+            const string failure =
+                @"\bcalibration[\s:_-]*(?:(?:was|is|has)[\s:_-]+)?(?:failed|failure|unsuccessful)\b|" +
+                @"\bcalibration\s+(?:was\s+not\s+successful|did\s+not\s+(?:succeed|complete)|could\s+not\s+be\s+completed)\b|" +
+                @"\b(?:unable\s+to|failed\s+to|could(?:\s+not|n['’]t))\s+(?:calibrate\b|complete\s+(?:the\s+|eye[- ]tracking\s+)*calibration\b)|" +
+                @"(?:校准|校準|校正)[^""<>。；;]{0,10}(?:失败|失敗|未成功|不成功|未通过|未通過|未能完成)|" +
+                @"(?:无法|無法|未能)(?:完成)?(?:眼动追踪|眼動追蹤|眼动|眼動)?(?:校准|校準|校正)";
+            Match match = Regex.Match(xml, @"\b(?:text|content-desc|resource-id)=""(?<detail>[^""]*(?:" + failure + @")[^""]*)""",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (!match.Success) return null;
+            string detail = System.Net.WebUtility.HtmlDecode(match.Groups["detail"].Value).Replace('\r', ' ').Replace('\n', ' ').Trim();
+            return detail.Length <= 160 ? detail : detail.Substring(0, 160);
+        }
+
+        private static bool HasCalibrationCompletionMarker(string xml) =>
+            !string.IsNullOrEmpty(xml) && Regex.IsMatch(xml,
+                @"calibration\s+(?:was\s+successful|is\s+complete|complete)|calibrationSuccess|校准[^""<]{0,12}(?:成功|完成)",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        internal static CalibrationConfirmTarget ParseCalibrationConfirmTarget(string xml) =>
+            HasCalibrationFailureMarker(xml) ? null : ParseCalibrationConfirmTarget(xml, HasCalibrationCompletionMarker(xml));
+
+        private static CalibrationConfirmTarget ParseCalibrationConfirmTarget(string xml, bool hasSuccessMarker)
         {
             if (string.IsNullOrWhiteSpace(xml)) return null;
             var matches = new List<CalibrationConfirmTarget>();
@@ -376,9 +438,6 @@ namespace GameMain
                 // mirroring pages also contain enabled/clickable Done buttons.
                 bool isExitConfirmation = Regex.IsMatch(line,
                     "(?:resource-id|content-desc)=\"journey:calibration-nux\\$exit-confirmation:exit-button\"",
-                    RegexOptions.IgnoreCase);
-                bool hasSuccessMarker = Regex.IsMatch(xml,
-                    "calibration\\s+(?:was\\s+successful|is\\s+complete|complete)|calibrationSuccess|校准[^\"<]{0,12}(?:成功|完成)",
                     RegexOptions.IgnoreCase);
                 string resourceId = ReadNodeAttribute(line, "resource-id");
                 string contentDescription = ReadNodeAttribute(line, "content-desc");
@@ -599,7 +658,8 @@ namespace GameMain
 
         private sealed class CalibrationConfirmObservation
         {
-            internal bool Readable;
+            internal bool Readable, SuccessMarker;
+            internal string FailureText;
             internal CalibrationConfirmTarget Target;
         }
 
@@ -608,8 +668,16 @@ namespace GameMain
             internal int DisplayId;
         }
 
-        public async Task<QuestSystemEyeCalibrationResult> RestoreExperimentAsync(string serial, string returnComponent,
-            CancellationToken cancellationToken = default)
+        public Task<QuestSystemEyeCalibrationResult> RestoreExperimentAsync(string serial, string returnComponent,
+            CancellationToken cancellationToken = default) =>
+            CheckExperimentReturnAsync(serial, returnComponent, true, cancellationToken);
+
+        public Task<QuestSystemEyeCalibrationResult> ProbeExperimentReturnAsync(string serial, string returnComponent,
+            CancellationToken cancellationToken) =>
+            CheckExperimentReturnAsync(serial, returnComponent, false, cancellationToken);
+
+        private async Task<QuestSystemEyeCalibrationResult> CheckExperimentReturnAsync(string serial, string returnComponent,
+            bool allowLaunch, CancellationToken cancellationToken)
         {
             try
             {
@@ -628,10 +696,13 @@ namespace GameMain
                 bool originalInstance;
                 if (CheckRestoreState(beforeRestore, capture, false, out originalInstance))
                 {
-                    string menuMessage = await DismissSystemMenuIfVisibleAsync(adb, serial, beforeRestore,
-                        capture, cancellationToken).ConfigureAwait(false);
+                    string menuMessage = await CheckSystemMenuDismissedAsync(adb, serial, beforeRestore,
+                        cancellationToken).ConfigureAwait(false);
                     return Restored(serial, component, !originalInstance, menuMessage);
                 }
+
+                if (!allowLaunch)
+                    throw new InvalidOperationException("原实验应用尚未回到头显前台。请返回实验，或在 PC 点击“重试返回”。");
 
                 // The project's UnityPlayerActivity uses singleTask. NEW_TASK returns to its
                 // existing task. Never RESET_TASK_IF_NEEDED, CLEAR_TOP, CLEAR_TASK or -S.
@@ -650,8 +721,8 @@ namespace GameMain
                     string afterRestore = await ReadActivitiesAsync(adb, serial, cancellationToken).ConfigureAwait(false);
                     if (CheckRestoreState(afterRestore, capture, true, out originalInstance))
                     {
-                        string menuMessage = await DismissSystemMenuIfVisibleAsync(adb, serial, afterRestore,
-                            capture, cancellationToken).ConfigureAwait(false);
+                        string menuMessage = await CheckSystemMenuDismissedAsync(adb, serial, afterRestore,
+                            cancellationToken).ConfigureAwait(false);
                         return Restored(serial, component, !originalInstance, menuMessage);
                     }
                 }
@@ -675,8 +746,8 @@ namespace GameMain
             return snapshot.StandardOutput;
         }
 
-        private async Task<string> DismissSystemMenuIfVisibleAsync(string adb, string serial, string activitySnapshot,
-            CapturedExperiment capture, CancellationToken cancellationToken)
+        private async Task<string> CheckSystemMenuDismissedAsync(string adb, string serial, string activitySnapshot,
+            CancellationToken cancellationToken)
         {
             if (!HasVisibleSystemMenu(activitySnapshot)) return null;
 
