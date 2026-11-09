@@ -15,7 +15,7 @@ namespace GameLogic
     /// <summary>
     /// 管理主界面
     /// </summary>
-    public class ManagerMainForm : UIFormLogic
+    public partial class ManagerMainForm : UIFormLogic
     {
         #region 界面通用
 
@@ -379,26 +379,8 @@ namespace GameLogic
                 // 时钟同步和方案创建产生的日志都属于本次实验。
                 PrepareUnityLogArchive();
 
-                // 如果性能监控Toggle勾选，则启动性能监控
                 m_PerformanceMonitorRequested =
                     m_PerformanceMonitorToggle != null && m_PerformanceMonitorToggle.isOn;
-                if (m_PerformanceMonitorRequested)
-                {
-                    try
-                    {
-                        if (!StartPerformanceMonitor())
-                            throw new InvalidOperationException("Network performance monitor is unavailable.");
-                    }
-                    catch (Exception exception)
-                    {
-                        // Performance is an optional diagnostic stream, not a
-                        // prerequisite for eye, product, layout and pose capture.
-                        RunRecordingCleanup("partial performance initialization", StopPerformanceMonitorAndExport);
-                        m_PerformanceMonitorRequested = false;
-                        m_PerformanceRecordingWarning = "Performance unavailable; experiment data still recording.";
-                        Log.Error("[ExperimentRecording] Optional performance initialization failed; continuing core recording: " + exception);
-                    }
-                }
 
                 // Quest HMD, eyes and Palm/Wrist all use this same time mapping,
                 // so a fresh burst must not depend on the performance Toggle.
@@ -419,8 +401,7 @@ namespace GameLogic
                 m_FormalRecordingActive = false;
                 calibration?.AnnotateFormalRecording("RecordStopped", m_CurrentSchemeFolderPath);
                 validation?.AnnotateFormalRecording("RecordStopped", m_CurrentSchemeFolderPath);
-                // 停止性能监控并导出数据
-                StopPerformanceMonitorAndExport();
+                RunRecordingCleanup("performance", StopPerformanceMonitorAndExport);
                 // 停止商品运动数据录制
                 StopProductMovementRecorderAndExport();
                 // 停止 Quest 头显位姿录制
@@ -441,32 +422,41 @@ namespace GameLogic
             {
                 schemeEvent.SaveStart(m_SavedPathText.text);
                 if (string.IsNullOrEmpty(m_CurrentSchemeFolderPath) || !Directory.Exists(m_CurrentSchemeFolderPath))
-                    throw new IOException("The experiment session folder was not opened. See Player.log for details.");
+                    throw new IOException($"No experiment session folder was opened under {savePath}.");
                 if (m_ProductMovementRecorder == null || !m_ProductMovementRecorder.IsRecording ||
-                    m_QuestPoseRecorder == null || !m_QuestPoseRecorder.IsRecording ||
-                    m_HandRigidPoseWriter == null || !m_HandRigidPoseWriter.IsRecording ||
-                    !File.Exists(m_ProductMovementRecorder.LayoutEventFilePath) ||
-                    Directory.GetFiles(m_CurrentSchemeFolderPath, "*.vbsoedtd").Length != 1)
-                    throw new IOException("Required experiment files were not opened. See Player.log for details.");
+                    Directory.GetFiles(m_CurrentSchemeFolderPath, "ProductMovement_*.csv").Length != 1)
+                    throw new IOException($"ProductMovement writer did not start in {m_CurrentSchemeFolderPath}.");
+                if (!File.Exists(m_ProductMovementRecorder.LayoutEventFilePath))
+                    throw new IOException($"ProductLayoutEvents file is missing in {m_CurrentSchemeFolderPath}.");
+                if (!File.Exists(m_ProductMovementRecorder.StudyTaskEventFilePath))
+                    throw new IOException($"StudyTaskEvents file is missing in {m_CurrentSchemeFolderPath}.");
+                if (m_QuestPoseRecorder == null || !m_QuestPoseRecorder.IsRecording)
+                    throw new IOException($"QuestPose writer did not start in {m_CurrentSchemeFolderPath}.");
+                if (m_HandRigidPoseWriter == null || !m_HandRigidPoseWriter.IsRecording)
+                    throw new IOException($"HandPalmWrist writer did not start in {m_CurrentSchemeFolderPath}.");
+
+                int manifestCount = Directory.GetFiles(m_CurrentSchemeFolderPath, "*.vbsoedtd").Length;
+                if (manifestCount != 1)
+                    throw new IOException($"Expected one .vbsoedtd manifest in {m_CurrentSchemeFolderPath}, found {manifestCount}.");
                 var gazeWriters = UnityEngine.Object.FindObjectsOfType(typeof(GazeDataSaver));
-                if (gazeWriters.Length != 1 || !((GazeDataSaver)gazeWriters[0]).IsRecording ||
-                    Directory.GetFiles(m_CurrentSchemeFolderPath, "EyesTracking_*.csv").Length != 1)
-                    throw new IOException("The eye-data writer did not start. See Player.log for details.");
+                var gazeWriter = gazeWriters.Length == 1 ? (GazeDataSaver)gazeWriters[0] : null;
+                int eyeFileCount = Directory.GetFiles(m_CurrentSchemeFolderPath, "EyesTracking_*.csv").Length;
+                if (gazeWriter == null || !gazeWriter.IsRecording || eyeFileCount != 1)
+                {
+                    string fileName = string.Format(GameMain.Constant.File.EyesTrackingFile, Path.GetFileName(m_CurrentSchemeFolderPath));
+                    string reason = gazeWriter?.LastRecordingError;
+                    throw new IOException($"The eye-data writer did not start for {Path.Combine(m_CurrentSchemeFolderPath, fileName)}. " +
+                        $"Scene writers: {gazeWriters.Length}, active: {gazeWriter?.IsRecording == true}, eye CSV files: {eyeFileCount}." +
+                        (string.IsNullOrEmpty(reason) ? string.Empty : " " + reason));
+                }
                 calibration?.AnnotateFormalRecording("RecordStarted", m_CurrentSchemeFolderPath);
                 validation?.AnnotateFormalRecording("RecordStarted", m_CurrentSchemeFolderPath);
 
-                // Open the diagnostic stream with this session, including the
-                // pre-sync interval. Each row already carries clock validity.
-                if (ShouldRecordPerformanceCsv &&
-                    m_PerformanceMonitor != null &&
-                    !m_PerformanceMonitor.IsRecording &&
-                    string.IsNullOrEmpty(m_PendingPerformanceFolderPath))
-                {
-                    SchedulePerformanceRecording(m_CurrentSchemeFolderPath, "scheme-folder performance start fallback");
-                }
+                m_FormalRecordingActive = true;
+                if (m_PerformanceMonitorRequested)
+                    StartSessionPerformanceMonitor();
                 ShowRecordingStatus(m_PerformanceRecordingWarning ?? "Recording to: " + m_CurrentSchemeFolderPath,
                     !string.IsNullOrEmpty(m_PerformanceRecordingWarning));
-                m_FormalRecordingActive = true;
                 Log.Info("[ExperimentRecording] Recording active: " + m_CurrentSchemeFolderPath);
             }
             else
@@ -686,6 +676,25 @@ namespace GameLogic
             return false;
         }
         
+        // Optional diagnostics may use a separate CSV. Start them only once the
+        // experiment writers own the accepted session directory.
+        private void StartSessionPerformanceMonitor()
+        {
+            try
+            {
+                if (!StartPerformanceMonitor())
+                    throw new InvalidOperationException("Network performance monitor is unavailable.");
+                if (ShouldRecordPerformanceCsv)
+                    SchedulePerformanceRecording(m_CurrentSchemeFolderPath, "recording started");
+            }
+            catch (Exception exception)
+            {
+                RunRecordingCleanup("partial performance initialization", StopPerformanceMonitorAndExport);
+                m_PerformanceRecordingWarning = "Performance unavailable; experiment data still recording.";
+                Log.Warning("[ExperimentRecording] Optional performance unavailable: " + exception);
+            }
+        }
+
         /// <summary>
         /// 初始化商品运动数据录制器
         /// </summary>
@@ -1127,14 +1136,6 @@ namespace GameLogic
             m_CurrentSchemeFolderPath = folderPath;
             Log.Info($"ManagerMainForm: 方案文件夹已创建: {folderPath}");
             
-            // 实时录制开始录制到方案文件夹
-            if (ShouldRecordPerformanceCsv &&
-                m_PerformanceMonitor != null &&
-                m_PerformanceMonitor.IsEnabled)
-            {
-                SchedulePerformanceRecording(folderPath, "scheme folder created");
-            }
-            
             // 商品运动数据录制开始录制到方案文件夹
             // 确保已初始化
             if (!m_ProductMovementRecorderInitialized)
@@ -1146,8 +1147,10 @@ namespace GameLogic
             {
                 string csvPath = System.IO.Path.Combine(folderPath,
                     $"ProductMovement_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
-                m_ProductMovementRecorder.StartRecording(csvPath);
-                Log.Info($"ManagerMainForm: 开始商品运动数据录制: {csvPath}");
+                if (m_ProductMovementRecorder.StartRecording(csvPath))
+                    Log.Info($"ManagerMainForm: 开始商品运动数据录制: {csvPath}");
+                else
+                    Log.Error($"ManagerMainForm: 商品运动数据录制启动失败: {csvPath}");
             }
 
             InitializeQuestPoseRecorder();
@@ -1224,6 +1227,9 @@ namespace GameLogic
             {
                 Directory.CreateDirectory(savePath);
                 m_SavedPathText.text = savePath;
+#if MANAGER_SERVER && UNITY_STANDALONE_WIN && !UNITY_EDITOR
+                if (s_RecordingPlayerSelfTest) return true;
+#endif
                 PlayerPrefs.SetString(SAVED_PATH_KEY, savePath);
                 PlayerPrefs.Save();
                 return true;

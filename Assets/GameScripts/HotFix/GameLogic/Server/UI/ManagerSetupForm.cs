@@ -373,6 +373,9 @@ namespace GameLogic
             // Seed the existing gate; scene selection still requires all room players ready.
             var roomManager = GameMain.ASUNetworkRoomManager.singleton;
             OnUserReadyChange(roomManager != null && roomManager.allPlayersReady);
+#if MANAGER_SERVER && UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            ManagerMainForm.RunRecordingPlayerSelfTestIfRequested(OnEnterSupermarket);
+#endif
         }
 
         //public override void OnUpdate(float elapseSeconds, float realElapseSeconds)
