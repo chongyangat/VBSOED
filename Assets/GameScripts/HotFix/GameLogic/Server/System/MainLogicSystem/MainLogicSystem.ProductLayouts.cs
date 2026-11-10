@@ -133,11 +133,19 @@ namespace GameLogic
                             && message.studyId == m_LayoutRequest.studyId
                             && message.group == m_LayoutRequest.group
                             && message.startConfig == m_LayoutRequest.startConfig
-                            && message.roundIndex == m_LayoutRequest.roundIndex))
-                    && ((m_LayoutRequest.phase == "prepare" && message.phase == "ready")
+                            && message.roundIndex == m_LayoutRequest.roundIndex)))
+                {
+                    if ((m_LayoutRequest.phase == "prepare" && message.phase == "ready")
                         || (m_LayoutRequest.phase == "verify" && message.phase == "applied")
-                        || (m_LayoutRequest.phase == "tasks" && message.phase == "tasksReady")))
-                    m_LayoutReply = message;
+                        || (m_LayoutRequest.phase == "tasks" && message.phase == "tasksReady"))
+                        m_LayoutReply = message;
+                    else if (m_LayoutReply == null && message.phase == m_LayoutRequest.phase + "Pending"
+                        && !string.IsNullOrEmpty(message.reason))
+                    {
+                        m_LayoutProgress = message.reason;
+                        m_LayoutStatus = m_LayoutRequest.layoutId + ": " + message.reason;
+                    }
+                }
 #else
                 HandleQuestLayoutControl(message);
 #endif
@@ -149,6 +157,7 @@ namespace GameLogic
 #if MANAGER_SERVER
         private LayoutControl m_LayoutRequest;
         private LayoutControl m_LayoutReply;
+        private string m_LayoutProgress;
         private string m_LayoutDifficulty = "";
         private string m_LayoutId = "ORIGINAL";
         private string m_LayoutHash = "";
@@ -291,9 +300,13 @@ namespace GameLogic
 
         private async UniTask<bool> WaitForLayoutReply(string phase, int generation, NetworkConnectionToClient remote)
         {
-            float deadline = Time.realtimeSinceStartup + 8f;
+            m_LayoutProgress = null;
+            float startedAt = Time.realtimeSinceStartup;
             float resendAt = 0f;
-            while (generation == m_LayoutGeneration && m_IsTrialStarted && Time.realtimeSinceStartup < deadline)
+            // A silent peer gets the normal 8 s timeout. Allow a bounded longer wait
+            // only when that same peer/token reports an actual pending checkpoint.
+            while (generation == m_LayoutGeneration && m_IsTrialStarted &&
+                Time.realtimeSinceStartup - startedAt < (m_LayoutProgress == null ? 8f : 24f))
             {
                 if (remote == null || !NetworkServer.connections.TryGetValue(remote.connectionId, out var live)
                     || live != remote || !live.isReady) return false;
@@ -315,6 +328,7 @@ namespace GameLogic
             bool commitStarted = false;
             bool applied = false;
             bool completed = false;
+            var spawnProofs = remote == null ? null : new List<SpawnProof>(m_SpawnedNetObjsList.Count);
             try
             {
                 m_LayoutInteractionGuard = new ProductLayoutInteractionGuard();
@@ -364,7 +378,7 @@ namespace GameLogic
                 if (remote != null && !await WaitForLayoutReply("ready", generation, remote))
                 {
                     if (generation == m_LayoutGeneration)
-                        RejectLayout(m_LayoutReply?.reason ?? "Quest did not confirm. Update/reconnect Quest; original layout retained.");
+                        RejectLayout(m_LayoutReply?.reason ?? m_LayoutProgress ?? "Quest did not confirm. Update/reconnect Quest; original layout retained.");
                     return;
                 }
                 if (generation != m_LayoutGeneration || !m_IsTrialStarted) return;
@@ -383,7 +397,7 @@ namespace GameLogic
                     m_LayoutRequest.roundInvalidated = true;
                 }
                 commitStarted = true;
-                if (!TryCommitProductLayout(snapshot, replacements, original)) return;
+                if (!TryCommitProductLayout(snapshot, replacements, original, spawnProofs)) return;
                 applied = true;
                 m_ResearchProductLayoutActive = research;
                 if (resetShoppingRound) ClearShoppingRoundReferences();
@@ -392,9 +406,7 @@ namespace GameLogic
                 {
                     m_LayoutStatus = snapshot.LayoutId + " loaded on PC; verifying Quest spawns.";
                     m_LayoutRequest.phase = "verify";
-                    m_LayoutRequest.hash = HashSpawns(replacements.Select(item => new SpawnProof {
-                        Id = item.id, NetId = item.m_Instance.GetComponent<NetworkIdentity>().netId,
-                        Position = item.m_Instance.transform.localPosition, Rotation = item.m_Instance.transform.localRotation }));
+                    m_LayoutRequest.hash = HashSpawns(spawnProofs);
                     m_LayoutReply = null;
                     if (!await WaitForLayoutReply("applied", generation, remote))
                     {
@@ -402,7 +414,7 @@ namespace GameLogic
                         {
                             SetProductLayoutSyncStatus("failed");
                             m_LayoutStatus = "PC applied " + snapshot.LayoutId + "; Quest NOT confirmed. "
-                                + (m_LayoutReply?.reason ?? "Check the Quest connection and the recording's collider snapshot before searching.");
+                                + (m_LayoutReply?.reason ?? m_LayoutProgress ?? "No verify reply. Check the Quest connection before searching.");
                         }
                         return;
                     }
@@ -426,7 +438,8 @@ namespace GameLogic
                             if (generation == m_LayoutGeneration)
                             {
                                 SetProductLayoutSyncStatus("failed");
-                                m_LayoutStatus = "Layout applied, but Quest shopping list NOT confirmed. Reconnect and load the round again before recording.";
+                                m_LayoutStatus = "Layout applied, but Quest shopping list NOT confirmed. " +
+                                    (m_LayoutReply?.reason ?? m_LayoutProgress ?? "Reconnect and load the round again before recording.");
                             }
                             return;
                         }
@@ -532,7 +545,7 @@ namespace GameLogic
         }
 
         private bool TryCommitProductLayout(FixedProductLayoutCatalog.Snapshot snapshot,
-            List<NetworkSpawnObj> replacements, bool original)
+            List<NetworkSpawnObj> replacements, bool original, List<SpawnProof> spawnProofs)
         {
             var previous = m_SpawnedNetObjsList;
             var previousPlacements = m_ActiveProductPlacements;
@@ -557,6 +570,12 @@ namespace GameLogic
                 {
                     item.m_Instance.transform.SetParent(null, true);
                     SpawnAndVerifyProduct(item);
+                    // Mirror sends local pose synchronously during Spawn. Snapshot it
+                    // now, before guarding other objects or synchronizing physics.
+                    spawnProofs?.Add(new SpawnProof { Id = item.id,
+                        NetId = item.m_Instance.GetComponent<NetworkIdentity>().netId,
+                        Position = item.m_Instance.transform.localPosition,
+                        Rotation = item.m_Instance.transform.localRotation });
                     if (m_LayoutInteractionGuard != null && !m_LayoutInteractionGuard.TryAdd(item.m_Instance, true))
                         throw new InvalidOperationException("Could not guard new product " + item.id);
                 }
@@ -621,6 +640,11 @@ namespace GameLogic
         private string m_QuestRoundAppliedToken;
         private string m_QuestStudyReleasedToken;
         private string m_QuestMappedToken;
+        private string m_QuestVerifiedHash;
+        private int m_QuestSpawnGeneration, m_QuestVerifiedGeneration;
+        private List<SpawnProof> m_QuestVerifiedProducts;
+        private LayoutControl m_QuestVerifyWaitingForMap;
+        private float m_FirstCompleteMismatch = -1f;
         private LayoutControl m_QuestReleaseWaitingForMap;
 
         private static bool QuestMapReady => !EyeHitColliderTransport.RequiresSnapshotAcknowledgement ||
@@ -647,6 +671,7 @@ namespace GameLogic
 
         private void RegisterLayoutSpawn(SpawnMessage message, GameObject instance)
         {
+            ++m_QuestSpawnGeneration;
             m_LayoutSpawnProofs[message.netId] = new SpawnProof {
                 NetId = message.netId, Position = message.position, Rotation = message.rotation };
             if (m_LayoutInteractionGuard != null) m_LayoutInteractionGuard.TryAdd(instance, true);
@@ -741,7 +766,13 @@ namespace GameLogic
                 }
                 var roots = NetworkClient.spawned.Values.Where(identity => identity != null
                     && identity.gameObject.activeInHierarchy && identity.GetComponentInChildren<Product>() != null).ToList();
-                bool ready = roots.Count == request.count && request.count > 0;
+                if (roots.Count != request.count || request.count <= 0)
+                {
+                    ReplyLayout(request, "preparePending", false,
+                        $"Waiting for Quest stock before reset ({roots.Count}/{request.count} active products).");
+                    return;
+                }
+                bool ready = true;
                 m_LayoutInteractionGuard = new ProductLayoutInteractionGuard();
                 foreach (var identity in roots)
                     if (!m_LayoutInteractionGuard.TryAdd(identity.gameObject)) ready = false;
@@ -762,43 +793,41 @@ namespace GameLogic
             else if (request.phase == "verify" && m_QuestLayoutRequest?.token == request.token)
             {
                 m_QuestLayoutDeadline = Time.realtimeSinceStartup + 12f;
-                var proofs = new List<SpawnProof>();
-                bool valid = true;
-                foreach (var identity in NetworkClient.spawned.Values)
+                if (request.count != m_QuestLayoutRequest.count)
                 {
-                    if (identity == null || !identity.gameObject.activeInHierarchy) continue;
-                    var product = identity.GetComponentInChildren<Product>();
-                    if (product == null) continue;
-                    if (!m_LayoutSpawnProofs.TryGetValue(identity.netId, out var proof)) { valid = false; break; }
-                    // Compare live pose too, so a post-spawn overwrite cannot silently pass the ACK.
-                    if (Vector3.Distance(identity.transform.localPosition, proof.Position) > 0.001f
-                        || Quaternion.Angle(identity.transform.localRotation, proof.Rotation) > 0.1f) valid = false;
-                    proof.Id = product.Id;
-                    proofs.Add(proof);
+                    ReplyLayout(request, "applied", false, "Verification count differs from the prepared layout.");
+                    return;
                 }
-                valid &= proofs.Count == request.count && HashSpawns(proofs) == request.hash;
-                if (valid && (request.version == ResearchShoppingRoundRules.ProtocolVersion
-                    || request.version == ResearchStudyV4Rules.ProtocolVersion) && request.resetShoppingRound
-                    && m_QuestRoundAppliedToken != request.token)
+                if (m_QuestMappedToken != request.token)
                 {
-                    ClearShoppingRoundReferences();
-                    m_ResearchProductLayoutActive = request.researchMode;
-                    m_ShoppingRoundReady = false;
-                    m_QuestRoundAppliedToken = request.token;
-                }
-                if (valid)
-                {
-                    // Capture once for this commit. While recording the PC flushes and
-                    // acknowledges this snapshot before it can release the search cue.
-                    if (m_QuestMappedToken != request.token)
+                    if (!VerifyQuestSpawnProofs(request)) return;
+                    if ((request.version == ResearchShoppingRoundRules.ProtocolVersion
+                        || request.version == ResearchStudyV4Rules.ProtocolVersion) && request.resetShoppingRound)
                     {
-                        EyeHitColliderRegistry.ApplyLayout(request.layoutId);
-                        m_QuestMappedToken = request.token;
+                        ClearShoppingRoundReferences();
+                        m_ResearchProductLayoutActive = request.researchMode;
+                        m_ShoppingRoundReady = false;
+                        m_QuestRoundAppliedToken = request.token;
                     }
-                    if (!QuestMapReady)
-                        return; // PC repeats verify, with the ordinary bounded layout timeout.
+                    EyeHitColliderRegistry.ApplyLayout(request.layoutId);
+                    m_QuestMappedToken = request.token;
+                    m_QuestVerifiedHash = request.hash;
+                    m_QuestVerifiedGeneration = m_QuestSpawnGeneration;
                 }
-                ReplyLayout(request, "applied", valid, valid ? "" : "Product count, IDs or spawn poses differ.");
+                if (m_QuestVerifiedHash != request.hash)
+                {
+                    ReplyLayout(request, "applied", false, "Spawn proof changed within an already verified transaction.");
+                    return;
+                }
+                if (QuestMapReady) ReplyVerifiedQuestLayout(request);
+                else
+                {
+                    m_QuestVerifyWaitingForMap = request;
+                    string reason = EyeHitColliderRegistry.SessionId == 0
+                        ? "Waiting for the Quest eye source. Resume the experiment in the headset."
+                        : $"Quest positions verified; waiting for PC to save eye collider snapshot (epoch {EyeHitColliderRegistry.SceneLoadEpoch}).";
+                    ReplyLayout(request, "verifyPending", false, reason);
+                }
             }
             else if (request.phase == "tasks" && (request.version == ResearchShoppingRoundRules.ProtocolVersion
                 || request.version == ResearchStudyV4Rules.ProtocolVersion)
@@ -824,7 +853,61 @@ namespace GameLogic
                     && (request.version != ResearchStudyV4Rules.ProtocolVersion || lists[0].ResearchRoundToken == request.token)
                     && fullHash == request.hash)
                     ReplyLayout(request, "tasksReady", true, "");
+                else
+                    ReplyLayout(request, "tasksPending", false, "Waiting for the Quest shopping list and this round's token to synchronize.");
             }
+        }
+
+        // The initial Mirror spawn batch may not yet have run every Product SyncVar /
+        // OnStartClient. An incomplete observation is not a terminal layout rejection.
+        private bool VerifyQuestSpawnProofs(LayoutControl request)
+        {
+            var proofs = new List<SpawnProof>(request.count);
+            int active = 0;
+            string mismatch = null;
+            foreach (var identity in NetworkClient.spawned.Values)
+            {
+                if (identity == null || !identity.gameObject.activeInHierarchy) continue;
+                var product = identity.GetComponentInChildren<Product>();
+                if (product == null) continue;
+                ++active;
+                if (product.Id <= 0 || !m_LayoutSpawnProofs.TryGetValue(identity.netId, out var proof)) continue;
+                proof.Id = product.Id;
+                proofs.Add(proof);
+                if (mismatch == null && (Vector3.Distance(identity.transform.localPosition, proof.Position) > 0.001f
+                    || Quaternion.Angle(identity.transform.localRotation, proof.Rotation) > 0.1f))
+                    mismatch = $"Quest product {product.Id} differs from its spawn pose.";
+            }
+            if (active != request.count || proofs.Count != request.count)
+            {
+                m_FirstCompleteMismatch = -1f;
+                ReplyLayout(request, "verifyPending", false,
+                    $"Waiting for Quest spawns: {active} active, {proofs.Count}/{request.count} identified.");
+                return false;
+            }
+            if (mismatch == null && HashSpawns(proofs) != request.hash)
+                mismatch = "Quest spawn product IDs, network IDs or poses differ from PC.";
+            if (mismatch != null)
+            {
+                if (m_FirstCompleteMismatch < 0f) m_FirstCompleteMismatch = Time.realtimeSinceStartup;
+                bool persistent = Time.realtimeSinceStartup - m_FirstCompleteMismatch >= 2f;
+                ReplyLayout(request, persistent ? "applied" : "verifyPending", false, mismatch);
+                return false;
+            }
+            m_QuestVerifiedProducts = proofs;
+            return true;
+        }
+
+        private void ReplyVerifiedQuestLayout(LayoutControl request)
+        {
+            m_QuestVerifyWaitingForMap = null;
+            // Initial positions were already proven at the transaction boundary.
+            // Recheck ownership/membership, not the accumulating post-spawn motion.
+            bool sameStock = m_QuestVerifiedGeneration == m_QuestSpawnGeneration &&
+                m_QuestVerifiedProducts != null && m_QuestVerifiedProducts.TrueForAll(
+                    p => m_LayoutSpawnProofs.ContainsKey(p.NetId));
+            ReplyLayout(request, "applied", sameStock,
+                sameStock ? "" : "Quest stock was replaced while saving its verified collider snapshot.");
         }
 
         private static string ValidateQuestShoppingPrepare(LayoutControl request)
@@ -889,6 +972,9 @@ namespace GameLogic
             m_LayoutInteractionGuard = null;
             m_QuestLayoutRequest = null;
             m_QuestReleaseWaitingForMap = null;
+            m_QuestVerifyWaitingForMap = null;
+            m_QuestVerifiedProducts = null;
+            m_FirstCompleteMismatch = -1f;
         }
 
 #endif
@@ -906,6 +992,8 @@ namespace GameLogic
                 }
                 ReleaseQuestLayoutGuard();
             }
+            else if (m_QuestVerifyWaitingForMap != null && QuestMapReady)
+                ReplyVerifiedQuestLayout(m_QuestVerifyWaitingForMap);
             else if (m_QuestReleaseWaitingForMap != null && QuestMapReady)
                 HandleQuestLayoutControl(m_QuestReleaseWaitingForMap);
 #endif
@@ -928,6 +1016,9 @@ namespace GameLogic
 #else
             m_QuestLayoutRequest = null;
             m_QuestReleaseWaitingForMap = null;
+            m_QuestVerifyWaitingForMap = null;
+            m_QuestVerifiedProducts = null;
+            m_FirstCompleteMismatch = -1f;
             m_QuestRoundAppliedToken = null;
             m_QuestStudyReleasedToken = null;
             m_QuestMappingUncertain = true;
