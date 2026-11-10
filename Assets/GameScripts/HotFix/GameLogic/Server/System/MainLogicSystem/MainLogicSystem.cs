@@ -1087,6 +1087,7 @@ namespace GameLogic
                     var instance = Instantiate(objConfig.Key, objPrefab, objConfig.Value,
                         message.position, message.rotation);
                     instance.transform.localScale = message.scale;
+                    if (instance.GetComponentInChildren<Product>(true) == null) EyeHitColliderRegistry.TrackHierarchy(instance);
                     RegisterLayoutSpawn(message, instance);
                     return instance;
                 },
@@ -1295,6 +1296,8 @@ namespace GameLogic
             }
             // 输出场景名称
             Log.Info($"ClientSceneChange: {ne.NewSceneName}");
+            EyeHitColliderRegistry.BeginLayoutTransition();
+            m_QuestMappingUncertain = true;
             // 如果不是主场景，就停止上一次试验（如果有）。
             if (ne.NewSceneName != ((ASUNetworkRoomManager)NetworkManager.singleton).GameplayScene)
             {
@@ -1517,6 +1520,9 @@ namespace GameLogic
             InitNetPlayer();
             // 等一会，等传送到位
             await UniTask.Delay(1000);
+            // Set the initial Quest layout before the gaze sender can publish the first scene sample.
+            EyeHitColliderRegistry.ApplyLayout("ORIGINAL");
+            m_QuestMappingUncertain = false;
             // 开启眼动模块
             StartGaze();
 #if !UNITY_EDITOR

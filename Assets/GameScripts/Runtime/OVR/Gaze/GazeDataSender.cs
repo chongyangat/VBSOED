@@ -123,6 +123,7 @@ namespace GameLogic
 
         private void OnDisable()
         {
+            EyeHitColliderRegistry.EndEyeSession(m_GeometrySession);
             m_IsRunning = false;
             if (m_SendThread != null)
             {
@@ -334,6 +335,11 @@ namespace GameLogic
                         // packet, no Unity APIs or SDK array access on this thread.
                         if (hasGeometry)
                         {
+                            // JsonUtility gives old packets a zero for this absent field. Send -1
+                            // for an explicitly unbound transition and a positive Quest epoch otherwise.
+                            m_JsonBuilder.Append(",\"sceneLoadEpoch\":");
+                            if (geometry.SceneLoadEpoch > 0) CsvFormatting.Append(m_JsonBuilder, geometry.SceneLoadEpoch);
+                            else m_JsonBuilder.Append("-1");
                             int base64Count = EyeGeometryCodec.Encode(geometry, m_GeometryWireBuffer, m_GeometryBase64Buffer);
                             m_JsonBuilder.Append(",\"eyeGeometryV1\":\"")
                                 .Append(m_GeometryBase64Buffer, 0, base64Count).Append('"');

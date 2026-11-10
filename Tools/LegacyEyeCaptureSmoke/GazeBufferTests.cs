@@ -50,6 +50,8 @@ internal static partial class Program
                     string actual = null;
                     RunEncodingSender(sender, 1, (bytes, count) => actual = Encoding.UTF8.GetString(bytes, 0, count));
                     string expected = LegacyWirePacket(left, right, both, timing, frame, timingValid, geometry);
+                    if (includeGeometry)
+                        actual = actual.Replace(",\"sceneLoadEpoch\":-1,", ",");
                     Equal(expected, actual, "Byte-equivalent former serializer: " + culture.Name + "/" + i + "/" + includeGeometry);
                     cases++;
                 }

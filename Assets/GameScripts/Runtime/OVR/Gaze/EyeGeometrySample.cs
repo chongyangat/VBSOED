@@ -24,6 +24,8 @@ namespace GameLogic
         public uint Sequence;
         public long Session;
         public int Frame;
+        // Sent as an optional sibling field; preserve the released v1 binary layout.
+        public int SceneLoadEpoch;
         public byte Phase; // 0: legacy Update callback; 1: LateUpdate fallback
         public double ReadQuestMs, ReadOvrSeconds, PoseOvrSeconds;
         public float LeftConfidence, RightConfidence, MinimumHitConfidence;

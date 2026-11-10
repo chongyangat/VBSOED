@@ -19,6 +19,7 @@ namespace GameLogic
         public const string HandPalmWristSummaryType = "HandPalmWristSummary";
         public const string ProductMovementType = "ProductMovement";
         public const string ProductLayoutEventsType = "ProductLayoutEvents";
+        public const string EyeHitCollidersType = "EyeHitColliders";
         public const string StudyTaskEventsType = "StudyTaskEvents";
 
         private sealed class ArtifactDefinition
@@ -79,7 +80,9 @@ namespace GameLogic
                 "商品布局快照与逐件提示、抓取和手掌菜单事件",
                 6),
             new ArtifactDefinition(StudyTaskEventsType, "StudyTaskEvents_*.csv",
-                "逐件结算结果与 Quest 搜索至拿起、拿起至入篮时间", 7)
+                "逐件结算结果与 Quest 搜索至拿起、拿起至入篮时间", 7),
+            new ArtifactDefinition(EyeHitCollidersType, "EyeHitColliders.csv",
+                "Quest 眼动射线碰撞体身份与生效帧区间", 8)
         };
 
         /// <summary>

@@ -435,5 +435,6 @@ namespace MetaQuestProEyeGazeUDP
         // fields and display-point meanings remain unchanged. Decoded by the
         // application recorder; missing old-APK data must not become zero rays.
         public string eyeGeometryV1;
+        public int sceneLoadEpoch;
     }
 }

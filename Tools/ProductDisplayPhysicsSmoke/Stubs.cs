@@ -204,3 +204,38 @@ namespace GameLogic
         public void UnregisterProduct(Product product) { }
     }
 }
+// Small catalog for testing the real Product.OnStartClient boundary without loading Unity assets.
+namespace GameProto
+{
+    internal sealed class ConfigSystem
+    {
+        internal static readonly ConfigSystem Instance = new ConfigSystem();
+        internal readonly ProductCatalog Tables = new ProductCatalog();
+    }
+    internal sealed class ProductCatalog { internal readonly ProductTable TbProductsList = new ProductTable(); }
+    internal sealed class ProductTable
+    {
+        internal ProductConfig GetOrDefault(int id) => id >= 13 && id <= 16 ? new ProductConfig() : null;
+    }
+    internal sealed class ProductConfig { internal readonly ProductAsset Obj = new ProductAsset(); }
+    internal sealed class ProductAsset { internal string PrefabPath => "Products/Aoliao_yuanwei.prefab"; }
+}
+namespace GameLogic
+{
+    internal static class EyeHitColliderRegistry
+    {
+        internal static GameMain.ProductDisplayPhysics Owner;
+        internal static int ConfirmedId;
+        internal static void ProductSpawned(GameMain.ProductDisplayPhysics root, int id, string path)
+        {
+            if (!root.IsNetworkSpawnConfirmed || root.ProductId != id || path != "Products/Aoliao_yuanwei.prefab")
+                throw new InvalidOperationException("Collider attribution requires the network-confirmed product identity.");
+            Owner = root;
+            ConfirmedId = id;
+        }
+        internal static void ProductDespawned(GameMain.ProductDisplayPhysics root)
+        {
+            if (Owner == root) Owner = null;
+        }
+    }
+}

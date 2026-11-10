@@ -32,7 +32,7 @@ internal static partial class Program
         "同步年龄(ms),偏移不确定度上界(ms),同步样本数";
 
     private static string RepositoryRoot;
-    private static string ExtendedHeader => LegacyHeader + "," + EyeGeometryCodec.CsvHeader;
+    private static string ExtendedHeader => LegacyHeader + "," + EyeGeometryCodec.CsvHeader + ",sceneLoadEpoch";
 
     private static int Main(string[] args)
     {
@@ -106,7 +106,7 @@ internal static partial class Program
         using (var reader = new StreamReader(read))
             Equal(ExtendedHeader + Environment.NewLine, reader.ReadToEnd(), "Header is flushed before accepting samples");
         Equal(36, LegacyHeader.Split(',').Length, "Legacy schema width");
-        Equal(92, ExtendedHeader.Split(',').Length, "Append-only schema width");
+        Equal(93, ExtendedHeader.Split(',').Length, "Append-only schema width");
         session.Stop();
         Equal(0L, session.Count("AcceptedRowCount"), "Empty accepted");
         Equal(0L, session.Count("WrittenRowCount"), "Empty written");
@@ -557,7 +557,7 @@ internal static partial class Program
             @"public\s+(?:uint|long|bool|string|double|int)\s+\w+\s*;").Select(match => match.Value).ToArray();
         string[] currentFields = Regex.Matches(currentDto.Substring(currentDto.IndexOf(dtoBoundary, StringComparison.Ordinal)),
             @"public\s+(?:uint|long|bool|string|double|int)\s+\w+\s*;").Select(match => match.Value)
-            .Where(field => field != "public string eyeGeometryV1;").ToArray();
+            .Where(field => field != "public string eyeGeometryV1;" && field != "public int sceneLoadEpoch;").ToArray();
         Check(baselineFields.SequenceEqual(currentFields), "Original packet DTO field names/types/order are unchanged");
     }
 
@@ -628,7 +628,7 @@ internal static partial class Program
         Equal(ExtendedHeader, lines[0], "Original schema prefix plus versioned append-only columns");
         Equal(LegacyHeader, string.Join(",", lines[0].Split(',').Take(36)), "First 36 column names remain exact");
         string[][] rows = lines.Skip(1).Select(line => line.Split(',')).ToArray();
-        foreach (string[] row in rows) Equal(92, row.Length, "Every CSV row has exactly 36+56 columns");
+        foreach (string[] row in rows) Equal(93, row.Length, "Every CSV row has 36 legacy columns, 56 geometry columns and the epoch");
         return rows;
     }
     private static double Number(string value) => double.Parse(value, CultureInfo.InvariantCulture);

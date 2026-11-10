@@ -30,7 +30,7 @@ namespace GameLogic
             "眼动姿态表达相对API读取(ms),QuestUnity帧,眼动时间有效," +
             "UDP发送时刻-Quest本地Unix(ms),UDP发送时刻-PC时钟域(ms)," +
             "时钟同步有效,时钟同步状态,时钟偏移VR减PC(ms),同步RTT(ms)," +
-            "同步年龄(ms),偏移不确定度上界(ms),同步样本数," + EyeGeometryCodec.CsvHeader;
+            "同步年龄(ms),偏移不确定度上界(ms),同步样本数," + EyeGeometryCodec.CsvHeader + ",sceneLoadEpoch";
 
         // Lifecycle calls normally run on the Unity thread. Never join a worker
         // while holding m_QueueLock; callback admission and HMD use that one lock.
@@ -327,6 +327,7 @@ namespace GameLogic
                 {
                     EyeGeometryDecodeStatus geometryStatus = EyeGeometryCodec.Decode(
                         gazePoint.eyeGeometryV1, out EyeGeometrySample geometry);
+                    geometry.SceneLoadEpoch = gazePoint.sceneLoadEpoch;
                     string sampleStatus = GeometrySampleStatus(session, geometry, geometryStatus);
                     session.Rows.Enqueue(new PendingRow
                     {
@@ -403,6 +404,9 @@ namespace GameLogic
             CsvFormatting.Append(message.Append(','), sync.SampleCount);
             EyeGeometryCodec.AppendCsv(message, row.Geometry, row.GeometryStatus,
                 row.PacketSequence, row.GeometrySampleStatus, sync.IsReady, sync.ClockDiff);
+            message.Append(',');
+            if (row.GeometryStatus == EyeGeometryDecodeStatus.Valid && row.Geometry.SceneLoadEpoch != 0)
+                CsvFormatting.Append(message, Math.Max(0, row.Geometry.SceneLoadEpoch));
         }
 
         private static string GeometrySampleStatus(RecordingSession session,

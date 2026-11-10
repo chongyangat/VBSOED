@@ -22,6 +22,7 @@ namespace GameMain
         private int m_InteractionBlocks;
         private int m_ProductId;
 
+        public bool IsNetworkSpawnConfirmed => m_NetworkReady;
         public bool IsDisplayInitialized => m_DisplayInitialized;
         public bool HasBeenGrabbed => m_HasBeenGrabbed;
         public int ProductId => m_ProductId;

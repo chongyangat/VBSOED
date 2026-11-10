@@ -52,6 +52,7 @@ namespace GameLogic
             public bool resetShoppingRound;
             public bool researchMode;
             public bool roundInvalidated;
+            public bool previousLayoutIntact;
         }
 
         private struct SpawnProof
@@ -81,6 +82,10 @@ namespace GameLogic
 
         private void SendLayoutControl(LayoutControl control, ECallState call)
         {
+#if MANAGER_SERVER
+            if (control.phase == "prepare" || control.phase == "verify")
+                EyeHitColliderTransport.OfferBeforeLayoutRelease();
+#endif
             GameModule.Event.Fire(NetSyncStateWillChangeEventArgs.EventId,
                 NetSyncStateWillChangeEventArgs.Create(LayoutChannel, control.phase, call, true, control));
         }
@@ -307,6 +312,7 @@ namespace GameLogic
             bool original, NetworkConnectionToClient remote, int generation, bool research, bool resetShoppingRound)
         {
             GameObject staging = null;
+            bool commitStarted = false;
             bool applied = false;
             bool completed = false;
             try
@@ -376,6 +382,7 @@ namespace GameLogic
                     m_TasksListObj.GetComponent<TaskList>().SetResearchRoundToken("");
                     m_LayoutRequest.roundInvalidated = true;
                 }
+                commitStarted = true;
                 if (!TryCommitProductLayout(snapshot, replacements, original)) return;
                 applied = true;
                 m_ResearchProductLayoutActive = research;
@@ -395,7 +402,7 @@ namespace GameLogic
                         {
                             SetProductLayoutSyncStatus("failed");
                             m_LayoutStatus = "PC applied " + snapshot.LayoutId + "; Quest NOT confirmed. "
-                                + (m_LayoutReply?.reason ?? "Check connection before recording.");
+                                + (m_LayoutReply?.reason ?? "Check the Quest connection and the recording's collider snapshot before searching.");
                         }
                         return;
                     }
@@ -452,6 +459,7 @@ namespace GameLogic
                     {
                         m_LayoutRequest.phase = "release";
                         m_LayoutRequest.ok = completed;
+                        m_LayoutRequest.previousLayoutIntact = !commitStarted;
                         SendLayoutControl(m_LayoutRequest, ECallState.CLIENT_RPC);
                     }
                     bool completedStudyV4 = completed && resetShoppingRound && m_PendingStudyV4;
@@ -612,6 +620,14 @@ namespace GameLogic
         private LayoutControl m_QuestLayoutRequest;
         private string m_QuestRoundAppliedToken;
         private string m_QuestStudyReleasedToken;
+        private string m_QuestMappedToken;
+        private LayoutControl m_QuestReleaseWaitingForMap;
+
+        private static bool QuestMapReady => !EyeHitColliderTransport.RequiresSnapshotAcknowledgement ||
+            EyeHitColliderTransport.IsCurrentSnapshotAcknowledged(EyeHitColliderRegistry.SessionId,
+                EyeHitColliderRegistry.SceneLoadEpoch);
+        private bool m_QuestMappingUncertain;
+        private bool m_QuestCanRestorePreviousMapping;
         // A rejected prepare can resume the existing round. Keep its identity
         // while the input gate is temporarily held, until the stock is replaced.
         internal static string QuestStudyReleasedToken => HasInstance && Instance.m_ShoppingRoundReady
@@ -655,6 +671,32 @@ namespace GameLogic
             {
                 if (m_QuestLayoutRequest?.token == request.token)
                 {
+                    if (request.ok)
+                    {
+                        // Matched PCs reach release only after the geometry verification below.
+                        // Keep an explicit epoch on older layout controllers that skip verify.
+                        if (m_QuestMappedToken != request.token)
+                        {
+                            EyeHitColliderRegistry.ApplyLayout(request.layoutId);
+                            m_QuestMappedToken = request.token;
+                        }
+                        // The eye sender can restart between applied/tasksReady and release.
+                        // In that case wait for the new session's own table before displaying a cue.
+                        if (!QuestMapReady)
+                        {
+                            m_QuestReleaseWaitingForMap = request;
+                            return;
+                        }
+                        m_QuestMappingUncertain = false;
+                    }
+                    else if (request.previousLayoutIntact && m_QuestCanRestorePreviousMapping)
+                    {
+                        EyeHitColliderRegistry.CancelLayoutTransition();
+                        m_QuestMappingUncertain = false;
+                    }
+                    else EyeHitColliderRegistry.BeginLayoutTransition();
+                    // A partial commit or timed-out transaction stays unbound until
+                    // another verified release. Never attribute those samples to the old shelf.
                     bool notifyRound = request.ok && m_QuestRoundAppliedToken == request.token;
                     if ((request.version == ResearchShoppingRoundRules.ProtocolVersion
                         || request.version == ResearchStudyV4Rules.ProtocolVersion) && request.roundInvalidated)
@@ -709,6 +751,10 @@ namespace GameLogic
                     ReplyLayout(request, "ready", false, "Release all products and wait for scene loading.");
                     return;
                 }
+                m_QuestMappedToken = null;
+                m_QuestCanRestorePreviousMapping = !m_QuestMappingUncertain;
+                m_QuestMappingUncertain = true;
+                EyeHitColliderRegistry.BeginLayoutTransition();
                 m_QuestLayoutRequest = request;
                 m_QuestLayoutDeadline = Time.realtimeSinceStartup + 12f;
                 ReplyLayout(request, "ready", true, "");
@@ -739,6 +785,18 @@ namespace GameLogic
                     m_ResearchProductLayoutActive = request.researchMode;
                     m_ShoppingRoundReady = false;
                     m_QuestRoundAppliedToken = request.token;
+                }
+                if (valid)
+                {
+                    // Capture once for this commit. While recording the PC flushes and
+                    // acknowledges this snapshot before it can release the search cue.
+                    if (m_QuestMappedToken != request.token)
+                    {
+                        EyeHitColliderRegistry.ApplyLayout(request.layoutId);
+                        m_QuestMappedToken = request.token;
+                    }
+                    if (!QuestMapReady)
+                        return; // PC repeats verify, with the ordinary bounded layout timeout.
                 }
                 ReplyLayout(request, "applied", valid, valid ? "" : "Product count, IDs or spawn poses differ.");
             }
@@ -830,6 +888,7 @@ namespace GameLogic
             m_LayoutInteractionGuard?.Dispose();
             m_LayoutInteractionGuard = null;
             m_QuestLayoutRequest = null;
+            m_QuestReleaseWaitingForMap = null;
         }
 
 #endif
@@ -838,7 +897,17 @@ namespace GameLogic
         {
 #if !MANAGER_SERVER
             if (m_QuestLayoutRequest != null && (!NetworkClient.isConnected || Time.realtimeSinceStartup > m_QuestLayoutDeadline))
+            {
+                EyeHitColliderRegistry.BeginLayoutTransition();
+                if (m_QuestReleaseWaitingForMap != null)
+                {
+                    m_ShoppingRoundReady = false;
+                    Log.Warning("[EyeHitColliders] Layout release expired before the new eye session's snapshot receipt.");
+                }
                 ReleaseQuestLayoutGuard();
+            }
+            else if (m_QuestReleaseWaitingForMap != null && QuestMapReady)
+                HandleQuestLayoutControl(m_QuestReleaseWaitingForMap);
 #endif
         }
 
@@ -858,8 +927,11 @@ namespace GameLogic
             m_ActiveStudyGroup = ""; m_ActiveStudyStartConfig = 0; m_ActiveStudyRound = 0;
 #else
             m_QuestLayoutRequest = null;
+            m_QuestReleaseWaitingForMap = null;
             m_QuestRoundAppliedToken = null;
             m_QuestStudyReleasedToken = null;
+            m_QuestMappingUncertain = true;
+            EyeHitColliderRegistry.BeginLayoutTransition();
             m_LayoutSpawnProofs.Clear();
 #endif
         }

@@ -21,7 +21,9 @@ namespace GameMain
             // 设置所有手部碰撞器的状态为Trigger
             foreach (var item in handColliders)
             {
+                if (item.isTrigger == !isEnabled) continue;
                 item.isTrigger = !isEnabled;
+                GameLogic.EyeHitColliderRegistry.NotifyColliderChanged(item);
             }
         }
 
@@ -55,6 +57,7 @@ namespace GameMain
                 if (m_LeftHandCapsules != null)
                 {
                     m_LeftHandColliders = m_LeftHandCapsules.GetComponentsInChildren<Collider>();
+                    GameLogic.EyeHitColliderRegistry.TrackHierarchy(m_LeftHandCapsules.gameObject);
                 }
             }
             else
@@ -84,6 +87,7 @@ namespace GameMain
                 if (m_RightHandCapsules != null)
                 {
                     m_RightHandColliders = m_RightHandCapsules.GetComponentsInChildren<Collider>();
+                    GameLogic.EyeHitColliderRegistry.TrackHierarchy(m_RightHandCapsules.gameObject);
                 }
             }
             else

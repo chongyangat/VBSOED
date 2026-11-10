@@ -127,8 +127,10 @@ internal static partial class Program
         recorder.Start(path);
         var sample = Geometry(7);
         var packet = GeometryPacket(sample, 55);
+        packet.sceneLoadEpoch = 17;
         recorder.Saver.OnRecieved(packet, null, null, new Vector3(0f, 0f, 4.9f));
         // The queued extension must be the immutable value observed at receipt.
+        packet.sceneLoadEpoch = 400;
         packet.eyeGeometryV1 = "changed-after-receipt";
         recorder.Stop();
         string[] row = ReadRows(path).Single();
@@ -141,6 +143,7 @@ internal static partial class Program
         Equal(sample.ReadQuestMs - 25.5d, Number(Column(row, "EyeGeometryReadPcUnixMs")), "Read time PC mapping uses receipt sync");
         Equal("true", Column(row, "EyeGeometryCombinedHitValid"), "True-hit validity");
         Equal("-347", Column(row, "EyeGeometryCombinedHitColliderInstanceId"), "Collider ID retains integer sign");
+        Equal("17", Column(row, "sceneLoadEpoch"), "The saved epoch belongs to the enqueued geometry payload");
     }
 
     private static void GeometryCsvRetainsMissInvalidAndMissingPacketDistinctions()
@@ -153,7 +156,9 @@ internal static partial class Program
         miss.Flags &= ~EyeGeometryFlags.Hit;
         miss.HitPoint = Vector3.zero;
         miss.HitDistance = 0;
-        recorder.Saver.OnRecieved(GeometryPacket(miss, 1), null, null, Vector3.one);
+        var transition = GeometryPacket(miss, 1);
+        transition.sceneLoadEpoch = -1;
+        recorder.Saver.OnRecieved(transition, null, null, Vector3.one);
         var invalid = Geometry(2);
         invalid.Flags = EyeGeometryFlags.WorldTransform;
         invalid.ReadOvrSeconds = invalid.PoseOvrSeconds = 0;
@@ -169,6 +174,8 @@ internal static partial class Program
         Equal(5, rows.Length, "No quality class silently discards legacy packet rows");
         Equal("true", Column(rows[0], "EyeGeometryCombinedRaycastAttempted"), "Miss has attempted raycast");
         Equal("false", Column(rows[0], "EyeGeometryCombinedHitValid"), "Miss is not a hit");
+        Equal("0", Column(rows[0], "sceneLoadEpoch"), "Known transition is explicitly unmapped");
+        Equal("", Column(rows[1], "sceneLoadEpoch"), "A V1 peer without an epoch produces a blank field");
         Equal(string.Empty, Column(rows[0], "EyeGeometryCombinedHitZ"), "Miss geometry blank, not stale hit");
         Equal("false", Column(rows[1], "EyeGeometrySdkReadSuccess"), "Invalid SDK frame distinct from raycast miss");
         Equal("false", Column(rows[1], "EyeGeometryCombinedRaycastAttempted"), "Invalid SDK frame did not cast");
@@ -222,13 +229,16 @@ internal static partial class Program
 
     private static void GeometrySenderPayloadIsInvariantAndWithinBudget()
     {
-        string english = CaptureQuestSend("en-US", Geometry());
-        string german = CaptureQuestSend("de-DE", Geometry());
+        var mapped = Geometry();
+        mapped.SceneLoadEpoch = 19;
+        string english = CaptureQuestSend("en-US", mapped);
+        string german = CaptureQuestSend("de-DE", mapped);
         Equal(english, german, "Full legacy+geometry JSON remains locale invariant");
         var packet = JsonUtility.FromJson<GazeNetData>(english);
         Check(!string.IsNullOrEmpty(packet.eyeGeometryV1), "One optional extension string is present");
         Equal(EyeGeometryDecodeStatus.Valid, EyeGeometryCodec.Decode(packet.eyeGeometryV1, out EyeGeometrySample decoded), "Actual sender extension decodes");
         Equal(Geometry().Sequence, decoded.Sequence, "Sender captured extension payload under lock");
+        Equal(19, packet.sceneLoadEpoch, "The UDP epoch comes from the buffered Unity sample");
         int bytes = Encoding.UTF8.GetByteCount(english);
         Check(bytes <= 1200, "Representative full v1 packet must remain below 1200-byte design budget; actual=" + bytes);
         Console.WriteLine("INFO Representative full legacy+geometry UDP JSON: " + bytes + " UTF-8 bytes (not a worst-case arbitrary-float guarantee).");

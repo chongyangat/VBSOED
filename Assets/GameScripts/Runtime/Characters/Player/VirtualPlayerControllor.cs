@@ -79,6 +79,11 @@ namespace GameMain
         [ClientRpc]
         void RpcNetSyncStateChange(string stateName, string state, string data)
         {
+            if (stateName == GameLogic.EyeHitColliderTransport.ControlChannel)
+            {
+                GameLogic.EyeHitColliderTransport.HandleQuestControl(state);
+                return;
+            }
             // 输出日志
             Log.Info($"网络同步状态已改变:{stateName} {state} {data}");
             // 

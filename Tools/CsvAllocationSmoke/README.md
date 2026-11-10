@@ -28,7 +28,7 @@ are deterministic host adapters. The network UTC+8 adapter keeps the original
 
 The suite checks:
 
-- Full 92-column gaze, 60-column hand and 23-column network lines against the
+- The original 92 gaze columns plus the new epoch column, 60-column hand and 23-column network lines against the
   baseline, including valid full eye geometry, no-hit and unavailable geometry,
   unknown decode enum, missing fields and four cultures.
 - Numeric extrema, rounding boundaries, NaN/infinity, integer extrema, date

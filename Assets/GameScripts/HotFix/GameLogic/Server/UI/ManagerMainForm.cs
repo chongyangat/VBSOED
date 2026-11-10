@@ -258,6 +258,9 @@ namespace GameLogic
                 RunRecordingCleanup("products", StopProductMovementRecorderAndExport);
                 RunRecordingCleanup("Quest pose", StopQuestPoseRecorderAndExport);
                 RunRecordingCleanup("hand pose", RequestStopHandRigidPoseRecording);
+#if MANAGER_SERVER
+                RunRecordingCleanup("eye hit mapping", EyeHitColliderTransport.RequestStop);
+#endif
                 if (!string.IsNullOrEmpty(m_CurrentSchemeFolderPath))
                     RunRecordingCleanup("scheme/eyes", () => GameEvent.EventMgr.GetInterface<IActorLogicEvent_Scheme>()
                         .SaveComplete(m_SavedPathText.text));
@@ -332,6 +335,12 @@ namespace GameLogic
                     ShowRecordingStatus("请在系统眼动校准面板确认已返回实验，再点击录制。", true);
                     m_RecordToggle.SetIsOnWithoutNotify(false);
                     m_QuestSystemEyeCalibrationPanel?.ShowBlocked();
+                    return;
+                }
+                if (EyeHitColliderTransport.Closing)
+                {
+                    ShowRecordingStatus("Waiting for the previous Quest collider snapshot to close.", true);
+                    m_RecordToggle.SetIsOnWithoutNotify(false);
                     return;
                 }
                 if (m_HandStopPending || (m_HandRigidPoseWriter != null && m_HandRigidPoseWriter.IsRecording))
@@ -412,6 +421,9 @@ namespace GameLogic
                 // Quest 先停止采样并返回最终计数；PC writer 在收到确认
                 // （或安全超时）后排空队列并关闭，避免截断尾样本。
                 RequestStopHandRigidPoseRecording();
+#if MANAGER_SERVER
+                EyeHitColliderTransport.RequestStop();
+#endif
             }
 
             //
@@ -1173,6 +1185,9 @@ namespace GameLogic
             }
 
             StartHandRigidPoseRecording(folderPath);
+#if MANAGER_SERVER
+            EyeHitColliderTransport.BeginServer(folderPath, path => SchemeSys.Instance.RefreshSchemeDataFiles(path));
+#endif
         }
 
         private void ResetRecordData()
@@ -1531,11 +1546,17 @@ namespace GameLogic
                     out _);
             }
             FinalizeHandRigidPoseRecording(false);
+#if MANAGER_SERVER
+            EyeHitColliderTransport.ShutdownServerRecording();
+#endif
         }
 
         public override void OnUpdate(float elapseSeconds, float realElapseSeconds)
         {
             UpdateHandRigidPoseRecording();
+#if MANAGER_SERVER
+            EyeHitColliderTransport.TickServer();
+#endif
             if (m_SelectSavePathButton != null)
                 m_SelectSavePathButton.interactable = !m_RecordToggle.isOn &&
                     !(EyeMotionCalibrationManager.Instance != null && EyeMotionCalibrationManager.Instance.IsRunning) &&

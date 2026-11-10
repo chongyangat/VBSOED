@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>9.0</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Assets/GameScripts/Runtime/OVR/Gaze/EyeHitColliderProtocol.cs" Link="Production/Protocol.cs" />
+    <Compile Include="../../Assets/GameScripts/Runtime/OVR/Gaze/EyeHitColliderFile.cs" Link="Production/Writer.cs" />
+  </ItemGroup>
+</Project>

@@ -224,3 +224,18 @@ public static class HostOvrPoseConversion
         orientation = new UnityEngine.Quaternion(-pose.Orientation.x, -pose.Orientation.y, pose.Orientation.z, pose.Orientation.w)
     };
 }
+
+namespace GameLogic
+{
+    // This fixture exercises the shipping gaze transport/recorder; the actual Unity
+    // collider registry/lifecycle is covered by CodexEyeHitColliderRegistryValidation.
+    internal static class EyeHitColliderRegistry
+    {
+        internal static int SceneLoadEpoch;
+        internal static int EpochForSample(long id, int mask) => SceneLoadEpoch;
+        internal static void BeginEyeSession(long id, int mask) { }
+        internal static void EndEyeSession(long id) { }
+        internal static void ObserveHit(UnityEngine.Collider collider, long id, int frame) { }
+        internal static void FinishSample(long id, int frame) { }
+    }
+}

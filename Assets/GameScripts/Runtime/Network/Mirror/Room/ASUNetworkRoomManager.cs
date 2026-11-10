@@ -121,6 +121,7 @@ namespace GameMain
             // Register optional wire messages before any Quest can report a scene change.
             // Mirror clears these handlers on shutdown, so repeat this on every server start.
             VisionSimulationManager.RegisterNetworkHandler();
+            GameLogic.EyeHitColliderTransport.StartServerHandler();
 #endif
             base.OnStartServer();
             // 激活网络链路
@@ -167,8 +168,17 @@ namespace GameMain
             GameModule.Event.Fire(RoomDisOrConnectedChangedEventArgs.EventId, RoomDisOrConnectedChangedEventArgs.Create(false, true));
         }
 
+        public override void OnRoomServerDisconnect(NetworkConnectionToClient conn)
+        {
+#if MANAGER_SERVER
+            GameLogic.EyeHitColliderTransport.DisconnectServerPeer(conn.connectionId);
+#endif
+            base.OnRoomServerDisconnect(conn);
+        }
+
         public override void OnRoomClientDisconnect()
         {
+            GameLogic.EyeHitColliderTransport.EndQuest(false);
             // 发送事件
             GameModule.Event.Fire(RoomDisOrConnectedChangedEventArgs.EventId, RoomDisOrConnectedChangedEventArgs.Create(false, false));
         }

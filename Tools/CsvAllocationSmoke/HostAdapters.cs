@@ -67,5 +67,6 @@ namespace MetaQuestProEyeGazeUDP
         public int eyePoseUnityFrame;
         public bool eyePoseTimingValid;
         public string eyeGeometryV1;
+        public int sceneLoadEpoch;
     }
 }

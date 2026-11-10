@@ -207,7 +207,7 @@ public static class CsvAllocationSmoke
     private static void GazeRows()
     {
         var old = new StringBuilder(4096); var current = new StringBuilder(4096);
-        Equal(LegacyGazeDataSaver.HeaderLine, GazeDataSaver.HeaderLine, "gaze header");
+        Equal(LegacyGazeDataSaver.HeaderLine + ",sceneLoadEpoch", GazeDataSaver.HeaderLine, "gaze header");
         foreach (var culture in Cultures())
         {
             CultureInfo.CurrentCulture = culture;
@@ -216,8 +216,8 @@ public static class CsvAllocationSmoke
                 var row = GazeRow(i);
                 LegacyGazeDataSaver.FormatRow(old, Copy<LegacyGazeDataSaver.PendingRow>(row));
                 GazeDataSaver.FormatRow(current, row);
-                Equal(old.ToString(), current.ToString(), "gaze " + i + " " + culture.Name);
-                Equal(92, current.ToString().Split(',').Length, "gaze columns"); rowComparisons++;
+                Equal(old.ToString() + ",", current.ToString(), "gaze " + i + " " + culture.Name);
+                Equal(93, current.ToString().Split(',').Length, "gaze columns"); rowComparisons++;
             }
             for (int scenario = 0; scenario < 3; scenario++)
             {
@@ -226,8 +226,8 @@ public static class CsvAllocationSmoke
                 if (scenario == 1) row.Geometry.Flags &= ~EyeGeometryFlags.Hit;
                 LegacyGazeDataSaver.FormatRow(old, Copy<LegacyGazeDataSaver.PendingRow>(row));
                 GazeDataSaver.FormatRow(current, row);
-                Equal(old.ToString(), current.ToString(), "full geometry / no-hit / unknown status " + scenario);
-                Equal(92, current.ToString().Split(',').Length, "full geometry columns"); rowComparisons++;
+                Equal(old.ToString() + ",", current.ToString(), "full geometry / no-hit / unknown status " + scenario);
+                Equal(93, current.ToString().Split(',').Length, "full geometry columns"); rowComparisons++;
             }
         }
     }
@@ -373,7 +373,7 @@ public static class CsvAllocationSmoke
             Check(saver.LastRecordingError == null, "gaze no failure");
             string[] lines = File.ReadAllLines(path); Equal(count + 1, lines.Length, "gaze disk rows");
             var expected = new StringBuilder(8192);
-            for (int i = 0; i < count; i++) { LegacyGazeDataSaver.FormatRow(expected, Copy<LegacyGazeDataSaver.PendingRow>(accepted[i])); Equal(expected.ToString(), lines[i + 1], "gaze drained row " + i); rowComparisons++; }
+            for (int i = 0; i < count; i++) { LegacyGazeDataSaver.FormatRow(expected, Copy<LegacyGazeDataSaver.PendingRow>(accepted[i])); Equal(expected.ToString() + ",", lines[i + 1], "gaze drained row " + i); rowComparisons++; }
             using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
             saver.StartSaveThread(PathFor("gaze-empty-restart")); saver.StopSaveThread();
             Equal(1, File.ReadAllLines(PathFor("gaze-empty-restart")).Length, "gaze restart empty");

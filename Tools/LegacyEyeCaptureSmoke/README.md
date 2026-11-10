@@ -12,7 +12,7 @@ An optional test-name fragment after `--` runs a subset. No NuGet test framework
 
 Coverage:
 
-- The exact original `682ceb17` EyesTracking **first 36 column names/order and data semantics**, with 56 geometry columns appended (92 total), including missing-value semantics.
+- The exact original `682ceb17` EyesTracking **first 36 column names/order and data semantics**, with 56 unchanged geometry columns and the new sceneLoadEpoch column appended (93 total), including missing-value semantics.
 - Header availability when Start returns, including a recording with no samples.
 - One row per explicit delivery, no timestamp/sequence deduplication hiding duplicate event binding.
 - Concurrent producers, queue order, Stop drain/flush and late-callback rejection.

@@ -14,6 +14,19 @@ Check("spawn locks before delayed OnStartClient and prevents interaction", () =>
     Require(f.Body.isKinematic && f.Interactable.enabled, "network opens interaction while display lock remains");
     Require(f.Grab.SubscriberCount == 1, "late start does not duplicate event subscription");
 });
+Check("collider owner is bound only after Mirror supplies the instance ID", () =>
+{
+    var f = Fixture();
+    f.Product.Setup(16, 0);
+    f.Product.PrepareNetworkDisplay();
+    Require(EyeHitColliderRegistry.Owner == null, "provisional spawn handler ID is never registered");
+    f.Product.Setup(14, 0); // Incoming SyncVar supersedes the shared prefab factory's provisional ID.
+    f.Product.OnStartClient();
+    Require(EyeHitColliderRegistry.Owner == f.Root.GetComponent<ProductDisplayPhysics>() &&
+        EyeHitColliderRegistry.ConfirmedId == 14, "confirmed network root and copy ID registered");
+    f.Product.OnStopClient();
+    Require(EyeHitColliderRegistry.Owner == null, "network removal expires the cached owner");
+});
 Check("layout releases before network, network confirmation is still required", () =>
 {
     var f = Fixture(); f.Product.PrepareNetworkDisplay();

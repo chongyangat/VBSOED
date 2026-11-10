@@ -82,6 +82,11 @@ namespace GameLogic
             // Keep untouched products fixed until the first grab, without a timeout.
             PrepareNetworkDisplay();
             m_DisplayPhysics.ConfirmNetworkSpawn();
+            // Shared prefab variants can carry a provisional spawn-handler ID. Mirror
+            // has applied this instance's actual ID before invoking OnStartClient.
+            var config = GameProto.ConfigSystem.Instance.Tables.TbProductsList.GetOrDefault(m_Id);
+            if (config != null)
+                EyeHitColliderRegistry.ProductSpawned(m_DisplayPhysics, m_Id, config.Obj.PrefabPath);
             // TODO 工期关系，暂时所有商品都被最近连接的客户端获取所有权，仅适用单一客户端的情况，后期需要修改。
             // 输出日志
             Log.Debug($"商品((id:{m_Id}){gameObject.name})({netId})获取网络所有权");
@@ -92,6 +97,7 @@ namespace GameLogic
         public override void OnStopClient()
         {
             m_DisplayPhysics?.EndDisplay();
+            EyeHitColliderRegistry.ProductDespawned(m_DisplayPhysics);
             if (isServer)
             {
                 return;
@@ -190,6 +196,8 @@ namespace GameLogic
                 ProductMovementRecorder.Instance.RegisterProduct(this);
             }
         }
+
+        private void OnDestroy() => EyeHitColliderRegistry.ProductDespawned(m_DisplayPhysics);
 
         private void OnDisable()
         {

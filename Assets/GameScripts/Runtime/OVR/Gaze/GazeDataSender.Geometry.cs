@@ -16,6 +16,7 @@ namespace GameLogic
         [SerializeField] private LayerMask m_ScientificHitMask = 20177;
         [SerializeField] private float m_ScientificMaxDistance = 1000f;
         [SerializeField] private float m_ScientificMinimumHitConfidence = 0.5f;
+        private static long s_LastGeometrySession;
         private long m_GeometrySession;
         private uint m_GeometrySequence;
         private int m_GeometryCaptureFrame = -1;
@@ -23,8 +24,11 @@ namespace GameLogic
 
         private void ResetScientificCapture()
         {
-            m_GeometrySession = DateTime.UtcNow.Ticks; // application capture session, NOT sensor time
+            // Two enables can occur on one wall-clock tick. The ID is a capture
+            // identity, never a sensor timestamp. OnEnable runs on the main thread.
+            m_GeometrySession = s_LastGeometrySession = Math.Max(DateTime.UtcNow.Ticks, s_LastGeometrySession + 1);
             m_GeometrySequence = 0;
+            EyeHitColliderRegistry.BeginEyeSession(m_GeometrySession, m_ScientificHitMask);
             m_GeometryCaptureFrame = -1;
             lock (m_LockObj) m_HasGeometrySample = false;
             if (m_ScientificRig == null)
@@ -57,6 +61,7 @@ namespace GameLogic
             var sample = new EyeGeometrySample
             {
                 Session = m_GeometrySession,
+                SceneLoadEpoch = EyeHitColliderRegistry.EpochForSample(m_GeometrySession, m_ScientificHitMask),
                 Sequence = ++m_GeometrySequence,
                 Frame = Time.frameCount,
                 Phase = phase,
@@ -118,12 +123,15 @@ namespace GameLogic
                                 sample.Flags |= EyeGeometryFlags.Hit;
                                 sample.HitPoint = hit.point; // NO display offset
                                 sample.HitDistance = hit.distance;
-                                sample.ColliderInstanceId = hit.collider != null ? hit.collider.GetInstanceID() : 0;
+                                var collider = hit.collider;
+                                sample.ColliderInstanceId = collider != null ? collider.GetInstanceID() : 0;
+                                EyeHitColliderRegistry.ObserveHit(collider, sample.Session, sample.Frame);
                             }
                         }
                     }
                 }
             }
+            EyeHitColliderRegistry.FinishSample(sample.Session, sample.Frame);
             m_LastConstructedGeometry = sample;
             ScientificSampleCaptured?.Invoke(this, sample, m_ScientificRig);
             return sample;
