@@ -86,7 +86,7 @@ namespace Codex.Editor
                 TextMeshProUGUI path = Field<TextMeshProUGUI>(form, "m_SavedPathText");
                 TextMeshProUGUI timer = Field<TextMeshProUGUI>(form, "m_RecordTime");
                 path.text = Path.Combine(output, "NoPerformanceHardware");
-                performance.isOn = true;
+                Require(performance.isOn, "The bundled Performance toggle must default to checked.");
 
                 // Inject an optional panel failure; the production Record binding must remain usable.
                 Invoke(form, "InitializeOperatorPanel", "synthetic unavailable optional panel",
@@ -116,21 +116,20 @@ namespace Codex.Editor
                 // No Awake/Start network lifecycle: inject this fixture-owned monitor into the production form.
                 Set(form, "m_PerformanceMonitor", monitor);
                 Set(form, "m_PerformanceMonitorInitialized", true);
-                path.text = Path.Combine(output, "PerformanceWithoutCsv");
+                path.text = Path.Combine(output, "PerformanceUnchecked");
+                performance.isOn = false;
                 record.isOn = true;
                 Require(Field<bool>(form, "m_FormalRecordingActive") &&
-                    (bool)monitorType.GetProperty("IsEnabled").GetValue(monitor),
-                    "The Performance toggle must still enable live monitoring.");
-                string monitoredSession = Field<string>(form, "m_CurrentSchemeFolderPath");
-                AssertFiles(monitoredSession, false);
-                Require(!(bool)monitorType.GetProperty("IsRecording").GetValue(monitor) &&
+                    !(bool)monitorType.GetProperty("IsRecording").GetValue(monitor) &&
                     !Field<bool>(form, "m_PerformanceRecordingPending"),
-                    "The default session must not open or retry the diagnostic CSV writer.");
+                    "Unchecking Performance must keep core recording active without starting the optional writer.");
+                string uncheckedSession = Field<string>(form, "m_CurrentSchemeFolderPath");
+                AssertFiles(uncheckedSession, false);
                 record.isOn = false;
-                AssertFiles(monitoredSession, false);
-                report.AppendLine("PASS Performance enabled with default settings starts and stops formal recording without a NetworkPerformance CSV.");
+                AssertFiles(uncheckedSession, false);
+                report.AppendLine("PASS explicitly unchecking Performance records core data without a NetworkPerformance CSV.");
 
-                Set(form, "m_WriteNetworkPerformanceCsv", true);
+                performance.isOn = true;
                 path.text = Path.Combine(output, "PerformanceWithoutClockSync");
                 Require(!Static<bool>(Find("GameMain.UDPClockSync"), "IsMeasurementReady"), "Fixture requires an unsynchronized clock.");
                 record.isOn = true;
@@ -295,14 +294,13 @@ namespace Codex.Editor
                 for (int i = 0; i < 3 && QuestSystemEyeCalibrationGate.IsBusy; ++i) PollCalibration(manager);
                 Require(!QuestSystemEyeCalibrationGate.IsBusy && adb.Restores == 0 && !record.isOn,
                     "A verified manual return must release the gate without launching an app or starting recording.");
-                Set(form, "m_WriteNetworkPerformanceCsv", false);
                 performance.isOn = true;
                 record.isOn = true;
                 Require(record.isOn && Field<bool>(form, "m_FormalRecordingActive"),
                     "The same Performance/Record control should work after the confirmed return.");
                 string session = Field<string>(form, "m_CurrentSchemeFolderPath");
                 record.isOn = false;
-                AssertFiles(session, false);
+                AssertFiles(session, true);
 
                 adb.Visible = true;
                 adb.InExperiment = false;

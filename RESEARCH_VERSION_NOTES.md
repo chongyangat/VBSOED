@@ -19,7 +19,7 @@
 
 ## 2026-11-09 Windows 管理端录制
 
-超市场景顶部的 **Start Recording** 和 **Stop Recording** 文字及圆形图标都可点击。勾选 **Performance** 后，管理端先打开并核验当前会话的眼动、头手位姿、商品运动、布局与任务事件文件，再启动实时性能监控。默认关闭独立的网络性能 CSV。启动失败时，管理端显示具体写入器或目录，详细错误见 Player.log。
+超市场景顶部的 **Start Recording** 和 **Stop Recording** 文字及圆形图标都可点击。勾选 **Performance** 后，管理端先打开并核验当前会话的眼动、头手位姿、商品运动、布局与任务事件文件，再启动实时性能监控。本版默认勾选 Performance，生成独立的网络性能 CSV；实验员可在录制前取消勾选。启动失败时，管理端显示具体写入器或目录，详细错误见 Player.log。
 
 采集逐件取物数据时，先确认计时开始、按钮显示 **Stop Recording**，再加载或重启研究轮次，以便从首件提示开始记录。
 
@@ -39,7 +39,7 @@
 
 **菜单查看**以 `MenuStateAtTrialStart` 的显隐作为试次初态，`MenuOpened` 和 `MenuClosed` 更新状态。`initialDisplay=true` 标识自动显示。菜单跨题保持打开时，以新试次初态接续打开区间，换图产生该件的 `QuestCuePresented`。计算手势唤起次数时只计主动打开，计算累计时长时将打开区间裁剪至逐件分析窗口，并可按 `tGQuestUs` 拆分拿起前后。该指标量化菜单打开行为，眼动用于判断是否实际注视。
 
-常规录制默认不生成 `NetworkPerformance_*.csv`。网络诊断 CSV 另由管理界面组件的 `Write Network Performance Csv` 配置启用。既往版本的 `SceneRevealed`、`TargetCueAvailable`、`TargetAcquired` 为轮次、队列或业务事件，旧数据无法直接恢复本版的逐件三时点。
+`NetworkPerformance_*.csv` 跟随 PC 界面的 Performance 勾选状态与本次 Start/Stop Recording 一起启停，成功生成后登记进方案。网络性能流出现故障时，核心实验录制继续。既往版本的 `SceneRevealed`、`TargetCueAvailable`、`TargetAcquired` 为轮次、队列或业务事件，旧数据无法直接恢复本版的逐件三时点。
 
 本版通过 Unity 2022.3.62f3 的 Android 与 Windows x64 Player 脚本编译。验证入口 `Codex.Editor.CodexShoppingRecordingValidation.ValidateQuestTimingAndCompile` 可复现队列与权威结算回调校验，在 PC 目标还会核对正式记录器写出的 CSV、JSONL 及录制开关。抓取时窗另由 `Tools/ProductDisplayPhysicsSmoke` 的 16 项主机用例覆盖。正式实验前的真机验收应包含菜单持续打开时换卡、收起后再抬手、短触松开及误取入篮四种情况。
 

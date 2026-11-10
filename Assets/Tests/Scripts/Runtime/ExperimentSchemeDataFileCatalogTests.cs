@@ -55,7 +55,8 @@ namespace Project.Test
                     ExperimentSchemeDataFileCatalog.HandPalmWristType,
                     ExperimentSchemeDataFileCatalog.HandPalmWristSummaryType,
                     ExperimentSchemeDataFileCatalog.ProductMovementType,
-                    ExperimentSchemeDataFileCatalog.StudyTaskEventsType
+                    ExperimentSchemeDataFileCatalog.StudyTaskEventsType,
+                    ExperimentSchemeDataFileCatalog.NetworkPerformanceType
                 },
                 files.Select(file => file.Type).ToArray());
             Assert.That(

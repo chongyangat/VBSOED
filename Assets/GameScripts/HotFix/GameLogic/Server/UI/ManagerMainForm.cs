@@ -168,13 +168,9 @@ namespace GameLogic
         private TextMeshProUGUI m_RecordTime;
 
         [Header("Performance Monitor")]
-        [Tooltip("性能监控Toggle")]
+        [Tooltip("勾选 Performance 时，本次实验同时记录网络性能 CSV。")]
         [SerializeField]
         private Toggle m_PerformanceMonitorToggle;
-
-        [Tooltip("勾选后，Performance 开启的实验会额外写入 NetworkPerformance CSV。")]
-        [SerializeField]
-        private bool m_WriteNetworkPerformanceCsv;
 
         [Tooltip("性能监控器实例")]
         private NetworkPerformanceMonitor m_PerformanceMonitor;
@@ -182,7 +178,6 @@ namespace GameLogic
         private bool m_PerformanceRecordingPending;
         private string m_PendingPerformanceFolderPath = string.Empty;
         private bool m_PerformanceMonitorRequested;
-        private bool ShouldRecordPerformanceCsv => m_PerformanceMonitorRequested && m_WriteNetworkPerformanceCsv;
         private float m_NextPerformanceRecordingRetry;
         private TextMeshProUGUI m_RecordingStatus;
         private string m_PerformanceRecordingWarning;
@@ -699,8 +694,7 @@ namespace GameLogic
             {
                 if (!StartPerformanceMonitor())
                     throw new InvalidOperationException("Network performance monitor is unavailable.");
-                if (ShouldRecordPerformanceCsv)
-                    SchedulePerformanceRecording(m_CurrentSchemeFolderPath, "recording started");
+                SchedulePerformanceRecording(m_CurrentSchemeFolderPath, "recording started");
             }
             catch (Exception exception)
             {

@@ -54,6 +54,7 @@ namespace GameLogic
                 await WaitFor(() => GameModule.UI.GetUIForm(formPath) != null && MainLogicSystem.ProductLayoutAvailable &&
                     GameModule.UI.GetUIForm(loadingPath) == null, "supermarket products, manager form and loading screen close", 120);
                 var form = GameModule.UI.GetUIForm(formPath).GetComponent<ManagerMainForm>();
+                Check(form.m_PerformanceMonitorToggle.isOn, "The bundled Performance toggle must default to checked.");
                 passed = true;
                 foreach (string layout in new[] { "Original", "L1" })
                 {
@@ -139,7 +140,7 @@ namespace GameLogic
                       (m_PerformanceMonitor == null || !m_PerformanceMonitor.IsEnabled),
                     "Stop did not close the active session.");
                 await WaitFor(() => !m_HandStopPending && !m_HandRigidPoseWriter.IsRecording, "hand writer flush", 10);
-                VerifyOutput(session, performance && m_WriteNetworkPerformanceCsv);
+                VerifyOutput(session, performance);
                 return session;
             }
             finally
@@ -174,8 +175,16 @@ namespace GameLogic
                 .Count(line => line.Contains(DiagnosticProduct)) >= 2, "Controlled product movement did not reach the CSV.");
             Check(File.ReadAllText(scheme.GetDataFileByType("ProductLayoutEvents").GetFullPath(session))
                 .Contains("RecordingPlayerDiagnostic"), "Layout writer did not drain its marker.");
-            Check(Directory.GetFiles(session, "NetworkPerformance_*.csv").Length == (performanceCsv ? 1 : 0),
-                "Unexpected diagnostic CSV count.");
+            var performanceFiles = Directory.GetFiles(session, "NetworkPerformance_*.csv");
+            var performanceEntry = scheme.GetDataFileByType(ExperimentSchemeDataFileCatalog.NetworkPerformanceType);
+            Check(performanceFiles.Length == (performanceCsv ? 1 : 0) && (performanceEntry != null) == performanceCsv,
+                "The Performance selection, session CSV and manifest entry disagree.");
+            if (performanceCsv)
+            {
+                Check(performanceEntry.Path == Path.GetFileName(performanceFiles[0]), "Performance CSV manifest path mismatch.");
+                using (var stream = File.Open(performanceFiles[0], FileMode.Open, FileAccess.Read, FileShare.None))
+                    Check(stream.Length > 0, "Performance CSV was empty after Stop.");
+            }
         }
 
         private void ClickRecord(GameObject label)
